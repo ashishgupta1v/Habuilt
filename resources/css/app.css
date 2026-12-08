@@ -2424,8 +2424,8 @@ body .section-badge--target {
   color: #b45309;
 }
 
-#analytics,
-#rewards {
+.card#analytics,
+.card#rewards {
   background: var(--card-bg);
   padding: 16px 20px !important;
 }
@@ -3150,7 +3150,7 @@ body .analytics-svg__grid line {
 }
 
 /*  HABIT CHECKLIST SECTION  */
-#habits {
+.card#habits {
   background: var(--card-bg);
   padding: 16px 20px !important;
 }
@@ -8213,28 +8213,15 @@ body .analytics-svg__grid line {
   }
 }
 .mobile-daily__up-next-badge {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  background: linear-gradient(135deg, #C8A456 0%, #D4AF37 50%, #B8923E 100%);
-  color: #1a1608;
-  padding: 3px 8px;
-  border-radius: 6px;
-  font-size: 0.62rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
+  background: #eaf1d8;
+  color: #354427;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: .75rem;
+  font-weight: 650;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  z-index: 2;
-  box-shadow: 0 2px 8px rgba(200, 164, 86, 0.45);
-  text-transform: uppercase;
-}
-.mobile-daily__up-next-badge--due {
-  background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%) !important;
-  color: #ffffff !important;
-  box-shadow: 0 2px 10px rgba(239, 68, 68, 0.6) !important;
-  animation: pulse-badge 1.6s infinite ease-in-out;
+  gap: 4px;
 }
 @keyframes pulse-badge {
   0%, 100% { transform: scale(1); }

@@ -1,6 +1,5 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { readStoredTodaySummary } from '@/lib/todaySummary';
 import { bindLandingMotion } from '@/lib/calmMotion';
 import { supabase } from '@/lib/supabase';
 import { authFormError } from '@/lib/authFlow';
@@ -8,7 +7,7 @@ import { handoffRefreshToken } from '@/lib/browserSession';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
-import { Mail, Lock, Check, ArrowUpRight, ShieldCheck } from 'lucide-vue-next';
+import { Check, ArrowUpRight } from 'lucide-vue-next';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 import AppInstallModal from '@/Components/Modals/AppInstallModal.vue';
 
@@ -54,42 +53,23 @@ const handleTriggerInstallPwa = async () => {
 };
 
 const landingRoot = ref(null);
-const landingSummary = ref(readStoredTodaySummary(typeof localStorage !== 'undefined' ? localStorage : null));
 let landingMotion = null;
 
 // Interactive sample preview (in-memory only; never writes to user check-in storage)
 const previewItems = ref([
   { id: 'sample-1', label: 'Morning water', time: '07:30', kept: true },
-  { id: 'sample-2', label: 'Deep focus block', time: '09:30', kept: false },
-  { id: 'sample-3', label: 'Screens off', time: '21:30', kept: false },
+  { id: 'sample-2', label: 'Walk outside', time: '12:30', kept: false },
+  { id: 'sample-3', label: 'Read a few pages', time: '21:30', kept: false },
 ]);
 
-const hasStoredHabits = computed(() => Number(landingSummary.value?.total || 0) > 0);
-
 const previewKeptCount = computed(() => previewItems.value.filter((item) => item.kept).length);
-
-const phoneHeroLabel = computed(() => {
-  if (hasStoredHabits.value) return landingSummary.value.hero;
-  return `${previewKeptCount.value} of ${previewItems.value.length} kept today`;
-});
-
-const phoneProgressPct = computed(() => {
-  if (hasStoredHabits.value) {
-    const total = Number(landingSummary.value?.total || 0);
-    const done = Number(landingSummary.value?.done || 0);
-    return total > 0 ? Math.round((done / total) * 100) : 0;
-  }
-  return Math.round((previewKeptCount.value / previewItems.value.length) * 100);
-});
+const phoneHeroLabel = computed(() => `${previewKeptCount.value} of ${previewItems.value.length} kept`);
+const phoneProgressPct = computed(() => Math.round((previewKeptCount.value / previewItems.value.length) * 100));
 
 const togglePreviewItem = (id) => {
   previewItems.value = previewItems.value.map((item) =>
     item.id === id ? { ...item, kept: !item.kept } : item
   );
-};
-
-const refreshLandingSummary = () => {
-  landingSummary.value = readStoredTodaySummary(typeof localStorage !== 'undefined' ? localStorage : null);
 };
 
 onMounted(() => {
@@ -107,8 +87,6 @@ onMounted(() => {
       localStorage.removeItem('habuilt_auth_last_error');
     }
 
-    refreshLandingSummary();
-    window.addEventListener('storage', refreshLandingSummary);
     landingMotion = bindLandingMotion(landingRoot.value);
 
     if (Capacitor.isNativePlatform()) {
@@ -138,7 +116,6 @@ onUnmounted(() => {
   landingMotion = null;
   if (typeof window !== 'undefined') {
     window.removeEventListener('habuilt-auth-error', onAuthError);
-    window.removeEventListener('storage', refreshLandingSummary);
     window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
   }
 });
@@ -246,10 +223,9 @@ const startWithHabit = () => {
     <main>
       <section class="calm-landing__hero">
         <div class="calm-landing__copy">
-          <h1 data-calm-reveal>Keep today's<br>list.</h1>
+          <h1 data-calm-reveal>Keep today’s habits.</h1>
           <p class="calm-landing__lead" data-calm-reveal>
-            Habuilt keeps the habits on today's list, the next reminder, and a partner's Kept or Not yet.
-            An empty day says Nothing scheduled today.
+            See what’s on your list, check it off as you go, and look back on your week.
           </p>
           <div class="calm-landing__actions" data-calm-reveal>
             <a class="calm-btn" href="#auth-station">
@@ -258,26 +234,20 @@ const startWithHabit = () => {
             </a>
             <a class="calm-btn calm-btn--quiet" href="#calm-preview">Try preview</a>
           </div>
-          <ul class="calm-landing__proof" data-calm-reveal aria-label="Included">
-            <li><Check :size="15" aria-hidden="true" /> <span>Local-first storage</span></li>
-            <li><Check :size="15" aria-hidden="true" /> <span>Quiet partner status</span></li>
-            <li><Check :size="15" aria-hidden="true" /> <span>Web &amp; Android sync</span></li>
-          </ul>
         </div>
         <div id="calm-preview" class="calm-landing__phone-col">
-          <aside class="calm-phone" data-calm-phone aria-label="Today on this device">
+          <aside class="calm-phone" data-calm-phone aria-label="Sample Today screen">
             <div class="calm-phone__island" aria-hidden="true"></div>
             <div class="calm-phone__screen">
               <div class="calm-phone__top">
-                <p class="calm-phone__mark">{{ hasStoredHabits ? 'Today' : 'Interactive preview' }}</p>
-                <span class="calm-phone__pct">{{ phoneProgressPct }}%</span>
+                <p class="calm-phone__mark">Sample day</p>
               </div>
-              <p class="calm-phone__hero">{{ phoneHeroLabel }}</p>
+              <p class="calm-phone__hero" role="status">{{ phoneHeroLabel }}</p>
               <div class="calm-phone__meter" aria-hidden="true">
                 <span :style="{ width: `${phoneProgressPct}%` }"></span>
               </div>
 
-              <div v-if="!hasStoredHabits" class="calm-phone__checklist" role="group" aria-label="Interactive sample habits">
+              <div class="calm-phone__checklist" role="group" aria-label="Interactive sample habits">
                 <button
                   v-for="item in previewItems"
                   :key="item.id"
@@ -297,19 +267,12 @@ const startWithHabit = () => {
                 </button>
               </div>
 
-              <ul v-else class="calm-phone__summary">
-                <li><span>Streak</span><strong>{{ landingSummary.streak }}</strong></li>
-                <li><span>Reminder</span><strong>{{ landingSummary.reminder }}</strong></li>
-                <li><span>Partner</span><strong>{{ landingSummary.partner }}</strong></li>
-              </ul>
-
               <button
-                v-if="!hasStoredHabits || landingSummary.showAddHabit"
                 class="calm-btn calm-phone__cta"
                 type="button"
                 @click="startWithHabit"
               >
-                {{ hasStoredHabits ? 'Add a habit' : 'Start your list' }}
+                Start your list
               </button>
             </div>
           </aside>
@@ -320,9 +283,8 @@ const startWithHabit = () => {
         <article class="calm-fact calm-fact--accent">
           <div class="calm-fact__head">
             <h2>Today</h2>
-            <span class="calm-fact__pill">Checklist</span>
           </div>
-          <p>Habits kept today, your streak, and the next reminder.</p>
+          <p>See what’s scheduled and mark each habit as kept.</p>
           <div class="calm-fact__sample" aria-hidden="true">
             <span class="calm-fact__check is-done"><Check :size="12" stroke-width="2.8" /></span>
             <span>Morning routine</span>
@@ -332,9 +294,8 @@ const startWithHabit = () => {
         <article class="calm-fact">
           <div class="calm-fact__head">
             <h2>Partner</h2>
-            <span class="calm-fact__pill calm-fact__pill--quiet">Paired</span>
           </div>
-          <p>An accepted partner shows Kept or Not yet. A pending invite stays No partner yet.</p>
+          <p>After pairing, see Kept or Not yet for your partner’s local day.</p>
           <div class="calm-fact__chips" aria-hidden="true">
             <span class="is-on">Kept</span>
             <span>Not yet</span>
@@ -343,9 +304,8 @@ const startWithHabit = () => {
         <article class="calm-fact">
           <div class="calm-fact__head">
             <h2>Review</h2>
-            <span class="calm-fact__pill calm-fact__pill--quiet">Weekly</span>
           </div>
-          <p>The review reads the week from your own check-ins.</p>
+          <p>Compare habits kept and missed. Make a private note for next week.</p>
           <div class="calm-fact__dots" aria-hidden="true">
             <span class="is-on"></span>
             <span class="is-on"></span>
@@ -364,12 +324,8 @@ const startWithHabit = () => {
             {{ mode === 'signup' ? 'Create an account' : 'Sign in' }}
           </h2>
           <p class="calm-auth__sub">
-            Keep your list local on this device or sign in to sync across web and Android.
+            Open your saved habit list on this device.
           </p>
-          <div class="calm-auth__trust">
-            <ShieldCheck :size="16" aria-hidden="true" />
-            <span>Your check-ins stay private and exportable anytime.</span>
-          </div>
         </div>
 
         <div class="calm-auth__panel">
@@ -377,22 +333,22 @@ const startWithHabit = () => {
           <p v-if="successMessage" class="calm-auth__ok" role="status">{{ successMessage }}</p>
 
           <form @submit.prevent="handleAuth">
-            <label>
-              <Mail :size="16" aria-hidden="true" />
-              <input v-model="email" type="email" autocomplete="email" required placeholder="Email" />
+            <label class="calm-auth__field">
+              <span>Email</span>
+              <input v-model="email" type="email" autocomplete="email" required />
             </label>
-            <label>
-              <Lock :size="16" aria-hidden="true" />
-              <input v-model="password" type="password" :autocomplete="mode === 'signup' ? 'new-password' : 'current-password'" :minlength="mode === 'signup' ? 6 : undefined" required placeholder="Password" />
+            <label class="calm-auth__field">
+              <span>Password</span>
+              <input v-model="password" type="password" :autocomplete="mode === 'signup' ? 'new-password' : 'current-password'" :minlength="mode === 'signup' ? 6 : undefined" :aria-describedby="mode === 'signup' ? 'signup-password-hint' : undefined" required />
             </label>
-            <p v-if="mode === 'signup'" class="calm-auth__hint">Use at least 6 characters.</p>
+            <p v-if="mode === 'signup'" id="signup-password-hint" class="calm-auth__hint">Use at least 6 characters.</p>
             <button class="calm-btn calm-auth__submit" type="submit" :disabled="loading">
               {{ loading ? 'Working…' : 'Continue' }}
             </button>
           </form>
 
           <div class="calm-auth__alts">
-            <button type="button" @click="handleGoogle">Google</button>
+            <button type="button" @click="handleGoogle">Continue with Google</button>
             <button type="button" @click="mode = mode === 'signup' ? 'login' : 'signup'">
               {{ mode === 'signup' ? 'Have an account? Sign in' : 'Create an account' }}
             </button>
@@ -418,6 +374,30 @@ const startWithHabit = () => {
 </template>
 
 <style scoped>
+.calm-auth__panel .calm-auth__field {
+  display: grid;
+  gap: .45rem;
+  min-height: unset;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: .875rem;
+  font-weight: 650;
+}
+.calm-auth__panel .calm-auth__field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: .6rem .8rem;
+  border: 1px solid #cdd5c3;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 1rem;
+}
+.calm-auth__panel .calm-auth__field input:focus-visible {
+  outline: 2px solid #435a1e;
+  outline-offset: 2px;
+}
 /* Hallmark · checked: 2026-11-13 · genre: modern-minimal (inferred)
  * floor: 0 FAIL · fixed: 48, 63, 26a · structural: printed, not rebuilt
  * waive: 29 landing bar stays a solid tint, not a wash behind the headline

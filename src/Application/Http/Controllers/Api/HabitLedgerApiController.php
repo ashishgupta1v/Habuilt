@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Services\Ledger\SpaCheckInLedger;
+use App\Services\Product\PartnerDay;
 use App\Support\BrowserRefreshCookie;
 use App\Support\CurrentUserResolver;
 use Illuminate\Http\JsonResponse;
@@ -62,29 +63,31 @@ final class HabitLedgerApiController
             return response()->json(['error' => 'Invalid check-in payload'], 400);
         }
 
-        if (!$this->checkIns->isOnSavedList($userId, $habitId)) {
-            return response()->json(['error' => 'Unknown habit'], 422);
-        }
-
         $completedOn = (string) ($request->input('completed_on') ?: sprintf('%s-%02d', $monthKey, $day));
-        $points = $this->checkIns->resolvePoints($userId, $habitId);
+        if ($completedOn !== sprintf('%s-%02d', $monthKey, $day)
+            || !preg_match('/^(\d{4})-(\d{2})$/D', $monthKey, $parts)
+            || !checkdate((int) $parts[2], $day, (int) $parts[1])) {
+            return response()->json(['error' => 'Invalid check-in date'], 400);
+        }
         $habitName = (string) $request->input('habit_name', '');
         $canonicalKey = $request->input('canonical_key');
         $source = (string) $request->input('source', 'web');
 
-        $this->checkIns->record(
+        $recorded = $this->checkIns->record(
             $userId,
             $habitId,
             $monthKey,
             $day,
             $completedOn,
-            $points,
             $habitName,
             is_string($canonicalKey) ? $canonicalKey : null,
             $source,
         );
+        if ($recorded === null) {
+            return response()->json(['error' => 'Unknown habit'], 422);
+        }
 
-        return response()->json(['success' => true]);
+        return response()->json(['success' => true, 'points' => $recorded]);
     }
 
     /**
@@ -133,6 +136,24 @@ final class HabitLedgerApiController
         }
 
         return response()->json($data);
+    }
+
+    public function saveTimeZone(Request $request): JsonResponse
+    {
+        $owner = $this->actor($request);
+        if ($owner instanceof JsonResponse) {
+            return $owner;
+        }
+        $zone = $request->input('time_zone');
+        if (!is_string($zone) || !in_array($zone, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true)) {
+            return response()->json(['error' => 'Invalid time zone'], 422);
+        }
+        // Keep the checklist's optimistic concurrency token independent of zone reports.
+        DB::table('user_settings')->upsert([
+            'user_id' => $owner, 'time_zone' => $zone, 'created_at' => now(),
+        ], ['user_id'], ['time_zone']);
+
+        return response()->json(['success' => true]);
     }
 
     /**
@@ -355,17 +376,18 @@ final class HabitLedgerApiController
             }
 
             foreach ($keptDays as $day) {
-                $points = $this->checkIns->resolvePoints($userId, $day['habit_id']);
-                $this->checkIns->insertMissing(
+                $recorded = $this->checkIns->record(
                     $userId,
                     $day['habit_id'],
                     $day['month_key'],
                     $day['day'],
                     $day['completed_on'],
-                    $points,
                     $this->habitNameFromList($incomingHabits, $day['habit_id']),
-                    'guest-import',
+                    source: 'guest-import',
                 );
+                if ($recorded === null) {
+                    abort(response()->json(['error' => 'Unknown habit'], 422));
+                }
             }
 
             $result = [
@@ -695,23 +717,8 @@ final class HabitLedgerApiController
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        $date = trim((string) $request->query('date', ''));
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
-            $date = now()->toDateString();
-        }
-
-        $kept = false;
-        if (Schema::hasTable('habit_check_ins')) {
-            $kept = DB::table('habit_check_ins')
-                ->where('user_id', $partnerUserId)
-                ->whereRaw('substr(cast(completed_on as text), 1, 10) = ?', [$date])
-                ->exists();
-        }
-
-        return response()->json([
-            'date' => $date,
-            'status' => $kept ? 'kept' : 'not_yet',
-        ]);
+        return response()->json(PartnerDay::current($partnerUserId))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     /**
@@ -729,30 +736,33 @@ final class HabitLedgerApiController
             return response()->json(['error' => 'invite_code required'], 400);
         }
 
-        $existing = DB::table('partner_connections')
-            ->whereRaw('upper(invite_code) = ?', [$inviteCode])
-            ->first();
-        if ($existing === null) {
-            return response()->json(['error' => 'Invite code was not found.'], 404);
-        }
-        if ((string) $existing->user_id === $userId) {
-            return response()->json(['error' => 'You cannot pair with your own invite code.'], 422);
-        }
+        return DB::transaction(function () use ($request, $inviteCode, $userId): JsonResponse {
+            $existing = DB::table('partner_connections')
+                ->whereRaw('upper(invite_code) = ?', [$inviteCode])
+                ->lockForUpdate()->first();
+            if ($existing === null) {
+                return response()->json(['error' => 'Invite code was not found.'], 404);
+            }
+            if ((string) $existing->user_id === $userId) {
+                return response()->json(['error' => 'You cannot pair with your own invite code.'], 422);
+            }
 
-        $currentPartner = trim((string) ($existing->partner_user_id ?? ''));
-        $status = strtolower((string) ($existing->status ?? ''));
-        if ($currentPartner !== '' && $currentPartner !== $userId && in_array($status, ['connected', 'accepted'], true)) {
-            return response()->json(['error' => 'That invite is already paired.'], 409);
-        }
+            $currentPartner = trim((string) ($existing->partner_user_id ?? ''));
+            $status = strtolower((string) ($existing->status ?? ''));
+            if ($status === 'revoked' || str_starts_with($inviteCode, 'PAIRED-')) {
+                return response()->json(['error' => 'That invitation is closed.'], 409);
+            }
+            if ($currentPartner !== '' && $currentPartner !== $userId && in_array($status, ['connected', 'accepted'], true)) {
+                return response()->json(['error' => 'That invite is already paired.'], 409);
+            }
 
-        $alias = trim((string) $request->input('alias', ''));
-        $reciprocalCode = 'PAIRED-'.$inviteCode;
-        $reciprocal = DB::table('partner_connections')->where('invite_code', $reciprocalCode)->first();
-        if ($reciprocal !== null && !$this->userIsParty($reciprocal, $userId)) {
-            return response()->json(['error' => 'That invite is already paired.'], 409);
-        }
+            $alias = trim((string) $request->input('alias', ''));
+            $reciprocalCode = 'PAIRED-'.$inviteCode;
+            $reciprocal = DB::table('partner_connections')->where('invite_code', $reciprocalCode)->first();
+            if ($reciprocal !== null && !$this->userIsParty($reciprocal, $userId)) {
+                return response()->json(['error' => 'That invite is already paired.'], 409);
+            }
 
-        DB::transaction(function () use ($existing, $userId, $alias, $reciprocalCode, $reciprocal): void {
             DB::table('partner_connections')->where('id', $existing->id)->update([
                 'partner_user_id' => $userId,
                 'status' => 'connected',
@@ -778,19 +788,19 @@ final class HabitLedgerApiController
             } else {
                 DB::table('partner_connections')->where('id', $reciprocal->id)->update($fields);
             }
-        });
 
-        return response()->json([
-            'success' => true,
-            'connection' => [
-                'user_id' => $userId,
-                'partner_user_id' => (string) $existing->user_id,
-                'invite_code' => $inviteCode,
-                'status' => 'connected',
-                'alias' => $alias !== '' ? $alias : 'Partner',
-                'updated_at' => now()->toIso8601String(),
-            ],
-        ]);
+            return response()->json([
+                'success' => true,
+                'connection' => [
+                    'user_id' => $userId,
+                    'partner_user_id' => (string) $existing->user_id,
+                    'invite_code' => $inviteCode,
+                    'status' => 'connected',
+                    'alias' => $alias !== '' ? $alias : 'Partner',
+                    'updated_at' => now()->toIso8601String(),
+                ],
+            ]);
+        });
     }
 
     /**
@@ -1091,12 +1101,13 @@ final class HabitLedgerApiController
             $habitId = trim((string) ($row['habit_id'] ?? ''));
             $monthKey = trim((string) ($row['month_key'] ?? ''));
             $day = (int) ($row['day'] ?? 0);
-            if ($habitId === '' || !preg_match('/^\d{4}-\d{2}$/', $monthKey) || $day < 1 || $day > 31) {
-                continue;
+            if ($habitId === '' || !preg_match('/^(\d{4})-(\d{2})$/D', $monthKey, $parts)
+                || !checkdate((int) $parts[2], $day, (int) $parts[1])) {
+                abort(response()->json(['error' => 'Invalid imported check-in'], 422));
             }
-            $completed = trim((string) ($row['completed_on'] ?? ''));
-            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $completed)) {
-                $completed = sprintf('%s-%02d', $monthKey, $day);
+            $completed = sprintf('%s-%02d', $monthKey, $day);
+            if (isset($row['completed_on']) && $row['completed_on'] !== $completed) {
+                abort(response()->json(['error' => 'Inconsistent imported check-in date'], 422));
             }
             $days[] = [
                 'habit_id' => $habitId,

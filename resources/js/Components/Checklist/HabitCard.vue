@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 import {
   Check,
   Clock,
@@ -10,12 +10,10 @@ import {
   MoreVertical,
 } from 'lucide-vue-next';
 import HabitGuidanceCard from './HabitGuidanceCard.vue';
-import { getSharedHabitInfo } from '../../Composables/useHabitsState.js';
 import { useAudioHapticFeedback } from '../../Composables/useAudioHapticFeedback.js';
 
 const props = defineProps({
   habit: { type: Object, required: true },
-  groupMeta: { type: Object, required: true },
   mobileDay: { type: Number, required: true },
   mobileDayIsToday: { type: Boolean, default: true },
   mobileDayIsFuture: { type: Boolean, default: false },
@@ -46,8 +44,6 @@ import { gsap } from 'gsap';
 
 const cardRef = ref(null);
 const { triggerCelebrationFeedback } = useAudioHapticFeedback();
-const sharedInfo = computed(() => getSharedHabitInfo(props.habit?.id));
-const isSharedActivity = computed(() => !!sharedInfo.value || (props.habit?.name || '').startsWith('★'));
 
 // Silky micro-celebration ripple
 const celebratingNow = ref(false);
@@ -183,40 +179,26 @@ const handleCardClick = () => {
       class="mobile-daily__card"
       :class="{
         'mobile-daily__card--done': isDone,
-        'mobile-daily__card--shared': isSharedActivity,
         'mobile-daily__card--up-next': mobileDayIsToday && isUpNext && !isDone,
         'mobile-daily__card--future': mobileDayIsFuture,
         'mobile-daily__card--celebrating': celebratingNow,
         [`mobile-daily__card--cat-${getHabitCategory(habit)}`]: true
       }"
       :style="swipeOffset !== 0 ? { transform: `translateX(${swipeOffset}px)` } : {}"
-      tabindex="0"
-      role="button"
-      :aria-label="`${habit.name}, ${isDone ? 'Completed' : 'Pending'}. +${habit.points} points.`"
       @touchstart.passive="onCardTouchStart"
       @touchmove.passive="onCardTouchMove"
       @touchend="onCardTouchEnd"
       @click="handleCardClick"
-      @keydown.enter.prevent="handleCardClick"
-      @keydown.space.prevent="handleCardClick"
     >
-      <!-- UP NEXT Banner for active flow habit -->
-      <span
-        v-if="mobileDayIsToday && isUpNext && !isDone"
-        class="mobile-daily__up-next-badge"
-        :class="{ 'mobile-daily__up-next-badge--due': upNextInfo?.status === 'due' }"
-      >
-        <Clock class="icon-xs" /> {{ upNextInfo?.badgeText || 'UP NEXT' }}
-      </span>
-
       <!-- 44×44px Accessible Isolated Check Target -->
       <button
         type="button"
         class="mobile-daily__card-check-btn"
         :class="{ 'mobile-daily__card-check-btn--done': isDone }"
         @click.stop="handleCheckToggle"
-        :title="isDone ? 'Mark as incomplete' : 'Mark complete (+ ' + habit.points + ' pts)'"
-        :aria-label="isDone ? 'Mark habit as incomplete' : 'Mark habit completed'"
+        :aria-pressed="isDone"
+        :aria-label="isDone ? 'Undo check-in for ' + habit.name : 'Mark kept: ' + habit.name"
+        :disabled="isPending"
       >
         <div class="mobile-daily__card-check">
           <span v-if="isPending" class="mobile-daily__spinner">…</span>
@@ -231,13 +213,8 @@ const handleCardClick = () => {
       <div class="mobile-daily__card-body">
         <span class="mobile-daily__card-name">{{ habit.name }}</span>
         <span class="mobile-daily__card-meta">
-          <span class="mobile-daily__card-category">{{ groupMeta.label }}</span>
-          <span
-            v-if="sharedInfo"
-            class="habit-shared-badge"
-            :title="'Aligned with ' + sharedInfo.partnerName + ': ' + sharedInfo.partnerAction"
-          >
-            {{ sharedInfo.badge }}
+          <span v-if="mobileDayIsToday && isUpNext && !isDone" class="mobile-daily__up-next-badge">
+            <Clock class="icon-xs" aria-hidden="true" /> {{ upNextInfo?.badgeText || 'Up next' }}
           </span>
           <span v-if="habit.scheduleLabel && scheduleFilterMode === 'all'" class="habit-schedule-badge">
             {{ habit.scheduleLabel }}
@@ -247,7 +224,8 @@ const handleCardClick = () => {
             class="tier-badge tier-badge--inline"
             :class="tierColorClass(tier)"
             @click.stop="emit('toggle-tier-detail')"
-            :title="`Tier ${tier}: Click to switch target tier`"
+            :aria-expanded="tierDetailExpanded"
+            aria-label="Habit scoring options"
           >
             T{{ tier }}
           </button>
@@ -312,22 +290,16 @@ const handleCardClick = () => {
           title="Edit habit details, time & points"
         >
           <Edit2 class="icon-xs" />
-          <span>Edit Habit & Points</span>
+          <span>Edit habit</span>
         </button>
-      </div>
-      <div v-if="sharedInfo" class="habit-shared-partner-notice">
-        <span class="habit-shared-partner-notice__icon">👫</span>
-        <div class="habit-shared-partner-notice__content">
-          <strong>Couple Alignment: {{ sharedInfo.partnerName }}</strong>
-          <p>{{ sharedInfo.partnerAction }}</p>
-        </div>
       </div>
       <HabitGuidanceCard :hint="habit.hint" />
       <textarea
         :value="noteValue"
         @input="emit('update-note', $event.target.value)"
         rows="2"
-        :placeholder="'Quick note / log about ' + habit.name + ' today...'"
+        :aria-label="'Private note for ' + habit.name"
+        placeholder="Private note"
       ></textarea>
     </div>
   </div>

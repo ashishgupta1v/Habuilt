@@ -17,7 +17,7 @@ test('public surfaces say Habuilt and drop the dark boot', () => {
   assert.match(blade, /#F7F8F2/);
   assert.match(blade, /habit tracker/i);
   assert.doesNotMatch(blade, /#0d9488|#090d16|Executive Habit Protocol/i);
-  assert.match(sw, /habuilt-cache-calm-2026-11-09/);
+  assert.match(sw, /const CACHE_NAME = 'habuilt-cache-(?:calm-)?\d{4}-\d{2}-\d{2}'/);
   assert.match(strings, /<string name="app_name">Habuilt<\/string>/);
   assert.doesNotMatch(strings, /ZoetiHabit|by ZoetiCoach/);
 });

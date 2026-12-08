@@ -106,12 +106,8 @@ onUnmounted(() => {
         <div class="focus-station-heading">
           <div class="focus-station-title-row">
             <h2 class="focus-station-title">Focus</h2>
-            <span class="focus-station-live-badge" v-if="timerState && timerState.running">
-              <span class="focus-station-live-dot"></span>
-              LIVE
-            </span>
           </div>
-          <p class="focus-station-subtitle">A timer for one habit on today's list</p>
+          <p class="focus-station-subtitle">Set a timer for what you’re doing next.</p>
         </div>
       </div>
       <button
@@ -120,7 +116,8 @@ onUnmounted(() => {
         class="focus-station-sound-toggle"
         :class="{ 'focus-station-sound-toggle--muted': !timerSoundEnabled }"
         @click="emit('update:timerSoundEnabled', !timerSoundEnabled)"
-        :title="timerSoundEnabled ? 'Chime sound is active' : 'Chime sound is muted'"
+        :aria-pressed="timerSoundEnabled"
+        aria-label="Timer chime"
       >
         <Volume2 v-if="timerSoundEnabled" class="icon-xs" />
         <VolumeX v-else class="icon-xs" />
@@ -132,7 +129,7 @@ onUnmounted(() => {
     <div v-if="timerState" class="focus-station-active-view">
       <!-- Grand Circular Ring -->
       <div class="focus-station-ring-container">
-        <svg viewBox="0 0 240 240" class="focus-station-svg">
+        <svg viewBox="0 0 240 240" class="focus-station-svg" aria-hidden="true">
           <!-- Background track -->
           <circle cx="120" cy="120" r="100" class="focus-ring-track" stroke-width="12" fill="none" />
           <!-- Animated Progress track -->
@@ -141,7 +138,7 @@ onUnmounted(() => {
             cy="120"
             r="100"
             class="focus-ring-fill"
-            stroke="url(#focusGoldIndigoGrad)"
+            stroke="#607630"
             stroke-width="12"
             stroke-dasharray="628.32"
             :stroke-dashoffset="628.32 - (628.32 * timerProgressPct / 100)"
@@ -149,18 +146,12 @@ onUnmounted(() => {
             stroke-linecap="round"
             fill="none"
           />
-          <defs>
-            <linearGradient id="focusGoldIndigoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="#D9F27A" />
-              <stop offset="100%" stop-color="#D9F27A" />
-            </linearGradient>
-          </defs>
         </svg>
 
         <!-- Center Clock Face -->
         <div class="focus-station-center-content">
-          <span class="focus-station-clock mono-num">{{ timerRemainingFormatted }}</span>
-          <span class="focus-station-target mono-num">Target: {{ timerState.targetMin }}m</span>
+          <span class="focus-station-clock mono-num" role="timer">{{ timerRemainingFormatted }}</span>
+          <span class="focus-station-target mono-num">{{ timerState.targetMin }} minute session</span>
         </div>
       </div>
 
@@ -228,7 +219,7 @@ onUnmounted(() => {
               {{ soundscapeType === 'binaural_40hz' ? '40Hz Gamma Binaural Beats' : soundscapeType === 'brown_noise' ? 'Deep Brown Noise Mask' : soundscapeType === 'rain' ? 'Gentle Rainfall' : 'Soundscape Muted' }}
             </span>
             <span class="focus-soundscape-sub">
-              {{ isSoundscapePlaying ? 'Active Flow Frequency' : 'Procedural Audio Engine' }}
+              {{ isSoundscapePlaying ? 'Playing' : 'Paused' }}
             </span>
           </div>
         </div>
@@ -251,7 +242,7 @@ onUnmounted(() => {
               :value="soundscapeVolume"
               @input="emit('update-soundscape-volume', $event.target.value)"
               class="focus-soundscape-slider"
-              title="Soundscape Volume"
+              aria-label="Background sound volume"
             />
             <span class="focus-soundscape-vol-val mono-num">{{ Math.round(soundscapeVolume * 100) }}%</span>
           </div>
@@ -265,7 +256,7 @@ onUnmounted(() => {
       <div class="focus-station-section">
         <label class="focus-station-section-label">
           <Clock class="icon-xs" />
-          <span>Select Duration</span>
+          <span>Duration</span>
         </label>
         <div class="focus-station-presets-grid">
           <button
@@ -274,6 +265,7 @@ onUnmounted(() => {
             :id="'focus-dur-btn-' + min"
             type="button"
             class="focus-preset-chip"
+            :aria-pressed="timerLauncherDuration === min && !customTimerMin"
             :class="{ 'focus-preset-chip--active': timerLauncherDuration === min && !customTimerMin }"
             @click="emit('update:timerLauncherDuration', min); emit('update:customTimerMin', null)"
           >
@@ -289,6 +281,7 @@ onUnmounted(() => {
               min="1"
               max="300"
               placeholder="Custom"
+              aria-label="Custom duration in minutes"
               class="focus-custom-input"
             />
             <span class="focus-custom-unit">min</span>
@@ -301,7 +294,7 @@ onUnmounted(() => {
         <div class="focus-station-soundscape-header">
           <label class="focus-station-section-label">
             <Headphones class="icon-xs" />
-            <span>Ambient Focus Soundscape (Zero Latency &bull; Offline)</span>
+            <span>Background sound</span>
           </label>
           <div v-if="soundscapeType !== 'off'" class="focus-soundscape-vol-inline">
             <input
@@ -312,7 +305,7 @@ onUnmounted(() => {
               :value="soundscapeVolume"
               @input="emit('update-soundscape-volume', $event.target.value)"
               class="focus-soundscape-slider"
-              title="Soundscape Volume"
+              aria-label="Background sound volume"
             />
             <span class="focus-soundscape-vol-val mono-num">{{ Math.round(soundscapeVolume * 100) }}%</span>
             <button

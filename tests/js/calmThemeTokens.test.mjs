@@ -25,7 +25,7 @@ test('restyled surfaces drop teal and navy', () => {
     '../../resources/js/Components/Focus/DeepWorkStation.vue',
     '../../resources/js/Components/Intelligence/ZoetiCoachAdherenceHud.vue',
     '../../resources/js/Components/Navigation/HeroExecutiveDeck.vue',
-    '../../resources/js/Components/Navigation/MobileBottomNav.vue',
+    '../../resources/js/Components/Checklist/TodayPlan.vue',
     '../../resources/js/Components/Onboarding/FirstRunOnboarding.vue',
     '../../resources/js/Components/Recovery/ErrorBoundary.vue',
     '../../android/app/src/main/res/drawable/widget_pill_gold.xml',

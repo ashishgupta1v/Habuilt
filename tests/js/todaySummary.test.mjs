@@ -1,6 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTodaySummary, summarizeDashboardState } from '../../resources/js/lib/todaySummary.js';
+import * as today from '../../resources/js/lib/todaySummary.js';
+
+const { buildTodaySummary, summarizeDashboardState } = today;
+
+test('Today distinguishes a first habit from a scheduled rest day', () => {
+  assert.equal(today.buildTodayChecklist({ dueHabits: [], hasHabits: false }).state, 'empty');
+  assert.equal(today.buildTodayChecklist({ dueHabits: [], hasHabits: true }).state, 'rest');
+});
+
+test('Today keeps every scheduled habit and brings the next actionable habit forward', () => {
+  const dueHabits = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id }));
+  const list = today.buildTodayChecklist({
+    dueHabits, hasHabits: true, nextHabitId: 'f',
+    statusFor: (habit) => habit.id === 'b' ? 'kept' : 'open',
+  });
+  assert.deepEqual(list.remaining.map(({ habit }) => habit.id), ['f', 'a', 'c', 'd', 'e']);
+  assert.deepEqual(list.kept.map(({ habit }) => habit.id), ['b']);
+  assert.equal(list.nextHabitId, 'f');
+});
+
+test('Today counts confirmed check-ins and leaves unresolved changes in view', () => {
+  const dueHabits = [{ id: 'waiting' }, { id: 'saving' }, { id: 'kept' }, { id: 'failed' }];
+  const list = today.buildTodayChecklist({
+    dueHabits, hasHabits: true, nextHabitId: 'waiting',
+    statusFor: (habit) => ({ waiting: 'queued', saving: 'saving', kept: 'kept', failed: 'failed' })[habit.id],
+  });
+  assert.equal(list.state, 'active');
+  assert.equal(list.nextHabitId, 'failed');
+  assert.equal(list.kept.length, 1);
+  assert.deepEqual(list.remaining.map(({ status }) => status), ['failed', 'queued', 'saving']);
+  assert.equal(today.buildTodayChecklist({
+    dueHabits, hasHabits: true, statusFor: () => 'kept',
+  }).state, 'complete');
+});
+
+test('Today matches queued check-ins by owner, month, day and habit ID', () => {
+  const payload = { userId: 'alice', monthKey: '2026-12', day: 7 };
+  const item = (habitId, extra = {}) => ({ type: 'INSERT', payload: { ...payload, habitId, ...extra } });
+  const ids = today.todayMutationIds([
+    item('Walk'), item('old', { day: 6 }), item('other', { userId: 'bob' }),
+    item('last-month', { monthKey: '2026-11' }), { type: 'OTHER', payload: { ...payload, habitId: 'unrelated' } },
+    { ...item('Stretch'), type: 'DELETE' },
+  ], 'alice', '2026-12', 7);
+  assert.deepEqual([...ids], ['walk', 'stretch']);
+});
 
 test('a new guest sees empty copy and an add action', () => {
   const summary = buildTodaySummary({

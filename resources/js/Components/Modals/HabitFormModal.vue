@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { ref, computed, nextTick, watch } from 'vue';
 import {
   X,
   Plus,
@@ -52,6 +52,30 @@ const scheduleType = ref('all'); // 'all' | 'weekdays' | 'weekends' | 'custom'
 const customDays = ref([1, 2, 3, 4, 5, 6, 7]); // 1=Mon .. 7=Sun
 const hint = ref('');
 const validationError = ref('');
+const dialog = ref(null);
+const nameInput = ref(null);
+let returnFocus = null;
+
+watch(() => props.isOpen, async (isOpen) => {
+  if (isOpen) {
+    returnFocus = document.activeElement;
+    await nextTick();
+    nameInput.value?.focus();
+  } else {
+    await nextTick();
+    if (returnFocus?.isConnected) returnFocus.focus();
+  }
+});
+
+function keepTabInDialog(event) {
+  const controls = [...(dialog.value?.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)') || [])]
+    .filter((item) => item.getClientRects().length > 0);
+  if (!controls.length) return;
+  const end = event.shiftKey ? controls[0] : controls.at(-1);
+  if (document.activeElement !== end) return;
+  event.preventDefault();
+  (event.shiftKey ? controls.at(-1) : controls[0]).focus();
+}
 
 // Smart Suggestions
 const habitPresets = [
@@ -327,26 +351,22 @@ const handleDelete = () => {
 
 <template>
   <div v-if="isOpen" class="habit-modal-overlay" @click.self="emit('close')">
-    <div class="habit-modal-card" role="dialog" aria-modal="true" :aria-label="habit ? 'Edit Habit' : 'Add New Habit'">
+    <div ref="dialog" class="habit-modal-card" role="dialog" aria-modal="true" aria-labelledby="habit-dialog-title" @keydown.tab="keepTabInDialog" @keydown.escape.stop.prevent="emit('close')">
       <!-- Modal Header -->
       <div class="habit-modal__header">
         <div class="habit-modal__header-left">
-          <div class="habit-modal__header-icon">
-            <Sparkles class="icon-sm icon-gold" />
-          </div>
           <div>
-            <h3 class="habit-modal__title">{{ habit ? 'Edit Habit' : 'Create New Habit' }}</h3>
-            <span class="habit-modal__subtitle">Configure timing, points, and daily rhythm</span>
+            <h2 id="habit-dialog-title" class="habit-modal__title">{{ habit ? 'Edit habit' : 'Add a habit' }}</h2>
           </div>
         </div>
-        <button class="habit-modal__close-btn" @click="emit('close')" aria-label="Close modal">
+        <button type="button" class="habit-modal__close-btn" @click="emit('close')" aria-label="Close habit form">
           <X class="icon-sm" />
         </button>
       </div>
 
       <!-- Quick Template Suggestions (Add mode only) -->
       <div v-if="!habit" class="habit-modal__presets">
-        <span class="habit-modal__presets-label">Quick Suggestions:</span>
+        <span class="habit-modal__presets-label">Suggestions</span>
         <div class="habit-modal__presets-scroll">
           <button
             v-for="(p, idx) in habitPresets.slice(0, 8)"
@@ -363,23 +383,27 @@ const handleDelete = () => {
       <!-- Modal Body Form -->
       <div class="habit-modal__body">
         <!-- Error Banner -->
-        <div v-if="validationError" class="habit-modal__alert">
+        <div v-if="validationError" id="habit-name-error" class="habit-modal__alert" role="alert">
           {{ validationError }}
         </div>
 
         <!-- 1. Habit Title -->
         <div class="habit-form-group">
-          <label class="habit-form-label">
-            <span>Habit Title</span>
-            <span class="habit-form-label__req">*</span>
+          <label class="habit-form-label" for="habit-name">
+            <span>Habit name</span>
           </label>
           <input
             v-model="name"
+            id="habit-name"
+            ref="nameInput"
             type="text"
             class="habit-form-input"
-            placeholder="e.g. 05:00 Morning Stretch & Hydration"
+            placeholder="e.g. Walk outside"
             maxlength="120"
-            autofocus
+            required
+            :aria-invalid="Boolean(validationError)"
+            :aria-describedby="validationError ? 'habit-name-error' : undefined"
+            @input="validationError = ''"
             @keydown.enter.prevent="handleSave"
           />
         </div>
@@ -389,24 +413,26 @@ const handleDelete = () => {
           <div class="habit-form-label-row">
             <label class="habit-form-label">
               <Clock class="icon-xs" />
-              <span>Routine Timing</span>
+              <span>Timing</span>
             </label>
             <div class="timing-segmented-toggle">
               <button
                 type="button"
                 class="timing-toggle-btn"
                 :class="{ 'timing-toggle-btn--active': isTimed }"
+                :aria-pressed="isTimed"
                 @click="isTimed = true"
               >
-                ⏰ Timed
+                At a set time
               </button>
               <button
                 type="button"
                 class="timing-toggle-btn"
                 :class="{ 'timing-toggle-btn--active': !isTimed }"
+                :aria-pressed="!isTimed"
                 @click="isTimed = false"
               >
-                ☀️ Flexible / Anytime
+                Anytime
               </button>
             </div>
           </div>
@@ -558,7 +584,7 @@ const handleDelete = () => {
         <div class="habit-form-group">
           <label class="habit-form-label">
             <Calendar class="icon-xs" />
-            <span>Frequency & Active Days</span>
+            <span>Schedule</span>
           </label>
           <div class="schedule-type-row">
             <button
@@ -567,7 +593,7 @@ const handleDelete = () => {
               :class="{ 'schedule-pill--active': scheduleType === 'all' }"
               @click="scheduleType = 'all'"
             >
-              Every Day
+              Every day
             </button>
             <button
               type="button"
@@ -591,7 +617,7 @@ const handleDelete = () => {
               :class="{ 'schedule-pill--active': scheduleType === 'custom' }"
               @click="scheduleType = 'custom'"
             >
-              Custom Days
+              Custom days
             </button>
           </div>
 
@@ -603,6 +629,7 @@ const handleDelete = () => {
               type="button"
               class="custom-day-btn"
               :class="{ 'custom-day-btn--active': customDays.includes(day.id) }"
+              :aria-pressed="customDays.includes(day.id)"
               @click="toggleCustomDay(day.id)"
             >
               {{ day.label }}
@@ -614,7 +641,7 @@ const handleDelete = () => {
         <div class="habit-form-group">
           <label class="habit-form-label">
             <HelpCircle class="icon-xs" />
-            <span>Protocol Coaching Cue <small>(Optional)</small></span>
+            <span>Helpful cue <small>(optional)</small></span>
           </label>
           <input
             v-model="hint"
@@ -647,7 +674,7 @@ const handleDelete = () => {
           </button>
           <button type="button" class="btn btn--primary-action" @click="handleSave">
             <Check class="icon-sm" />
-            <span>{{ habit ? 'Save Changes' : 'Create Habit' }}</span>
+            <span>{{ habit ? 'Save changes' : 'Create habit' }}</span>
           </button>
         </div>
       </div>
@@ -1256,5 +1283,16 @@ const handleDelete = () => {
   background: #fef2f2;
   border-color: #ef4444;
   color: #b91c1c;
+}
+.habit-modal-card :is(button, input, select):focus-visible {
+  outline: 2px solid #435a1e;
+  outline-offset: 2px;
+}
+.habit-modal__close-btn, .habit-modal__footer button { min-height: 44px; }
+.habit-modal__footer { background: #f7f8f2; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+@media (max-width: 520px) {
+  .habit-modal-overlay { align-items: end; padding: 0; }
+  .habit-modal-card { max-height: min(92dvh, 100%); border-radius: 18px 18px 0 0; }
+  .habit-modal__footer { flex-wrap: wrap; gap: .5rem; padding-inline: .9rem; }
 }
 </style>

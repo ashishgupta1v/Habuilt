@@ -427,6 +427,35 @@ final class FollowUpGatesTest extends TestCase
         $this->assertSame(1, (int) DB::table('habit_check_ins')->where('id', 'kept-'.$userId)->value('points'));
     }
 
+    public function test_guest_import_rolls_back_when_a_new_day_has_no_owned_definition(): void
+    {
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('account-a'))
+            ->postJson('/api/guest-import', [
+                'custom_habits' => [['id' => 'walk', 'points' => 7]],
+                'weekly_reviews' => ['listSaved' => true],
+                'kept_days' => [
+                    ['habit_id' => 'walk', 'month_key' => '2026-11', 'day' => 1],
+                    ['habit_id' => 'missing', 'month_key' => '2026-11', 'day' => 1],
+                ],
+            ])->assertUnprocessable();
+        $this->assertDatabaseMissing('user_settings', ['user_id' => 'account-a']);
+        $this->assertDatabaseMissing('habit_check_ins', ['user_id' => 'account-a']);
+    }
+
+    public function test_legacy_string_definition_and_local_calendar_day_round_trip(): void
+    {
+        DB::table('user_settings')->insert(['user_id' => 'account-a', 'custom_habits' => '["Walk"]']);
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('account-a'));
+        $this->postJson('/habits/walk/check-ins', ['completed_at' => '2026-12-01T00:15:00+05:30'])->assertOk();
+        $this->assertDatabaseHas('habit_check_ins', ['habit_id' => 'Walk', 'completed_on' => '2026-12-01', 'points' => 1]);
+        $this->postJson('/habits/walk/check-ins', ['completed_on' => '2026-02-30'])->assertBadRequest();
+        $this->postJson('/api/guest-import', [
+            'custom_habits' => [['id' => 'Walk']],
+            'kept_days' => [['habit_id' => 'Walk', 'month_key' => '2026-11', 'day' => 1, 'completed_on' => '2026-12-01']],
+        ])->assertUnprocessable();
+        $this->assertDatabaseCount('habit_check_ins', 1);
+    }
+
     public function test_sunday_review_uses_the_saved_list_schedule_and_skips_archive(): void
     {
         DB::statement('CREATE TABLE IF NOT EXISTS user_protocols (

@@ -19,113 +19,61 @@ final class SpaCheckInLedger
 
     public const MAX_STORED_POINTS = 100;
 
-    public function isOnSavedList(string $userId, string $habitId): bool
-    {
-        if ($userId === '' || $habitId === '' || !Schema::hasTable('user_settings')) {
-            return false;
-        }
-
-        $settings = DB::table('user_settings')->where('user_id', $userId)->first();
-        if ($settings === null) {
-            return false;
-        }
-
-        return $this->pointsFromList($settings->custom_habits ?? null, $habitId) !== null;
-    }
-
-    public function resolvePoints(string $userId, string $habitId): int
-    {
-        $stored = $this->storedHabitPoints($userId, $habitId);
-        if ($stored === null) {
-            return self::DEFAULT_POINTS;
-        }
-
-        return max(self::DEFAULT_POINTS, min(self::MAX_STORED_POINTS, $stored));
-    }
-
+    /**
+     * A repeated delivery of an existing kept day succeeds even if the
+     * definition has since been removed. A new row always needs a definition.
+     */
     public function record(
         string $userId,
         string $habitId,
         string $monthKey,
         int $day,
         string $completedOn,
-        int $points,
         string $habitName = '',
         ?string $canonicalKey = null,
         string $source = 'web',
-    ): void {
-        DB::table('habit_check_ins')->upsert([
-            'id' => (string) Str::uuid(),
-            'user_id' => $userId,
-            'habit_id' => $habitId,
-            'habit_name' => $habitName,
-            'month_key' => $monthKey,
-            'day' => $day,
-            'completed_on' => $completedOn,
-            'points' => $points,
-            'canonical_key' => $canonicalKey,
-            'source' => $source,
-            'updated_at' => now(),
-            'created_at' => now(),
-        ], ['user_id', 'habit_id', 'month_key', 'day'], [
-            'habit_name', 'canonical_key', 'source', 'updated_at',
-        ]);
-    }
+    ): ?int {
+        return DB::transaction(function () use ($userId, $habitId, $monthKey, $day, $completedOn, $habitName, $canonicalKey, $source): ?int {
+            $rows = $this->dayRows($userId, $habitId, $monthKey, $day);
+            $existing = $rows->value('points');
+            if ($existing !== null) {
+                return (int) $existing;
+            }
+            $definition = $this->ownedDefinition($userId, $habitId);
+            if ($definition === null) {
+                return null;
+            }
 
-    /**
-     * Insert a kept day that is not already stored.
-     * An existing row, including its points, is left unchanged.
-     */
-    public function insertMissing(
-        string $userId,
-        string $habitId,
-        string $monthKey,
-        int $day,
-        string $completedOn,
-        int $points,
-        string $habitName = '',
-        string $source = 'guest-import',
-    ): bool {
-        $exists = DB::table('habit_check_ins')
-            ->where('user_id', $userId)
-            ->where('habit_id', $habitId)
-            ->where('month_key', $monthKey)
-            ->where('day', $day)
-            ->exists();
-        if ($exists) {
-            return false;
-        }
-
-        try {
-            DB::table('habit_check_ins')->insert([
+            DB::table('habit_check_ins')->insertOrIgnore([
                 'id' => (string) Str::uuid(),
                 'user_id' => $userId,
-                'habit_id' => $habitId,
+                'habit_id' => $definition['id'],
                 'habit_name' => $habitName,
                 'month_key' => $monthKey,
                 'day' => $day,
                 'completed_on' => $completedOn,
-                'points' => $points,
-                'canonical_key' => null,
+                'points' => max(self::DEFAULT_POINTS, min(self::MAX_STORED_POINTS, $definition['points'])),
+                'canonical_key' => $canonicalKey,
                 'source' => $source,
-                'updated_at' => now(),
                 'created_at' => now(),
+                'updated_at' => now(),
             ]);
-        } catch (\Throwable) {
-            return false;
-        }
+            return (int) $rows->firstOrFail(['points'])->points;
+        });
+    }
 
-        return true;
+    private function dayRows(string $userId, string $habitId, string $monthKey, int $day): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('habit_check_ins')
+            ->where('user_id', $userId)
+            ->where('month_key', $monthKey)
+            ->where('day', $day)
+            ->whereRaw('LOWER(habit_id) = LOWER(?)', [$habitId]);
     }
 
     public function remove(string $userId, string $habitId, string $monthKey, int $day): void
     {
-        DB::table('habit_check_ins')
-            ->where('user_id', $userId)
-            ->where('habit_id', $habitId)
-            ->where('month_key', $monthKey)
-            ->where('day', $day)
-            ->delete();
+        $this->dayRows($userId, $habitId, $monthKey, $day)->delete();
     }
 
     public function clearMonth(string $userId, string $monthKey): int
@@ -136,30 +84,29 @@ final class SpaCheckInLedger
             ->delete();
     }
 
-    private function storedHabitPoints(string $userId, string $habitId): ?int
+    /** @return array{id: string, points: int}|null */
+    private function ownedDefinition(string $userId, string $habitId): ?array
     {
         if ($userId === '' || $habitId === '') {
             return null;
         }
 
         if (Schema::hasTable('user_settings')) {
-            $settings = DB::table('user_settings')->where('user_id', $userId)->first();
-            $fromSettings = $this->pointsFromList($settings->custom_habits ?? null, $habitId);
-            if ($fromSettings !== null) {
+            $settings = DB::table('user_settings')->where('user_id', $userId)->lockForUpdate()->first();
+            $fromSettings = $this->definitionFromList($settings->custom_habits ?? null, $habitId);
+            $habits = $this->decodeList($settings->custom_habits ?? null);
+            $review = $this->decodeList($settings->weekly_reviews ?? null);
+            if ($fromSettings !== null || $habits !== [] || ($review['listSaved'] ?? false) === true) {
                 return $fromSettings;
             }
         }
 
         if (Schema::hasTable('user_protocols')) {
-            $protocols = DB::table('user_protocols')->where('user_id', $userId)->get(['habits', 'slots']);
+            $protocols = DB::table('user_protocols')->where('user_id', $userId)->lockForUpdate()->get(['habits']);
             foreach ($protocols as $protocol) {
-                $fromHabits = $this->pointsFromList($protocol->habits ?? null, $habitId);
+                $fromHabits = $this->definitionFromList($protocol->habits ?? null, $habitId);
                 if ($fromHabits !== null) {
                     return $fromHabits;
-                }
-                $fromSlots = $this->pointsFromList($protocol->slots ?? null, $habitId);
-                if ($fromSlots !== null) {
-                    return $fromSlots;
                 }
             }
         }
@@ -167,38 +114,37 @@ final class SpaCheckInLedger
         if (Schema::hasTable('habits')) {
             $row = DB::table('habits')
                 ->where('user_id', $userId)
-                ->get(['id', 'points_per_check_in'])
-                ->first(fn (object $habit): bool => $this->sameId((string) $habit->id, $habitId));
+                ->whereRaw('LOWER(id) = LOWER(?)', [$habitId])
+                ->lockForUpdate()->first(['id', 'points_per_check_in']);
             if ($row !== null && isset($row->points_per_check_in)) {
-                return (int) $row->points_per_check_in;
+                return ['id' => (string) $row->id, 'points' => (int) $row->points_per_check_in];
             }
         }
 
         return null;
     }
 
-    private function pointsFromList(mixed $value, string $habitId): ?int
+    private function decodeList(mixed $value): array
     {
-        $decoded = is_string($value) ? json_decode($value, true) : $value;
-        if (!is_array($decoded)) {
-            return null;
-        }
+        $value = is_string($value) ? json_decode($value, true) : $value;
+        return is_array($value) ? $value : [];
+    }
 
-        foreach ($decoded as $item) {
+    /** @return array{id: string, points: int}|null */
+    private function definitionFromList(mixed $value, string $habitId): ?array
+    {
+        foreach ($this->decodeList($value) as $item) {
+            if (is_string($item) && $this->sameId($item, $habitId)) {
+                return ['id' => $item, 'points' => self::DEFAULT_POINTS];
+            }
             if (!is_array($item)) {
                 continue;
             }
             $id = (string) ($item['id'] ?? $item['habit_id'] ?? '');
-            if (!$this->sameId($id, $habitId)) {
-                continue;
+            if ($this->sameId($id, $habitId)) {
+                return ['id' => $id, 'points' => (int) ($item['points'] ?? $item['points_per_check_in'] ?? self::DEFAULT_POINTS)];
             }
-            if (!array_key_exists('points', $item) && !array_key_exists('points_per_check_in', $item)) {
-                return self::DEFAULT_POINTS;
-            }
-
-            return (int) ($item['points'] ?? $item['points_per_check_in']);
         }
-
         return null;
     }
 

@@ -3,6 +3,7 @@ import { onMounted, ref, watch } from 'vue';
 import { callLocalApi } from '@/lib/supabase';
 
 const props = defineProps({
+  partnerStatus: { type: String, default: null },
   suggestedDayType: { type: String, default: 'home' },
 });
 
@@ -37,7 +38,7 @@ const normalizeType = (value) => {
   return 'home';
 };
 
-const statusLabel = (status) => (status === 'kept' ? 'Kept' : 'Not yet');
+const statusLabel = (status) => (status === 'kept' ? 'Kept' : status === 'not_yet' ? 'Not yet' : 'Status unavailable');
 
 const loadDay = async () => {
   loading.value = true;
@@ -103,8 +104,7 @@ onMounted(loadDay);
       </article>
       <article class="household-day__person">
         <span>Partner</span>
-        <strong>{{ statusLabel(day.partner.status) }}</strong>
-        <em>{{ day.partner.day_type || 'No day type yet' }}</em>
+        <strong>{{ statusLabel(partnerStatus) }}</strong>
       </article>
     </div>
 
@@ -125,13 +125,7 @@ onMounted(loadDay);
           {{ anchor.label }}
         </button>
       </div>
-      <p class="household-day__note">
-        Shared anchors:
-        <template v-if="day.shared_anchors?.length">
-          {{ day.shared_anchors.map((anchor) => anchor.label).join(', ') }}
-        </template>
-        <template v-else>none yet. Both of you choose the same one.</template>
-      </p>
+      <p class="household-day__note">Your day type and selected anchors are private.</p>
     </div>
   </section>
 </template>

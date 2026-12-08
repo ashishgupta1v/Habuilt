@@ -12,10 +12,16 @@ test('the share image no longer uses the old poster language', () => {
   assert.match(share, /#F7F8F2/);
   assert.match(share, /#0C110D/);
   assert.match(share, /Kept today/);
-  assert.match(share, /Kept together/);
+  assert.match(share, /partnerDay\?\.status === 'kept'/);
+  assert.match(share, /partnerDay\?\.date/);
+  for (const hidden of ['partnerPoints', 'alignmentScore', 'sharedAnchors']) {
+    assert.equal(share.includes(hidden), false, hidden);
+  }
 });
 
-test('a custom partner note is not labeled as a warrior ping', () => {
-  assert.equal(partner.includes('Warrior Ping'), false);
-  assert.match(partner, /label: 'Note'/);
+test('the partner view distinguishes the two statuses and an unavailable response', () => {
+  assert.match(partner, /'Kept'/);
+  assert.match(partner, /'Not yet'/);
+  assert.match(partner, /'Status unavailable'/);
+  assert.doesNotMatch(partner, /partnerPresence|sharedAnchors|alignmentScore|currentWindow/);
 });

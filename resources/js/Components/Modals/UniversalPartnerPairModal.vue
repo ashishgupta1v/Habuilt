@@ -21,7 +21,6 @@ import {
   getPartnerConnection,
   disconnectPartner
 } from '@/lib/partnerPairing';
-import { broadcastPartnerEvent } from '@/lib/supabase';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -34,7 +33,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'paired', 'unpaired', 'toast']);
 
 const activeTab = ref('invite'); // 'invite' | 'join'
-const inviteCode = ref('HAB-....');
+const inviteCode = ref('');
 const isCopiedCode = ref(false);
 const isCopiedLink = ref(false);
 const isSubmitting = ref(false);
@@ -43,7 +42,7 @@ const partnerInputAlias = ref('');
 const activeConnection = ref(null);
 
 const pairUrl = computed(() => {
-  if (typeof window === 'undefined') return '';
+  if (typeof window === 'undefined' || !inviteCode.value) return '';
   const origin = window.location.origin;
   const path = window.location.pathname;
   return `${origin}${path}#pair=${inviteCode.value}`;
@@ -64,18 +63,16 @@ const partnerName = computed(() => {
 
 const loadState = async () => {
   try {
-    const code = await getOrCreateInviteCode(props.userId);
-    inviteCode.value = code;
-
     const connection = await getPartnerConnection(props.userId);
     activeConnection.value = connection;
+    inviteCode.value = !connection && !isGuestAccount.value ? await getOrCreateInviteCode(props.userId) : '';
   } catch (e) {
     console.warn('[PartnerModal] Error loading state:', e);
   }
 };
 
 onMounted(() => {
-  loadState();
+  if (props.isOpen) loadState();
 });
 
 watch(() => props.isOpen, (open) => {
@@ -85,6 +82,7 @@ watch(() => props.isOpen, (open) => {
 });
 
 const handleCopyCode = async () => {
+  if (!inviteCode.value) return;
   try {
     await navigator.clipboard.writeText(inviteCode.value);
     isCopiedCode.value = true;
@@ -96,6 +94,7 @@ const handleCopyCode = async () => {
 };
 
 const handleCopyLink = async () => {
+  if (!inviteCode.value) return;
   try {
     await navigator.clipboard.writeText(pairUrl.value);
     isCopiedLink.value = true;
@@ -138,16 +137,15 @@ const handleDisconnect = async () => {
   if (!confirm('Are you sure you want to disconnect from your partner?')) return;
 
   try {
-    await broadcastPartnerEvent({
-      type: 'partner_unpair',
-      partner: props.displayName,
-      userId: props.userId,
-    });
-  } catch (_) {}
-
-  await disconnectPartner(props.userId);
+    await disconnectPartner(props.userId);
+  } catch (error) {
+    emit('toast', error.message);
+    return;
+  }
   activeConnection.value = null;
+  inviteCode.value = '';
   emit('unpaired');
+  await loadState();
   emit('toast', 'Partner disconnected.');
 };
 </script>
@@ -235,11 +233,12 @@ const handleDisconnect = async () => {
         <!-- ══ TAB 1: INVITE PARTNER ══ -->
         <div v-if="activeTab === 'invite'" class="partner-pair-tab-content">
           <div class="partner-pair-code-card">
-            <div class="partner-pair-code-label">Your 6-Character Pair Code</div>
+            <div class="partner-pair-code-label">Your invite code</div>
             <div class="partner-pair-code-pill">
-              <span class="partner-code-value partner-pair-code-val">{{ inviteCode }}</span>
+              <span class="partner-code-value partner-pair-code-val">{{ inviteCode || 'Invite unavailable' }}</span>
               <button
                 id="btn-copy-code"
+                :disabled="!inviteCode"
                 type="button"
                 class="partner-copy-btn"
                 @click="handleCopyCode"
@@ -269,6 +268,7 @@ const handleDisconnect = async () => {
               />
               <button
                 id="btn-copy-link"
+                :disabled="!inviteCode"
                 type="button"
                 class="btn-copy-link"
                 @click="handleCopyLink"

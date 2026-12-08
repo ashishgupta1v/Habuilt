@@ -28,24 +28,27 @@ object LaravelCheckInClient {
     const val LAST_SUCCESS_KEY = "laravel_check_in_last_success"
     const val MAX_ATTEMPTS = 5
 
+    fun localDate(date: Date = Date()): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
+
     fun syncCompletion(
         context: Context,
+        owner: String,
         habitId: String,
         habitName: String,
-        day: Int,
+        date: String,
         points: Int,
         onComplete: (() -> Unit)? = null,
     ) {
         Thread {
             try {
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                val now = Date()
                 val item = JSONObject().apply {
+                    put("user_id", owner)
                     put("habit_id", habitId)
                     put("habit_name", habitName)
-                    put("month_key", SimpleDateFormat("yyyy-MM", Locale.US).format(now))
-                    put("day", day)
-                    put("completed_on", SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now))
+                    put("month_key", date.take(7))
+                    put("day", date.takeLast(2).toInt())
+                    put("completed_on", date)
                     put("points", points)
                     put("source", "android_widget")
                 }
@@ -59,6 +62,7 @@ object LaravelCheckInClient {
         }.start()
     }
 
+    @Synchronized
     fun flush(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val userId = prefs.getString("user_id", "") ?: ""
@@ -79,8 +83,29 @@ object LaravelCheckInClient {
         var succeeded = false
         for (index in 0 until queue.length()) {
             val row = queue.optJSONObject(index) ?: continue
-            if (postCheckIn(context, token, row)) {
+            val owner = row.optString("user_id")
+            if (owner.isBlank()) {
+                deadLetters.put(row)
+                continue
+            }
+            if (owner != userId) {
+                remaining.put(row)
+                continue
+            }
+            val status = postCheckIn(context, token, row)
+            if (status in 200..299) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    HabitActionReceiver.markDisplayedDay(context, owner, row.optString("completed_on"), row.optString("habit_id"), row.optInt("points", 1))
+                }
                 succeeded = true
+                continue
+            }
+            if (status == 400 || status == 422) {
+                deadLetters.put(row)
+                continue
+            }
+            if (status == 401 || status == 403) {
+                remaining.put(row)
                 continue
             }
             val attempts = row.optInt("attempts", 0) + 1
@@ -136,6 +161,7 @@ object LaravelCheckInClient {
         HabuiltDueNowWidget.updateAllWidgets(context)
     }
 
+    @Synchronized
     private fun enqueue(prefs: SharedPreferences, item: JSONObject) {
         val queue = readQueue(prefs)
         val habitId = item.optString("habit_id")
@@ -143,7 +169,7 @@ object LaravelCheckInClient {
         val monthKey = item.optString("month_key")
         for (index in 0 until queue.length()) {
             val existing = queue.optJSONObject(index) ?: continue
-            if (existing.optString("habit_id") == habitId
+            if (existing.optString("user_id") == item.optString("user_id") && existing.optString("habit_id") == habitId
                 && existing.optInt("day") == day
                 && existing.optString("month_key") == monthKey
             ) {
@@ -166,7 +192,7 @@ object LaravelCheckInClient {
         }
     }
 
-    private fun postCheckIn(context: Context, token: String, item: JSONObject): Boolean {
+    private fun postCheckIn(context: Context, token: String, item: JSONObject): Int {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL("$APP_ORIGIN/api/habits/check-ins").openConnection() as HttpURLConnection).apply {
@@ -179,6 +205,7 @@ object LaravelCheckInClient {
                 setRequestProperty("Authorization", "Bearer $token")
             }
             val payload = JSONObject().apply {
+                put("user_id", item.getString("user_id"))
                 put("habit_id", item.optString("habit_id"))
                 put("habit_name", item.optString("habit_name"))
                 put("month_key", item.optString("month_key"))
@@ -196,19 +223,20 @@ object LaravelCheckInClient {
                     .edit()
                     .putString(SESSION_NOTICE_KEY, "Open Habuilt")
                     .apply()
-                return false
             }
             if (code in 200..299) {
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val receipt = JSONObject(body)
+                if (receipt.has("points")) item.put("points", receipt.getInt("points"))
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit()
                     .remove(SESSION_NOTICE_KEY)
                     .apply()
-                return true
             }
-            false
+            code
         } catch (e: Exception) {
             Log.w(TAG, "Laravel check-in was not reachable")
-            false
+            0
         } finally {
             connection?.disconnect()
         }

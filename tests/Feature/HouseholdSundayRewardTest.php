@@ -44,6 +44,7 @@ final class HouseholdSundayRewardTest extends TestCase
         )');
         DB::statement('CREATE TABLE IF NOT EXISTS user_settings (
             user_id TEXT PRIMARY KEY,
+            time_zone TEXT,
             progressive_settings TEXT DEFAULT "{}",
             custom_habits TEXT DEFAULT "[]",
             rewards TEXT DEFAULT "[]",
@@ -120,6 +121,8 @@ final class HouseholdSundayRewardTest extends TestCase
 
     public function test_accepted_pair_sees_today_status_only(): void
     {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-04 01:30:00', 'UTC'));
+        DB::table('user_settings')->insert(['user_id' => 'usr_bob', 'time_zone' => 'America/Los_Angeles']);
         $this->connect('pair-live', 'usr_alice', 'usr_bob', 'connected');
         DB::table('habit_check_ins')->insert([
             'id' => 'alice-private',
@@ -144,10 +147,11 @@ final class HouseholdSundayRewardTest extends TestCase
 
         $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('usr_bob'))
             ->postJson('/api/household-day', [
-                'date' => $this->today,
+                'date' => '2024-01-01',
                 'day_type' => 'office',
                 'anchors' => ['evening-check'],
-            ])->assertOk();
+            ])->assertOk()->assertJsonPath('partner.status', 'kept')
+                ->assertJsonPath('partner.date', $this->today);
 
         DB::statement('CREATE TABLE IF NOT EXISTS user_biomarkers (
             id TEXT PRIMARY KEY,
@@ -186,9 +190,9 @@ final class HouseholdSundayRewardTest extends TestCase
             ->assertJsonPath('you.status', 'kept')
             ->assertJsonPath('you.day_type', 'home')
             ->assertJsonPath('partner.status', 'not_yet')
-            ->assertJsonPath('partner.day_type', 'office')
-            ->assertJsonPath('shared_anchors.0.key', 'evening-check')
-            ->assertJsonPath('shared_anchors.0.label', 'Evening check')
+            ->assertJsonPath('partner.day_type', null)
+            ->assertJsonPath('partner.date', '2026-11-03')
+            ->assertJsonPath('your_anchors.0.key', 'evening-check')
             ->assertJsonMissingPath('check_ins')
             ->assertJsonMissingPath('habit_check_ins')
             ->assertJsonMissingPath('user_biomarkers')
@@ -204,7 +208,25 @@ final class HouseholdSundayRewardTest extends TestCase
         $this->assertStringNotContainsString('SECRET_MONTHLY_STATE', $body);
         $this->assertStringNotContainsString('"points"', $body);
         $this->assertStringNotContainsString('habit_id', $body);
-        $this->assertCount(1, $response->json('shared_anchors'));
+        $this->assertSame([], $response->json('shared_anchors'));
+        $this->getJson('/api/partner-metrics?partner_user_id=usr_bob&date=2020-01-01')
+            ->assertExactJson(['date' => '2026-11-03', 'status' => 'not_yet']);
+    }
+
+    public function test_reporting_device_zone_preserves_checklist_revision_and_ownership(): void
+    {
+        $stamp = '2026-11-01 10:23:00';
+        DB::table('user_settings')->insert([
+            'user_id' => 'usr_alice', 'custom_habits' => '[{"id":"walk"}]', 'updated_at' => $stamp,
+        ]);
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('usr_alice'));
+        $this->postJson('/api/user-settings/time-zone', ['time_zone' => 'America/New_York'])->assertOk();
+        $this->postJson('/api/user-settings/time-zone', ['time_zone' => 'Invalid/Zone'])->assertUnprocessable();
+        $this->postJson('/api/user-settings/time-zone', ['user_id' => 'usr_bob', 'time_zone' => 'UTC'])->assertForbidden();
+        $this->assertDatabaseHas('user_settings', [
+            'user_id' => 'usr_alice', 'time_zone' => 'America/New_York',
+            'custom_habits' => '[{"id":"walk"}]', 'updated_at' => $stamp,
+        ]);
     }
 
     public function test_sunday_review_uses_the_callers_check_ins(): void

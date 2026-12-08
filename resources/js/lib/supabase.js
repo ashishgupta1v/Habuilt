@@ -5,7 +5,7 @@ import { syncEngine, enqueueOfflineMutation, flushOfflineMutationQueue } from '.
 import { isRetryableAccountId } from './syncQueuePolicy.js';
 import { apiUrl, getMemoryAccessToken, isNativeApp, purgeLegacyAuthStorage, restoreBrowserSession } from './browserSession.js';
 import { settingsReadFromBody } from './followUpGates.js';
-import { CHECK_IN_REJECTED_EVENT, classifyCheckInWrite } from './checkInWrite.js';
+import { CHECK_IN_REJECTED_EVENT, CHECK_IN_SAVED_EVENT, classifyCheckInWrite } from './checkInWrite.js';
 import { createTabAuthStorage, HABUILT_AUTH_FLOW } from './authFlow.js';
 
 purgeLegacyAuthStorage();
@@ -243,6 +243,7 @@ export const recordHabitCheckIn = async ({
   // 1. Primary: Save directly to Hostinger KVM 2 PostgreSQL via local API
   if (USE_LOCAL_API) {
     const localRes = await callLocalApi('/api/habits/check-ins', 'POST', {
+      user_id: userId,
       habit_id: String(habitId),
       habit_name: habitName,
       month_key: monthKey,
@@ -256,6 +257,7 @@ export const recordHabitCheckIn = async ({
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(CHECK_IN_REJECTED_EVENT, {
           detail: {
+            userId,
             habitId: String(habitId),
             monthKey,
             day: Number(day),
@@ -271,16 +273,12 @@ export const recordHabitCheckIn = async ({
     }
 
     if (localRes && localRes.success) {
+      window.dispatchEvent(new CustomEvent(CHECK_IN_SAVED_EVENT, {
+        detail: { userId, habitId, monthKey, day, kept: true, points: localRes.points },
+      }));
       // Notify other open tabs immediately
       if (tabSyncChannel) {
-        tabSyncChannel.postMessage({
-          type: 'CHECKIN_MUTATION',
-          eventType: 'INSERT',
-          userId,
-          habitId: String(habitId),
-          monthKey,
-          day: Number(day),
-        });
+        tabSyncChannel.postMessage({ type: 'CHECKINS_CHANGED' });
       }
 
       // Non-blocking async dispatch to ZoetiCoach WS18 Habit Cloud API
@@ -326,6 +324,7 @@ export const removeHabitCheckIn = async ({ userId, habitId, monthKey, day }, ski
   // 1. Primary: Hostinger KVM 2 local API
   if (USE_LOCAL_API) {
     const localRes = await callLocalApi('/api/habits/check-ins', 'DELETE', {
+      user_id: userId,
       habit_id: String(habitId),
       month_key: monthKey,
       day: Number(day),
@@ -336,15 +335,11 @@ export const removeHabitCheckIn = async ({ userId, habitId, monthKey, day }, ski
     }
 
     if (localRes && localRes.success) {
+      window.dispatchEvent(new CustomEvent(CHECK_IN_SAVED_EVENT, {
+        detail: { userId, habitId, monthKey, day, kept: false },
+      }));
       if (tabSyncChannel) {
-        tabSyncChannel.postMessage({
-          type: 'CHECKIN_MUTATION',
-          eventType: 'DELETE',
-          userId,
-          habitId: String(habitId),
-          monthKey,
-          day: Number(day),
-        });
+        tabSyncChannel.postMessage({ type: 'CHECKINS_CHANGED' });
       }
 
       dispatchZoetiCoachEvent({
@@ -387,7 +382,7 @@ export const loadMonthCheckIns = async (userId, monthKey) => {
     }
   }
 
-  return [];
+  return null;
 };
 
 /**
@@ -451,125 +446,15 @@ export const loadUserSettings = async (userId) => {
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// 3. REALTIME SYNC & PARTNER BROADCASTS
+// 3. Cross-tab refresh. Fetch account data with each tab's authenticated session.
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export const subscribeToHabitCheckIns = (userId, onCheckInChange) => {
-  if (!userId) return { unsubscribe() {} };
-
-  let listener = null;
-  if (tabSyncChannel) {
-    listener = (event) => {
-      if (event.data?.type === 'CHECKIN_MUTATION' && event.data?.userId === userId) {
-        if (typeof onCheckInChange === 'function') {
-          onCheckInChange({
-            eventType: event.data.eventType,
-            new: { habit_id: event.data.habitId, day: event.data.day, month_key: event.data.monthKey },
-            old: { habit_id: event.data.habitId, day: event.data.day, month_key: event.data.monthKey },
-          });
-        }
-      }
-    };
-    tabSyncChannel.addEventListener('message', listener);
-  }
-
-  return {
-    unsubscribe() {
-      if (listener && tabSyncChannel) tabSyncChannel.removeEventListener('message', listener);
-    },
+export const subscribeToHabitCheckIns = (userId, reload) => {
+  const listener = (event) => {
+    if (event.data?.type === 'CHECKINS_CHANGED' || event.data?.type === 'CHECKIN_MUTATION') reload();
   };
-};
-
-export const getPairChannelId = (userA, userB) => {
-  if (!userA || !userB) return null;
-  const sorted = [userA.trim().toLowerCase(), userB.trim().toLowerCase()].sort();
-  return `habuilt-pair-${sorted[0]}-${sorted[1]}`;
-};
-
-let globalLocalPartnerBc = null;
-if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-  try {
-    globalLocalPartnerBc = new BroadcastChannel('habuilt_local_partner_sync');
-  } catch (_) {}
-}
-
-export const initCoupleBroadcastChannel = (arg1, arg2) => {
-  let onPartnerEvent = null;
-  let channelName = null;
-
-  if (typeof arg1 === 'function') {
-    onPartnerEvent = arg1;
-    channelName = typeof arg2 === 'string' ? arg2 : null;
-  } else if (arg1 && typeof arg1 === 'object') {
-    onPartnerEvent = arg1.onPartnerEvent;
-    if (arg1.userId && arg1.partnerId) {
-      channelName = getPairChannelId(arg1.userId, arg1.partnerId);
-    } else if (arg1.channelName) {
-      channelName = arg1.channelName;
-    }
-  }
-
-  // 1. Hook into browser BroadcastChannel for zero-latency local multi-tab / offline / test sync
-  if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-    try {
-      if (!globalLocalPartnerBc) {
-        globalLocalPartnerBc = new BroadcastChannel('habuilt_local_partner_sync');
-      }
-      globalLocalPartnerBc.onmessage = (event) => {
-        if (event && event.data && typeof onPartnerEvent === 'function') {
-          onPartnerEvent(event.data);
-        }
-      };
-    } catch (_) {}
-  }
-
-  return {
-    supabaseChannel: null,
-    send: (payload) => broadcastPartnerEvent(payload, channelName),
-    unsubscribe() {},
-  };
-};
-
-export const broadcastPartnerEvent = async (arg1, arg2) => {
-  let payload = null;
-  let channel = null;
-
-  if (arg1 && typeof arg1 === 'object' && ('type' in arg1 || 'event' in arg1 || 'nudge' in arg1)) {
-    payload = arg1;
-    channel = arg2;
-  } else {
-    channel = arg1;
-    payload = arg2;
-  }
-
-  if (!payload) return false;
-  const enrichedPayload = { ...payload, sentAt: new Date().toISOString() };
-
-  // Always broadcast locally across browser contexts
-  if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-    try {
-      if (!globalLocalPartnerBc) {
-        globalLocalPartnerBc = new BroadcastChannel('habuilt_local_partner_sync');
-      }
-      globalLocalPartnerBc.postMessage(enrichedPayload);
-    } catch (_) {}
-  }
-
-  // Broadcast to remote Supabase Realtime channel if available
-  if (channel && typeof channel.send === 'function') {
-    try {
-      await channel.send({
-        type: 'broadcast',
-        event: 'partner_action',
-        payload: enrichedPayload,
-      });
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  return true;
+  if (userId) tabSyncChannel?.addEventListener('message', listener);
+  return { unsubscribe: () => tabSyncChannel?.removeEventListener('message', listener) };
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════

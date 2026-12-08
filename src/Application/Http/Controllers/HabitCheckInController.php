@@ -43,27 +43,27 @@ final readonly class HabitCheckInController
             }
         }
 
-        $timestamp = $completedOn !== '' ? strtotime($completedOn) : false;
-        if ($timestamp === false) {
+        $parsed = date_parse($completedOn);
+        if ($parsed['error_count'] || $parsed['warning_count'] || !$parsed['year'] || !$parsed['month'] || !$parsed['day']) {
             return response()->json(['error' => 'Invalid check-in payload'], 400);
         }
 
-        $day = (int) date('j', $timestamp);
-        $monthKey = date('Y-m', $timestamp);
-        $completedOn = date('Y-m-d', $timestamp);
-        $points = $this->checkIns->resolvePoints($userId, $habitId);
-
-        $this->checkIns->record(
+        $day = $parsed['day'];
+        $monthKey = sprintf('%04d-%02d', $parsed['year'], $parsed['month']);
+        $completedOn = sprintf('%s-%02d', $monthKey, $day);
+        $recorded = $this->checkIns->record(
             $userId,
             $habitId,
             $monthKey,
             $day,
             $completedOn,
-            $points,
             (string) $request->input('habit_name', ''),
             null,
             substr((string) $request->input('source', 'web'), 0, 32),
         );
+        if ($recorded === null) {
+            return response()->json(['error' => 'Unknown habit'], 422);
+        }
 
         return response()->json(['success' => true]);
     }

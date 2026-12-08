@@ -1,36 +1,19 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import {
-  BarChart3,
   Calendar,
   Flame,
-  Trophy,
   Activity,
-  Target,
-  Award,
-  TrendingUp,
-  Zap,
-  CheckCircle2,
-  Sparkles,
   FileSpreadsheet,
 } from 'lucide-vue-next';
 import { callLocalApi } from '@/lib/supabase';
 import { biomarkerRowsToCsv, downloadCsv } from '@/lib/biomarkerExport';
 
 const props = defineProps({
-  consistencyScore: { type: Number, default: 0 },
-  consistencyGrade: { type: Object, required: true },
-  systemStreak: { type: Object, required: true },
-  levelData: { type: Object, required: true },
-  levelTitle: { type: String, default: 'Starter' },
-  totalXP: { type: Number, default: 0 },
-  availableWallet: { type: Number, default: 0 },
-  monthlyTotalEarned: { type: Number, default: 0 },
   heatmapData: { type: Array, default: () => [] },
   hoveredHeatmapDay: { type: Number, default: null },
   hoveredHeatmapCell: { type: Object, default: null },
   habitStreaks: { type: Array, default: () => [] },
-  milestoneBadges: { type: Array, default: () => [] },
   // Biomarkers & Recovery Props
   biomarkers: { type: Object, default: () => ({ stiffnessMin: 0, energyRating: 8, note: '' }) },
   hydrationMl: { type: Number, default: 0 },
@@ -50,6 +33,23 @@ const emit = defineEmits([
 
 const savedBiomarkers = ref([]);
 const biomarkerLoadError = ref(false);
+const selectedDay = ref(null);
+const activeDay = computed(() => props.hoveredHeatmapCell
+  || props.heatmapData.find((cell) => cell.day === selectedDay.value && !cell.isFuture));
+const activeStreaks = computed(() => props.habitStreaks.filter((habit) => habit.current > 0).slice(0, 5));
+const totals = computed(() => props.heatmapData.reduce((result, cell) => {
+  if (!cell.isFuture) {
+    result.kept += cell.completed;
+    result.scheduled += cell.total;
+  }
+  return result;
+}, { kept: 0, scheduled: 0 }));
+
+function describeDay(cell) {
+  if (cell.isFuture) return `Day ${cell.day}, upcoming`;
+  if (!cell.total) return `Day ${cell.day}, nothing scheduled`;
+  return `Day ${cell.day}, ${cell.completed} of ${cell.total} habits kept`;
+}
 
 const exportSavedBiomarkers = () => {
   if (biomarkerLoadError.value) {
@@ -65,6 +65,7 @@ const exportSavedBiomarkers = () => {
 
 import { onMounted, onUnmounted } from 'vue';
 import { gsap } from 'gsap';
+import { prefersReducedMotion } from '@/lib/calmMotion';
 
 const analyticsRef = ref(null);
 let gsapCtx = null;
@@ -80,7 +81,7 @@ onMounted(async () => {
     }
   }
 
-  if (analyticsRef.value) {
+  if (analyticsRef.value && !prefersReducedMotion()) {
     gsapCtx = gsap.context(() => {
       gsap.from('.analytics-glass-card', {
         y: 16,
@@ -109,91 +110,29 @@ onUnmounted(() => {
 
 <template>
   <div class="analytics-dashboard calm-tool" ref="analyticsRef">
-    <!-- 4 Luxury Glass KPI Cards -->
-    <div class="analytics-kpi-grid">
-      <!-- KPI 1: Consistency Score & Grade -->
-      <div class="analytics-glass-card analytics-glass-card--score">
-        <div class="analytics-card-header">
-          <span class="analytics-card-label">Kept rate</span>
-          <span v-if="consistencyGrade.grade" class="grade-badge" :class="consistencyGrade.class">{{ consistencyGrade.grade }}</span>
-        </div>
-        <div class="analytics-card-main">
-          <span class="analytics-card-number mono-num">{{ consistencyScore }}</span>
-          <span class="analytics-card-denom">/100</span>
-        </div>
-        <div class="analytics-card-footer">
-          <span class="analytics-card-subtext">{{ consistencyGrade.text }}</span>
-        </div>
-      </div>
-
-      <!-- KPI 2: System Rank & XP Progress -->
-      <div class="analytics-glass-card analytics-glass-card--xp">
-        <div class="analytics-card-header">
-          <span class="analytics-card-label">Level</span>
-          <span class="analytics-level-tag">Lv. {{ levelData.level }}</span>
-        </div>
-        <div class="analytics-card-main">
-          <span class="analytics-rank-title">{{ levelTitle }}</span>
-        </div>
-        <div class="analytics-card-footer">
-          <div class="analytics-xp-bar-wrap">
-            <div class="analytics-xp-bar-fill" :style="{ width: levelData.levelPct + '%' }"></div>
-          </div>
-          <span class="analytics-xp-label mono-num">{{ levelData.xpInLevel }} / {{ levelData.xpForNext }} XP ({{ totalXP }} total)</span>
-        </div>
-      </div>
-
-      <!-- KPI 3: System Streak -->
-      <div class="analytics-glass-card analytics-glass-card--streak">
-        <div class="analytics-card-header">
-          <span class="analytics-card-label">Streak</span>
-          <Flame class="icon-sm icon-flame-gold" />
-        </div>
-        <div class="analytics-card-main">
-          <span class="analytics-card-number mono-num">{{ systemStreak.current }}</span>
-          <span class="analytics-card-unit">days</span>
-        </div>
-        <div class="analytics-card-footer">
-          <span class="analytics-card-subtext">All-Time Best: {{ systemStreak.best }} days</span>
-        </div>
-      </div>
-
-      <!-- KPI 4: Point Wallet -->
-      <div class="analytics-glass-card analytics-glass-card--wallet">
-        <div class="analytics-card-header">
-          <span class="analytics-card-label">Points</span>
-          <Award class="icon-sm icon-award-gold" />
-        </div>
-        <div class="analytics-card-main">
-          <span class="analytics-card-number mono-num">{{ availableWallet }}</span>
-          <span class="analytics-card-unit">pts</span>
-        </div>
-        <div class="analytics-card-footer">
-          <span class="analytics-card-subtext">Earned this month: {{ monthlyTotalEarned }} pts</span>
-        </div>
-      </div>
-    </div>
-
     <!-- 31-Day Activity Matrix Heatmap -->
     <div class="analytics-panel analytics-panel--heatmap">
       <div class="analytics-panel-head">
         <div class="analytics-panel-title">
           <Calendar class="icon-sm icon-panel-gold" />
-          <span>This month</span>
+          <span>Daily check-ins</span>
         </div>
         <div class="analytics-heatmap-legend">
-          <span class="legend-text">0%</span>
+          <span class="legend-text">None kept</span>
           <span class="heatmap-legend-box hm-lvl-0"></span>
           <span class="heatmap-legend-box hm-lvl-1"></span>
           <span class="heatmap-legend-box hm-lvl-2"></span>
           <span class="heatmap-legend-box hm-lvl-3"></span>
           <span class="heatmap-legend-box hm-lvl-4"></span>
-          <span class="legend-text">100%</span>
+          <span class="legend-text">All kept</span>
         </div>
       </div>
 
-      <div class="analytics-heatmap-grid">
-        <div
+      <p v-if="totals.scheduled" class="check-in-summary">{{ totals.kept }} of {{ totals.scheduled }} scheduled habits kept so far.</p>
+      <p v-else class="check-in-summary">No habits scheduled for elapsed days this month.</p>
+      <div class="analytics-heatmap-grid" role="group" aria-label="Check-ins by day">
+        <button
+          type="button"
           v-for="cell in heatmapData"
           :key="'hm-cell-' + cell.day"
           class="analytics-heatmap-square"
@@ -202,72 +141,53 @@ onUnmounted(() => {
             cell.isToday ? 'analytics-heatmap-square--today' : '',
             cell.isFuture ? 'analytics-heatmap-square--future' : '',
             hoveredHeatmapDay === cell.day ? 'analytics-heatmap-square--hovered' : '',
+            !cell.total ? 'heatmap-no-schedule' : '',
           ]"
           @mouseenter="emit('update:hoveredHeatmapDay', cell.day)"
           @mouseleave="emit('update:hoveredHeatmapDay', null)"
-          @click="emit('select-heatmap-day', cell.day)"
-          :title="cell.isFuture ? `Day ${cell.day} (Future)` : `Day ${cell.day}: ${cell.completed}/${cell.total} habits (${cell.pct}%) • ${cell.points} pts`"
+          @focus="emit('update:hoveredHeatmapDay', cell.day)"
+          @blur="emit('update:hoveredHeatmapDay', null)"
+          @click="selectedDay = cell.day"
+          :aria-label="describeDay(cell)"
+          :aria-pressed="selectedDay === cell.day"
+          :aria-current="cell.isToday ? 'date' : undefined"
+          :disabled="cell.isFuture"
         >
           <span class="analytics-heatmap-day-num mono-num">{{ cell.day }}</span>
-        </div>
+        </button>
       </div>
 
       <!-- Live Hover / Tap Tooltip Details -->
-      <div v-if="hoveredHeatmapCell" class="analytics-heatmap-detail-card">
-        <Sparkles class="icon-xs" />
-        <span><strong>Day {{ hoveredHeatmapCell.day }}</strong>: {{ hoveredHeatmapCell.completed }}/{{ hoveredHeatmapCell.total }} habits completed ({{ hoveredHeatmapCell.pct }}%) • <strong>{{ hoveredHeatmapCell.points }} points</strong></span>
+      <div v-if="activeDay && !activeDay.isFuture" class="analytics-heatmap-detail-card">
+        <span>{{ describeDay(activeDay) }}</span>
+        <button v-if="selectedDay === activeDay.day" type="button" class="analytics-view-day" @click="emit('select-heatmap-day', activeDay.day)">View day</button>
       </div>
     </div>
 
     <!-- 2-Column Row: Top Streaks & Milestones -->
     <div class="analytics-two-col">
       <!-- Top Streaks Leaderboard -->
-      <div class="analytics-panel analytics-panel--streaks">
+      <div v-if="activeStreaks.length" class="analytics-panel analytics-panel--streaks">
         <div class="analytics-panel-head">
           <div class="analytics-panel-title">
             <Flame class="icon-sm icon-flame-gold" />
-            <span>Top Habit Streaks</span>
+            <span>Current streaks</span>
           </div>
         </div>
         <div class="analytics-streaks-list">
           <div
-            v-for="(s, idx) in habitStreaks.slice(0, 5)"
+            v-for="s in activeStreaks"
             :key="'streak-' + s.id"
             class="analytics-streak-row"
           >
-            <span class="analytics-streak-rank">{{ idx + 1 }}</span>
             <span class="analytics-streak-name">{{ s.name }}</span>
             <span class="analytics-streak-pill mono-num" :class="{ 'analytics-streak-pill--hot': s.current >= 7 }">
-              {{ s.current }} days
+              {{ s.current }} {{ s.current === 1 ? 'day' : 'days' }}
             </span>
           </div>
         </div>
       </div>
 
-      <!-- Milestone Badges -->
-      <div class="analytics-panel analytics-panel--milestones">
-        <div class="analytics-panel-head">
-          <div class="analytics-panel-title">
-            <Trophy class="icon-sm icon-trophy-gold" />
-            <span>XP Milestone Badges</span>
-          </div>
-        </div>
-        <div class="analytics-milestones-grid">
-          <div
-            v-for="m in milestoneBadges"
-            :key="'badge-' + m.id"
-            class="analytics-milestone-card"
-            :class="{ 'analytics-milestone-card--unlocked': m.earned, 'analytics-milestone-card--locked': !m.earned }"
-            :title="m.desc + (m.earned ? ' (Unlocked!)' : ` (Requires ${m.threshold} XP)`)"
-          >
-            <div class="analytics-milestone-info">
-              <span class="analytics-milestone-label">{{ m.label }}</span>
-              <span class="analytics-milestone-xp mono-num">{{ m.threshold }} XP</span>
-            </div>
-            <CheckCircle2 v-if="m.earned" class="icon-xs icon-milestone-check" />
-          </div>
-        </div>
-      </div>
     </div>
 
     <div class="card card--clinical-rheumatology mt-6">
@@ -302,3 +222,29 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.analytics-dashboard { display: grid; gap: 1rem; }
+.analytics-panel--heatmap { background: #fff; border: 1px solid #dce1d3; border-radius: 16px; box-shadow: none; }
+.analytics-panel--heatmap .analytics-panel-head { flex-wrap: wrap; gap: .5rem 1rem; }
+.check-in-summary { margin: .25rem 0 .9rem; color: #50594b; line-height: 1.5; }
+.analytics-heatmap-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.analytics-heatmap-square {
+  display: grid; place-items: center; min-height: 44px; width: 100%; aspect-ratio: auto;
+  border: 1px solid #dae0d1; border-radius: 7px; color: #0c110d; font: inherit; cursor: pointer;
+}
+.hm-lvl-0 { background: #f3f5ef; }
+.hm-lvl-1 { background: #eaf1d8; }
+.hm-lvl-2 { background: #e1ecc0; }
+.hm-lvl-3 { background: #d3e5a0; }
+.hm-lvl-4 { background: #c3db83; }
+.heatmap-legend-box { width: 12px; height: 12px; border: 1px solid #afb99f; }
+.analytics-heatmap-square:disabled { opacity: .58; cursor: default; }
+.analytics-heatmap-square.heatmap-no-schedule { border-style: dashed; background: #fff; }
+.analytics-heatmap-square[aria-pressed='true'] { box-shadow: inset 0 0 0 2px #4c6027; }
+.analytics-heatmap-day-num { color: inherit; font-size: .875rem; }
+.analytics-heatmap-detail-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem 1rem; }
+.analytics-view-day { padding: .45rem .65rem; min-height: 44px; border: 1px solid #c9d1be; border-radius: 8px; background: #fff; color: #0c110d; font: inherit; font-weight: 650; cursor: pointer; }
+.analytics-dashboard button:focus-visible { outline: 2px solid #435a1e; outline-offset: 2px; }
+@media (max-width: 359px) { .analytics-heatmap-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+</style>

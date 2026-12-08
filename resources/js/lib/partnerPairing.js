@@ -2,17 +2,14 @@ import { callLocalApi } from '@/lib/supabase';
 import { partnerAcceptPayload, partnerConnectionFromAccept } from '@/lib/followUpGates';
 
 const LOCAL_PAIR_PREFIX = 'habuilt_partner_connection_';
-const LOCAL_INVITE_PREFIX = 'habuilt_my_invite_code_';
 
 /**
- * Generate a clean, 6-character human-friendly code (e.g. 'HAB-8942')
+ * Generate a new invite using the device random number generator.
  */
 export function generateRandomCode() {
   const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-  let rand = '';
-  for (let i = 0; i < 4; i++) {
-    rand += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const rand = Array.from(bytes, byte => chars[byte % chars.length]).join('');
   return `HAB-${rand}`;
 }
 
@@ -25,39 +22,22 @@ const isGuestUser = (uid) => {
  * Get or create an invite code for the current user.
  */
 export async function getOrCreateInviteCode(userId) {
-  if (!userId) return 'HAB-DEMO';
+  if (!userId) return '';
 
-  // 1. Check local storage cache first
-  const cached = localStorage.getItem(`${LOCAL_INVITE_PREFIX}${userId}`);
-  if (cached) return cached;
-
-  let code = generateRandomCode();
-
-  if (!isGuestUser(userId)) {
-    try {
-      const records = await callLocalApi('/api/partner-connections');
-      if (Array.isArray(records)) {
-        const own = records.find((row) => row.user_id === userId && row.invite_code && !String(row.invite_code).startsWith('PAIRED-'));
-        if (own?.invite_code) {
-          code = own.invite_code;
-        } else {
-          for (let attempt = 0; attempt < 3; attempt += 1) {
-            const created = await callLocalApi('/api/partner-connections', 'POST', {
-              invite_code: code,
-              status: 'pending',
-            }, { returnError: true });
-            if (created?.success) break;
-            code = generateRandomCode();
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('[PartnerPairing] Invite lookup error, using generated code:', e);
-    }
+  if (isGuestUser(userId)) return '';
+  const records = await callLocalApi(`/api/partner-connections?user_id=${encodeURIComponent(userId)}`);
+  if (!Array.isArray(records)) throw new Error('Go online to load an invite.');
+  const own = records.find(row => row.user_id === userId && row.status === 'pending' && row.invite_code);
+  if (own) return own.invite_code;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const code = generateRandomCode();
+    const created = await callLocalApi('/api/partner-connections', 'POST', {
+      user_id: userId, invite_code: code,
+    }, { returnError: true });
+    if (created?.success && !created.guest) return code;
+    if (created?.status !== 403 && created?.status !== 409) break;
   }
-
-  localStorage.setItem(`${LOCAL_INVITE_PREFIX}${userId}`, code);
-  return code;
+  throw new Error('Could not create an invite. Please try again.');
 }
 
 /**
@@ -143,15 +123,11 @@ export async function getPartnerConnection(userId) {
 export async function disconnectPartner(userId) {
   if (!userId) return;
 
-  localStorage.removeItem(`${LOCAL_PAIR_PREFIX}${userId}`);
-
   if (!isGuestUser(userId)) {
-    try {
-      await callLocalApi('/api/partner-connections/revoke', 'POST', {});
-    } catch (e) {
-      console.warn('[PartnerPairing] Revoke error:', e);
-    }
+    const result = await callLocalApi('/api/partner-connections/revoke', 'POST', { user_id: userId }, { returnError: true });
+    if (!result?.success || result.guest) throw new Error('Could not disconnect. Try again when online.');
   }
+  localStorage.removeItem(`${LOCAL_PAIR_PREFIX}${userId}`);
 }
 
 /**
@@ -166,27 +142,25 @@ export function subscribeToPartnerConnection() {
  * The response has no habit rows, and this client does not cache or rebuild them.
  */
 export async function loadPartnerLiveMetrics(partnerUserId) {
-  const now = new Date();
-  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   if (!partnerUserId || isGuestUser(partnerUserId)) {
-    return { ok: false, date, status: null };
+    return { ok: false, date: null, status: null };
   }
 
   try {
     const data = await callLocalApi(
-      `/api/partner-metrics?partner_user_id=${encodeURIComponent(partnerUserId)}&date=${encodeURIComponent(date)}`,
+      `/api/partner-metrics?partner_user_id=${encodeURIComponent(partnerUserId)}`,
       'GET',
       null,
       { returnError: true },
     );
-    if (data && !data.error && !data.offline && (data.status === 'kept' || data.status === 'not_yet')) {
-      return { ok: true, date: data.date || date, status: data.status };
+    if (data?.date && !data.error && !data.offline && (data.status === 'kept' || data.status === 'not_yet')) {
+      return { ok: true, date: data.date, status: data.status };
     }
   } catch (e) {
     console.warn('[PartnerPairing] loadPartnerLiveMetrics online fetch warning:', e);
   }
 
-  return { ok: false, date, status: null };
+  return { ok: false, date: null, status: null };
 }
 
 /**

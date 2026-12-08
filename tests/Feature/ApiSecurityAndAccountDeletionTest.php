@@ -35,6 +35,7 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
 
         DB::statement('CREATE TABLE IF NOT EXISTS user_settings (
             user_id TEXT PRIMARY KEY,
+            time_zone TEXT,
             progressive_settings TEXT DEFAULT "{}",
             custom_habits TEXT DEFAULT "[]",
             rewards TEXT DEFAULT "[]",
@@ -864,6 +865,13 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
             ->assertStatus(403);
 
         $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt($uuid))
+            ->postJson('/habits/morning-water/check-ins', ['completed_on' => '2026-11-02'])
+            ->assertUnprocessable();
+        DB::table('user_settings')->insert([
+            'user_id' => $uuid,
+            'custom_habits' => '[{"id":"morning-water"}]',
+        ]);
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt($uuid))
             ->withHeader('X-User-Id', '01JQ7M2X4V8K3P6R9T1W5Y7ZAB')
             ->postJson('/habits/morning-water/check-ins', [
                 'completed_on' => '2026-11-02',
@@ -1081,6 +1089,7 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
 
     public function test_legacy_one_row_accepted_connection_can_read_the_partner_projection(): void
     {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-02 23:00:00', 'UTC'));
         DB::table('habit_check_ins')->insert([
             'id' => 'bob-checkin',
             'user_id' => 'usr_bob',
@@ -1149,7 +1158,7 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
 
         $alice->getJson('/api/partner-metrics?partner_user_id=usr_bob&date=2026-11-03')
             ->assertStatus(200)
-            ->assertJsonPath('status', 'not_yet');
+            ->assertExactJson(['date' => '2026-11-02', 'status' => 'kept']);
 
         $bobView = $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('usr_bob'))
             ->getJson('/api/partner-metrics?partner_user_id=usr_alice&month_key=2026-11&date=2026-11-02');
@@ -1246,5 +1255,44 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
         $this->assertSame('usr_alice', DB::table('partner_connections')->where('id', 'host-invite')->value('partner_user_id'));
         $this->assertSame('connected', DB::table('partner_connections')->where('id', 'host-invite')->value('status'));
         $this->assertSame(1, DB::table('partner_connections')->where('user_id', 'usr_alice')->where('partner_user_id', 'usr_bob')->count());
+    }
+
+    public function test_revocation_retires_the_invitation(): void
+    {
+        DB::table('partner_connections')->insert([
+            'id' => 'old', 'invite_code' => 'OLD', 'user_id' => 'host',
+            'partner_user_id' => 'former', 'status' => 'revoked',
+        ]);
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('former'))
+            ->postJson('/api/partner-connections/accept', ['invite_code' => 'OLD'])
+            ->assertConflict();
+        $this->getJson('/api/partner-metrics?partner_user_id=host')->assertForbidden();
+    }
+
+    public function test_legacy_protocol_requires_owner_and_deliberate_empty_list_blocks_new_days(): void
+    {
+        DB::table('user_protocols')->insert([
+            'id' => 'p', 'user_id' => 'owner', 'habits' => '[{"id":"Walk","points":6}]',
+            'slots' => '[{"id":"morning","habit_id":"Walk"},{"habit_id":"missing"}]',
+        ]);
+        $body = ['habit_id' => 'walk', 'month_key' => '2026-11', 'day' => 2, 'points' => 100];
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('other'))
+            ->postJson('/api/habits/check-ins', $body)->assertUnprocessable();
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('owner'))
+            ->postJson('/api/habits/check-ins', $body)->assertOk();
+        foreach (['morning', 'missing'] as $undefinedHabit) {
+            $this->postJson('/api/habits/check-ins', [...$body, 'habit_id' => $undefinedHabit])
+                ->assertUnprocessable();
+        }
+        $this->postJson('/habits/WALK/check-ins', ['completed_on' => '2026-11-02'])->assertOk();
+        $this->assertDatabaseCount('habit_check_ins', 1);
+        $this->assertDatabaseHas('habit_check_ins', ['user_id' => 'owner', 'habit_id' => 'Walk', 'points' => 6]);
+        DB::table('user_settings')->insert([
+            'user_id' => 'owner', 'weekly_reviews' => '{"listSaved":true}', 'custom_habits' => '[]',
+        ]);
+        $this->postJson('/api/habits/check-ins', $body)->assertOk();
+        $this->postJson('/api/habits/check-ins', [...$body, 'day' => 3])->assertUnprocessable();
+        $this->deleteJson('/api/habits/check-ins', $body)->assertOk();
+        $this->assertDatabaseCount('habit_check_ins', 0);
     }
 }

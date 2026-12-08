@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { router, usePage } from '@inertiajs/vue3';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
-import { LocalNotifications } from '@capacitor/local-notifications';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 import {
@@ -15,9 +14,6 @@ import {
   loadMonthCheckIns,
   loadAllCheckIns,
   subscribeToHabitCheckIns,
-  initCoupleBroadcastChannel,
-  broadcastPartnerEvent,
-  getPairChannelId,
   silentBackfillLegacyState,
   saveUserSettings,
   loadUserSettings,
@@ -40,12 +36,12 @@ import {
 } from '@/lib/savedHabitList';
 import { isHabitScheduledForDayNumber } from '@/lib/habitSchedule';
 import { summarizeSundayReview, checkInsFromHabits } from '@/lib/sundayReview';
-import { buildTodaySummary } from '@/lib/todaySummary';
+import { buildTodayChecklist, todayMutationIds } from '@/lib/todaySummary';
 import { CHECKLIST_REPLACE_COPY, starterListReplacesChecklist } from '@/lib/protocolChecklist';
-import { accountMenuAction, guestBlobIsWaiting, reminderControlCopy, reminderTileAction } from '@/lib/followUpGates';
-import { CHECK_IN_REJECTED_EVENT } from '@/lib/checkInWrite';
+import { accountMenuAction, guestBlobIsWaiting } from '@/lib/followUpGates';
+import { CHECK_IN_REJECTED_EVENT, CHECK_IN_SAVED_EVENT } from '@/lib/checkInWrite';
 import { plainStatusText } from '@/lib/statusCopy';
-import { animateShell, animateToday, pulseCount } from '@/lib/calmMotion';
+import { animateShell, animateToday } from '@/lib/calmMotion';
 import { syncEngine, retryDeadLetterMutations, discardDeadLetterMutations } from '@/lib/syncEngine';
 import { flushZoetiCoachQueue, getZoetiCoachQueueCount } from '@/lib/zoetiCoachBridge';
 import {
@@ -57,14 +53,13 @@ import {
 } from '@/lib/lifetimeStats';
 import {
   playSharedAnchorSync,
-  playPartnerEmote,
-  playPartnerNudge,
 } from '@/lib/soundEffects';
 
 // Subcomponents
 import TopCommandBar from '@/Components/Navigation/TopCommandBar.vue';
 import MobileCompactBar from '@/Components/Navigation/MobileCompactBar.vue';
 import TodayChecklist from '@/Components/Checklist/TodayChecklist.vue';
+import TodayPlan from '@/Components/Checklist/TodayPlan.vue';
 import DeepWorkStation from '@/Components/Focus/DeepWorkStation.vue';
 import MonthGrid from '@/Components/Grid/MonthGrid.vue';
 import PerformanceAnalytics from '@/Components/Analytics/PerformanceAnalytics.vue';
@@ -84,9 +79,6 @@ import PartnerSyncModal from '@/Components/Modals/PartnerSyncModal.vue';
 import ProtocolWizardModal from '@/Components/Modals/ProtocolWizardModal.vue';
 import ProtocolSettingsModal from '@/Components/Modals/ProtocolSettingsModal.vue';
 import UniversalPartnerPairModal from '@/Components/Modals/UniversalPartnerPairModal.vue';
-import HeroExecutiveDeck from '@/Components/Navigation/HeroExecutiveDeck.vue';
-import ExecutiveKpiRibbon from '@/Components/Navigation/ExecutiveKpiRibbon.vue';
-import StickyMiniHud from '@/Components/Navigation/StickyMiniHud.vue';
 import { useHabitScheduler } from '@/Composables/useHabitScheduler';
 
 // Composables & Data
@@ -125,6 +117,9 @@ import {
 
 import {
   BarChart3,
+  CalendarCheck,
+  ListChecks,
+  UserRound,
   Gift,
   FileText,
   Compass,
@@ -326,128 +321,22 @@ const partnerDisplayName = computed(() => {
 
 const partnerUserId = computed(() => activePartnerConnection.value?.partner_user_id || null);
 
-const pairChannelId = computed(() => {
-  if (partnerUserId.value) {
-    return getPairChannelId(effectiveUserId.value, partnerUserId.value);
-  }
-  return 'habuilt:couple_live_channel';
-});
-
-const partnerLiveMetrics = ref(null);
-const partnerStatusReady = ref(false);
-const partnerKeptToday = ref(false);
-const partnerPointsToday = ref(0);
-const partnerCompletedCountToday = ref(0);
-const partnerTotalHabitsCount = ref(0);
-const dynamicSharedAnchors = ref([]);
-const partnerAlignmentScore = ref(0);
-const partnerLiveOffline = ref(false);
-const partnerPresence = ref({
-  isOnline: false,
-  lastSeen: null,
-  currentWindow: '',
-  statusLabel: 'Offline',
-});
-
-const sendPartnerHeartbeat = () => {
-  if (!isPartnerPaired.value) return;
-  broadcastPartnerEvent({
-    type: 'partner_heartbeat',
-    userId: effectiveUserId.value,
-    userName: displayName.value,
-    window: currentRoutineWindow.value?.name || 'Active Execution Block',
-  }, pairChannelId.value);
-};
-
-const handleSendPartnerNudge = (nudge) => {
-  if (!isPartnerPaired.value) return;
-  broadcastPartnerEvent({
-    type: 'partner_nudge',
-    nudge,
-    from: displayName.value,
-    window: currentRoutineWindow.value?.name || 'Active',
-  }, pairChannelId.value);
-  showToast(`Sent ${nudge.label || 'a nudge'} to ${partnerDisplayName.value}.`);
-};
+const partnerDay = ref(null);
+let partnerRead = 0;
+let partnerRefreshTimer;
 
 const refreshPartnerLiveMetrics = async () => {
-  const pId = partnerUserId.value;
-  if (!pId) {
-    partnerKeptToday.value = false;
-    partnerStatusReady.value = false;
-    partnerPointsToday.value = 0;
-    partnerCompletedCountToday.value = 0;
-    partnerTotalHabitsCount.value = 0;
-    dynamicSharedAnchors.value = [];
-    partnerAlignmentScore.value = 0;
-    partnerLiveMetrics.value = null;
-    return;
-  }
+  const read = ++partnerRead;
+  clearTimeout(partnerRefreshTimer);
+  partnerDay.value = null;
+  const partner = partnerUserId.value;
+  if (!partner || !isPartnerPaired.value || document.hidden || !navigator.onLine) return;
 
-  try {
-    const metrics = await loadPartnerLiveMetrics(pId);
-    const ready = metrics?.ok === true && (metrics.status === 'kept' || metrics.status === 'not_yet');
-    partnerStatusReady.value = ready;
-    partnerKeptToday.value = ready && metrics.status === 'kept';
-    partnerLiveMetrics.value = ready ? { status: metrics.status, date: metrics.date || '' } : null;
-    partnerPointsToday.value = 0;
-    partnerCompletedCountToday.value = 0;
-    partnerTotalHabitsCount.value = 0;
-    partnerLiveOffline.value = false;
-    dynamicSharedAnchors.value = [];
-    partnerAlignmentScore.value = 0;
-  } catch (err) {
-    console.warn('[Dashboard] refreshPartnerLiveMetrics error:', err);
-  }
-};
-
-// ── Throttled System / Push Notification Bridge for Partner Activity ──
-let lastPartnerNotifTime = 0;
-const PARTNER_NOTIF_COOLDOWN_MS = 3000;
-
-const dispatchPartnerNotification = async ({ title, body }) => {
-  const now = Date.now();
-  if (now - lastPartnerNotifTime < PARTNER_NOTIF_COOLDOWN_MS) {
-    return; // Suppress duplicate notification alert storms (e.g. rapid habit checking)
-  }
-  lastPartnerNotifTime = now;
-
-  const isNativePlatform = typeof window !== 'undefined' && Capacitor.isNativePlatform();
-  const isWebSupported = typeof window !== 'undefined' && 'Notification' in window;
-  const isBackgrounded = typeof document !== 'undefined' && (document.hidden || !document.hasFocus());
-
-  // Only trigger heads-up push if on native mobile OR backgrounded web tab
-  if (!isNativePlatform && !isBackgrounded) {
-    return;
-  }
-
-  if (isNativePlatform) {
-    try {
-      await LocalNotifications.schedule({
-        notifications: [
-          {
-            title: title || 'Partner update',
-            body: body || 'Your partner sent an update.',
-            id: Math.floor(Math.random() * 900000) + 1000,
-            channelId: 'habuilt_reminders',
-            sound: 'default',
-            actionTypeId: 'HABUILT_HABIT_ACTION',
-          },
-        ],
-      });
-    } catch (e) {
-      console.debug('[PartnerNotification] Native dispatch note:', e);
-    }
-  } else if (isWebSupported && Notification.permission === 'granted') {
-    try {
-      new Notification(title || 'Partner update', {
-        body: body || 'Your partner sent an update.',
-        icon: '/favicon.ico',
-        badge: '/favicon.ico',
-      });
-    } catch (e) {
-      console.debug('[PartnerNotification] Web dispatch note:', e);
-    }
+  // Refresh on the UTC minute boundary, including midnight in the partner's zone.
+  partnerRefreshTimer = setTimeout(refreshPartnerLiveMetrics, 60000 - Date.now() % 60000);
+  const result = await loadPartnerLiveMetrics(partner);
+  if (read === partnerRead && partner === partnerUserId.value && result.ok) {
+    partnerDay.value = result;
   }
 };
 
@@ -493,12 +382,17 @@ const partnerViewOpen = ref(false);
 
 // Realtime subscriptions
 let realtimeCheckInsChannel = null;
-let coupleLiveChannel = null;
 let realtimePartnerChannel = null;
 
 // ── MOBILE PWA SPA 4-TAB ROUTING & DAY NAV ──
 const activeMobileTab = ref('today'); // 'today' | 'focus' | 'stats' | 'rewards'
 const shellTab = ref('today');
+const primaryTabs = [
+  { id: 'today', label: 'Today', icon: CalendarCheck },
+  { id: 'habits', label: 'Habits', icon: ListChecks },
+  { id: 'rewards', label: 'Rewards', icon: Gift },
+  { id: 'review', label: 'Review', icon: BookOpen },
+];
 const shellFlow = ref(null);
 const accountMenuOpen = ref(false);
 const calmAccountBtnRef = ref(null);
@@ -535,7 +429,7 @@ const handleAccountSheetTab = (e) => {
   }
 };
 const startAccountExport = async () => {
-  accountMenuOpen.value = false;
+  closeAccountMenu();
   const action = accountMenuAction('export');
   if (action.opensProtocolSettings || !action.path) return;
   const guest = effectiveUserId.value === 'guest'
@@ -937,45 +831,6 @@ const createDefaultWeeklyReview = () => ({
 });
 const weeklyReview = ref(createDefaultWeeklyReview());
 
-const calculatePastWeekPoints = () => {
-  const currentD = props.isCurrentMonth ? props.currentDay : props.monthDays;
-  const startD = Math.max(1, currentD - 6);
-  let pts = 0;
-  for (let d = startD; d <= currentD; d++) {
-    pts += getDayTotal(d);
-  }
-  return pts;
-};
-
-const calculatePastWeekStickiness = () => {
-  const currentD = props.isCurrentMonth ? props.currentDay : props.monthDays;
-  const startD = Math.max(1, currentD - 6);
-  const totalDays = (currentD - startD) + 1;
-  if (totalDays === 0) return '0%';
-  let metDays = 0;
-  const floorThreshold = tierThresholds.value?.floor || 4;
-  for (let d = startD; d <= currentD; d++) {
-    if (getDayTotal(d) >= floorThreshold) metDays++;
-  }
-  return `${Math.round((metDays / totalDays) * 100)}%`;
-};
-
-const fillSundayMetrics = () => {
-  const weeklyPoints = calculatePastWeekPoints();
-  const weeklyStickiness = calculatePastWeekStickiness();
-  const monthlyPoints = monthlyTotalEarned.value;
-  const monthlyStickiness = `${consistencyScore.value}%`;
-  weeklyReview.value.metrics = {
-    weeklyPoints,
-    weeklyStickiness,
-    monthlyPoints,
-    monthlyStickiness,
-  };
-  weeklyReview.value.reviewDate = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  saveState();
-  showToast('Week totals filled in.');
-};
-
 // Theme Management (Pure Light Theme Architecture)
 const darkMode = ref(false);
 
@@ -1149,7 +1004,6 @@ onMounted(async () => {
   window.addEventListener('habuilt:open-protocol-settings', handleOpenProtocolSettingsEvent);
 });
 
-const weeklyReviewExpanded = ref(true);
 const toastMessage = ref('');
 let toastTimeoutId = null;
 
@@ -1203,6 +1057,11 @@ const deadLetterMessage = ref(initialSyncState.deadLetterMessage || '');
 const lastSyncSuccessAt = ref(initialSyncState.lastSyncedAt || '');
 const widgetDeadLetterCount = ref(0);
 const visibleDeadLetterCount = computed(() => deadLetterCount.value + widgetDeadLetterCount.value);
+const todayQueue = ref(syncEngine.getQueue());
+const todayStoppedQueue = ref(syncEngine.getDeadLetters());
+const todayWriting = ref({});
+const todayRejected = ref({});
+const habitDefinitionSaves = new Map();
 
 const updateOfflineQueueCount = () => {
   if (typeof window === 'undefined') return;
@@ -1224,6 +1083,7 @@ const updateOfflineQueueCount = () => {
 };
 
 const handleOnline = async () => {
+  refreshPartnerLiveMetrics();
   isOffline.value = false;
   updateOfflineQueueCount();
   showToast('Back online. Saving queued changes.', 3000);
@@ -1245,6 +1105,7 @@ const handleOnline = async () => {
 };
 
 const handleOffline = () => {
+  refreshPartnerLiveMetrics();
   isOffline.value = true;
   updateOfflineQueueCount();
   showToast('Offline. Changes stay on this device until you reconnect.', 3500);
@@ -1256,6 +1117,8 @@ const handleReadFailed = () => {
 
 const handleSyncStatus = (event) => {
   const detail = event?.detail || syncEngine.getState();
+  todayQueue.value = syncEngine.getQueue();
+  todayStoppedQueue.value = syncEngine.getDeadLetters();
   const nextCount = Number(detail.deadLetterCount) || 0;
   if (nextCount > deadLetterCount.value) {
     showToast(detail.deadLetterMessage || 'A saved change stopped syncing. Retry or discard it from the sync notice.', 6000);
@@ -1690,6 +1553,7 @@ const cellAriaLabel = (habit, day) => {
 
 const storedCheckInRows = ref([]);
 const storedPointsReady = ref(false);
+let storedCheckInRevision = 0;
 
 function signedInPoints() {
   return Boolean(effectiveUserId.value && effectiveUserId.value !== 'guest' && !isGuestActive.value);
@@ -1706,21 +1570,22 @@ function replaceStoredCheckIns(rows) {
   if (signedInPoints()) refreshSignedInEarnedTotals();
 }
 
-function noteStoredCheckIn(habitId, day, points) {
+function noteStoredCheckIn(habitId, day, points, pending = true) {
   if (!signedInPoints()) return;
   const month = monthScope.value;
-  const exists = storedCheckInRows.value.some((row) => (
-    String(row.habit_id) === String(habitId)
+  const existing = storedCheckInRows.value.find((row) => (
+    String(row.habit_id).toLowerCase() === String(habitId).toLowerCase()
     && Number(row.day) === Number(day)
     && String(row.month_key) === String(month)
   ));
-  if (exists) return;
-  storedCheckInRows.value = [...storedCheckInRows.value, {
-    habit_id: String(habitId),
+  if (existing && pending) return;
+  storedCheckInRows.value = [...storedCheckInRows.value.filter((row) => row !== existing), {
+    ...existing,
+    habit_id: existing?.habit_id ?? String(habitId),
     month_key: month,
     day: Number(day),
-    points: Number(points) || 1,
-    pending: true,
+    points: Number(points) || existing?.points || 1,
+    pending,
   }];
   latestLedgerRows = storedCheckInRows.value;
   refreshSignedInEarnedTotals();
@@ -1730,7 +1595,7 @@ function forgetStoredCheckIn(habitId, day) {
   if (!signedInPoints()) return;
   const month = monthScope.value;
   storedCheckInRows.value = storedCheckInRows.value.filter((row) => !(
-    String(row.habit_id) === String(habitId)
+    String(row.habit_id).toLowerCase() === String(habitId).toLowerCase()
     && Number(row.day) === Number(day)
     && String(row.month_key) === String(month)
   ));
@@ -1775,52 +1640,46 @@ const getDayTotal = (day) => {
 
 const todayPoints = computed(() => getDayTotal(props.currentDay));
 const todayCompletedCount = computed(() => todayScheduledHabits.value.filter(h => hasCompletedDay(h, props.currentDay)).length);
-const calmToday = computed(() => {
-  const connection = activePartnerConnection.value;
-  const confirmed = connection?.confirmed === true && connection?.status === 'connected';
-  let partnerState = 'none';
-  if (confirmed && partnerStatusReady.value) {
-    partnerState = partnerKeptToday.value ? 'accepted_kept' : 'accepted_not_yet';
-  } else if (confirmed) {
-    partnerState = 'connected_waiting';
-  } else if (connection?.status) {
-    partnerState = 'pending';
+const todayDate = computed(() => new Date(props.year, props.month - 1, props.currentDay));
+const todayRowKey = (habitId, day) => `${monthScope.value}|${Number(day)}|${String(habitId).toLowerCase()}`;
+const todayPendingIds = computed(() => todayMutationIds(
+  todayQueue.value, effectiveUserId.value, monthScope.value, props.currentDay,
+));
+const todayStoppedIds = computed(() => todayMutationIds(
+  todayStoppedQueue.value, effectiveUserId.value, monthScope.value, props.currentDay,
+));
+const todaySavedIds = computed(() => new Set(storedCheckInRows.value
+  .filter((row) => !row.pending && row.month_key === monthScope.value && Number(row.day) === props.currentDay)
+  .map((row) => String(row.habit_id).toLowerCase())));
+
+function todayCheckInStatus(habit) {
+  const day = props.currentDay;
+  if (!signedInPoints()) {
+    return habit.completed_days?.some((value) => Number(value) === day) ? 'kept' : 'open';
   }
-  return buildTodaySummary({
-    habitsDue: todayScheduledCount.value,
-    habitsKept: todayCompletedCount.value,
-    streakDays: systemStreak.value?.current || 0,
-    nextReminderLabel: upNextHabitInfo.value?.timeLabel || '',
-    partnerState,
-  });
-});
+  const id = String(habit.id).toLowerCase();
+  const key = todayRowKey(id, day);
+  if (todayWriting.value[key]) return 'saving';
+  if (todayPendingIds.value.has(id)) return 'queued';
+  if (todayRejected.value[key] || todayStoppedIds.value.has(id)) return 'failed';
+  const kept = storedPointsReady.value ? todaySavedIds.value.has(id) : hasCompletedDay(habit, day);
+  return kept ? 'kept' : 'open';
+}
 
-const todayProgressPct = computed(() => {
-  const due = Number(todayScheduledCount.value || 0);
-  if (due <= 0) return 0;
-  return Math.min(100, Math.round((todayCompletedCount.value / due) * 100));
-});
+const todayChecklist = computed(() => buildTodayChecklist({
+  dueHabits: todayScheduledHabits.value,
+  hasHabits: visibleHabits.value.length > 0,
+  nextHabitId: upNextHabitInfo.value?.habit?.id,
+  statusFor: todayCheckInStatus,
+}));
 
-const todayMaxPoints = computed(() =>
-  todayScheduledHabits.value.reduce((sum, h) => sum + (Number(h.points) || 1), 0)
-);
-
-const todayQuickHabits = computed(() => {
-  const list = todayScheduledHabits.value || [];
-  if (!list.length) return [];
-  const upNextId = upNextHabitInfo.value?.habit?.id || null;
-  const pending = [];
-  const kept = [];
-  for (const h of list) {
-    if (hasCompletedDay(h, props.currentDay)) {
-      kept.push(h);
-    } else if (upNextId && h.id === upNextId) {
-      pending.unshift(h);
-    } else {
-      pending.push(h);
-    }
-  }
-  return [...pending, ...kept].slice(0, 4);
+const todayNextIsDue = computed(() => upNextHabitInfo.value?.status === 'due'
+  && todayChecklist.value.nextHabitId === upNextHabitInfo.value.habit?.id);
+const todayPartnerStatus = computed(() => {
+  if (!isPartnerPaired.value) return '';
+  if (partnerDay.value?.status === 'kept') return 'Kept';
+  if (partnerDay.value?.status === 'not_yet') return 'Not yet';
+  return 'Status unavailable';
 });
 
 // Milestone 4: Dynamic PWA Badging Integration
@@ -1983,14 +1842,17 @@ const systemStreak = computed(() => {
   return { current, best: Math.max(best, current) };
 });
 
+function ensureTodayMonth() {
+  if (shellTab.value !== 'today' || props.isCurrentMonth) return;
+  const now = new Date();
+  emit('navigate-month', { month: now.getMonth() + 1, year: now.getFullYear() });
+}
+
+watch([shellTab, () => props.today], ensureTodayMonth);
+
 watch(shellTab, async () => {
   await nextTick();
   animateShell(shellFlow.value);
-});
-
-watch(() => calmToday.value?.hero, async () => {
-  await nextTick();
-  pulseCount(shellFlow.value?.querySelector('[data-calm-hero-count]'));
 });
 
 const consistencyScore = computed(() => {
@@ -2117,34 +1979,18 @@ const timeGreeting = computed(() => {
 
 
 
-// Toggle Habit Check
-const toggleHabitForDay = async (habit, day, isUndo = false) => {
-  if (!habit) return;
-  const numDay = Number(day || mobileDay.value || props.currentDay || new Date().getDate());
-
-  // If user tapped on a future day, smoothly jump to Today and show Toast
-  if (isFutureDay(numDay)) {
-    mobileGoToday();
-    showToast(`Switched to today (${mobileDayLabel.value}). Tap to mark "${habit.name}" done.`, 3000);
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate(20);
-    }
-    return false;
-  }
-
+function applyLocalHabitCompletion(habit, numDay, nextDone, matchAliases = true) {
   if (!localHabits.value || localHabits.value.length === 0) {
     localHabits.value = fallbackHabits.value.map(h => ({ ...h, completed_days: [] }));
   }
 
   const canonKey = getCanonicalHabitKey(habit.name);
-  const isCurrentlyDone = hasCompletedDay(habit, numDay);
-  const nextDone = !isCurrentlyDone;
+  const matchesHabit = (row) => String(row.id) === String(habit.id)
+    || (matchAliases && canonKey && getCanonicalHabitKey(row.name) === canonKey);
 
   // 1. Update localHabits (both matching ID and canonical equivalents)
   localHabits.value = localHabits.value.map(h => {
-    const matchId = String(h.id) === String(habit.id);
-    const matchCanon = canonKey && getCanonicalHabitKey(h.name) === canonKey;
-    if (matchId || matchCanon) {
+    if (matchesHabit(h)) {
       const cd = Array.isArray(h.completed_days) ? h.completed_days.map(Number) : [];
       let newCd = cd.filter(d => d !== numDay);
       if (nextDone) newCd.push(numDay);
@@ -2156,9 +2002,7 @@ const toggleHabitForDay = async (habit, day, isUndo = false) => {
   // 2. Synchronize allHistoricalHabits
   let histFound = false;
   allHistoricalHabits.value = (allHistoricalHabits.value || []).map(h => {
-    const matchId = String(h.id) === String(habit.id);
-    const matchCanon = canonKey && getCanonicalHabitKey(h.name) === canonKey;
-    if (matchId || matchCanon) {
+    if (matchesHabit(h)) {
       histFound = true;
       const cd = Array.isArray(h.completed_days) ? h.completed_days.map(Number) : [];
       let newCd = cd.filter(d => d !== numDay);
@@ -2183,6 +2027,24 @@ const toggleHabitForDay = async (habit, day, isUndo = false) => {
   else forgetStoredCheckIn(habit.id, numDay);
   syncDueNowNotification?.();
   updateOfflineQueueCount();
+}
+
+// Toggle a check-in through the existing guest, API and offline paths.
+const toggleHabitForDay = async (habit, day, isUndo = false, requestedState = null) => {
+  if (!habit) return;
+  const numDay = Number(day || mobileDay.value || props.currentDay || new Date().getDate());
+
+  if (isFutureDay(numDay)) {
+    mobileGoToday();
+    showToast(`Switched to today (${mobileDayLabel.value}). Tap to mark "${habit.name}" done.`, 3000);
+    if (typeof navigator !== 'undefined') navigator.vibrate?.(20);
+    return false;
+  }
+
+  const isCurrentlyDone = hasCompletedDay(habit, numDay);
+  const nextDone = requestedState ?? !isCurrentlyDone;
+  const canonKey = getCanonicalHabitKey(habit.name);
+  applyLocalHabitCompletion(habit, numDay, nextDone, requestedState === null);
 
   const signedIn = effectiveUserId.value && effectiveUserId.value !== 'guest';
   const offerUndo = () => {
@@ -2195,18 +2057,9 @@ const toggleHabitForDay = async (habit, day, isUndo = false) => {
       points: habit.points || 1,
     });
   };
-  const tellPartnerKept = () => {
-    if (!nextDone || !isPartnerPaired.value) return;
-    broadcastPartnerEvent({
-      type: 'kept_today',
-      partner: displayName.value,
-      userId: effectiveUserId.value,
-    }, pairChannelId.value);
-  };
 
   if (!signedIn) {
     offerUndo();
-    tellPartnerKept();
   } else {
     const checkInDate = `${props.year}-${String(props.month).padStart(2, '0')}-${String(numDay).padStart(2, '0')}`;
     if (nextDone) {
@@ -2224,9 +2077,9 @@ const toggleHabitForDay = async (habit, day, isUndo = false) => {
         return false;
       }
       offerUndo();
-      if (saved === true && hasCompletedDay(habit, numDay)) tellPartnerKept();
+
     } else {
-      removeHabitCheckIn({
+      await removeHabitCheckIn({
         userId: effectiveUserId.value,
         habitId: habit.id,
         monthKey: monthScope.value,
@@ -2244,9 +2097,56 @@ const toggleHabitForDay = async (habit, day, isUndo = false) => {
   return true;
 };
 
+const toggleTodayHabit = async (habit) => {
+  if (!props.isCurrentMonth) return;
+  const day = props.currentDay;
+  const key = todayRowKey(habit.id, day);
+  const status = todayCheckInStatus(habit);
+  if (status === 'saving' || status === 'queued') return;
+
+  const stopped = todayStoppedQueue.value.filter(({ type, payload }) => (
+    (type === 'INSERT' || type === 'DELETE')
+    && payload?.userId === effectiveUserId.value
+    && `${payload.monthKey}|${Number(payload.day)}|${String(payload.habitId).toLowerCase()}` === key
+  ));
+  const kept = stopped.length > 0 ? stopped.at(-1).type === 'INSERT' : status !== 'kept';
+  delete todayRejected.value[key];
+  todayWriting.value[key] = true;
+  try {
+    const definitionId = String(habit.id);
+    if (habitDefinitionSaves.has(definitionId)) {
+      await habitDefinitionSaves.get(definitionId);
+      if (habitDefinitionSaves.has(definitionId)) {
+        todayRejected.value[key] = true;
+        showToast('This habit is waiting to sync. Try again after it saves.');
+        return;
+      }
+    }
+    if (!props.isCurrentMonth || props.currentDay !== day || todayRowKey(habit.id, day) !== key) return;
+    if (stopped.length > 0) {
+      const ids = new Set(stopped.map(({ id }) => id));
+      syncEngine.saveDeadLetters(syncEngine.getDeadLetters().filter(({ id }) => !ids.has(id)));
+    }
+    await toggleHabitForDay(habit, day, true, kept);
+  } finally {
+    delete todayWriting.value[key];
+  }
+};
+
+const handleCheckInSaved = (event) => {
+  const { userId, habitId, monthKey, day, kept, points } = event.detail;
+  if (userId !== effectiveUserId.value || monthKey !== monthScope.value) return;
+  storedCheckInRevision += 1;
+  delete todayRejected.value[todayRowKey(habitId, day)];
+  if (kept) noteStoredCheckIn(habitId, day, points, false);
+  else forgetStoredCheckIn(habitId, day);
+};
+
 const handleCheckInRejected = (event) => {
   const detail = event?.detail || {};
-  if (String(detail.monthKey) !== String(monthScope.value)) return;
+  if (detail.userId !== effectiveUserId.value || detail.monthKey !== monthScope.value) return;
+  storedCheckInRevision += 1;
+  todayRejected.value[todayRowKey(detail.habitId, detail.day)] = true;
   if (
     undoToastAction.value
     && String(undoToastAction.value.habitId) === String(detail.habitId)
@@ -2257,7 +2157,7 @@ const handleCheckInRejected = (event) => {
   }
   const habit = (localHabits.value || []).find((row) => String(row.id) === String(detail.habitId));
   if (habit && hasCompletedDay(habit, detail.day)) {
-    toggleHabitForDay(habit, detail.day, true);
+    applyLocalHabitCompletion(habit, Number(detail.day), false, false);
   } else {
     forgetStoredCheckIn(detail.habitId, detail.day);
   }
@@ -2266,6 +2166,7 @@ const handleCheckInRejected = (event) => {
 
 if (typeof window !== 'undefined') {
   window.addEventListener(CHECK_IN_REJECTED_EVENT, handleCheckInRejected);
+  window.addEventListener(CHECK_IN_SAVED_EVENT, handleCheckInSaved);
 }
 
 // Direct complete habit handler from background notification action
@@ -2459,22 +2360,6 @@ const handleRestoreData = (restoredData) => {
   }
 };
 
-// ── Milestone 4: Shared Partner Emote Broadcaster ──
-const handleSendPartnerEmote = async (emote) => {
-  if (!emote) return;
-  const sender = displayName.value;
-  await broadcastPartnerEvent({
-    type: 'partner_emote',
-    partner: sender,
-    emoteId: emote.id,
-    label: emote.label,
-    message: emote.message,
-  }, pairChannelId.value);
-  if (typeof navigator !== 'undefined' && navigator.vibrate) {
-    navigator.vibrate([25, 50, 25]);
-  }
-};
-
 // Circadian Day Type Cycling Engine (Home, Office Mon/Mid/Fri, Flat, Travel, Rest)
 const cycleDayType = () => {
   const nextType = getNextDayType(dayType.value);
@@ -2529,14 +2414,16 @@ const handleToggleDueNowNotifications = async () => {
   }
 };
 
-const onReminderTile = async () => {
-  if (reminderTileAction(notificationPermission.value) === 'request-permission') {
-    const granted = await requestDueNowNotifications();
-    if (granted) await armSavedSchedule({ prompt: true });
-    return;
-  }
-  shellTab.value = 'habits';
-};
+const todayReminder = computed(() => {
+  if (!dueNowNotificationsEnabled.value || notificationPermission.value !== 'granted') return '';
+  const now = currentClock.value;
+  const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const start = todayChecklist.value.remaining
+    .map(({ habit }) => habit.startTime)
+    .filter((time) => time && time >= clock)
+    .sort()[0];
+  return start ? `Reminder at ${start}` : '';
+});
 
 // ── App & Notifications Hub Modal & Desktop PWA Installer ──
 const isAppInstallModalOpen = ref(false);
@@ -2819,6 +2706,7 @@ async function readSavedSettings() {
 
 function installServerHabits(settings, ledgerRows) {
   if (!listIsSaved(settings?.weekly_reviews) || !Array.isArray(settings?.custom_habits)) return false;
+  for (const habit of settings.custom_habits) habitDefinitionSaves.delete(String(habit?.id));
   localHabits.value = overlayCheckIns(habitsFromDefinitions(settings.custom_habits), ledgerRows);
   weeklyReview.value = applyPersonalReview(weeklyReview.value, settings.weekly_reviews);
   revisionReady = true;
@@ -2875,6 +2763,7 @@ async function postHabitList(expectedUpdatedAt) {
     scheduleSavedListRetry();
     return;
   }
+  for (const { id } of body.custom_habits) habitDefinitionSaves.delete(String(id));
   clearRetryRecord();
   clearSavedListRetryTimer();
   savedListRetryAttempt = 0;
@@ -3340,6 +3229,9 @@ watch(fallbackHabits, (newFallbacks) => {
 
 watch(monthScope, async (newScope, oldScope) => {
   if (newScope && newScope !== oldScope) {
+    storedCheckInRows.value = [];
+    storedPointsReady.value = false;
+    latestLedgerRows = [];
     loadLocalState();
     await calculateHistoricalTotals();
     await syncCloudState(true);
@@ -3355,8 +3247,11 @@ const syncCloudState = async (force = false) => {
     isSyncingCloud.value = true;
 
     // 1. First, attempt to load from normalized habit_check_ins ledger
-    const ledgerRows = await loadMonthCheckIns(effectiveUserId.value, monthScope.value);
-    replaceStoredCheckIns(Array.isArray(ledgerRows) ? ledgerRows : []);
+    const requestedMonth = monthScope.value;
+    const checkInRevision = storedCheckInRevision;
+    const ledgerRows = await loadMonthCheckIns(effectiveUserId.value, requestedMonth);
+    if (monthScope.value !== requestedMonth) return;
+    if (Array.isArray(ledgerRows) && checkInRevision === storedCheckInRevision) replaceStoredCheckIns(ledgerRows);
     if (latestLedgerRows.length > 0) {
       const habitDayMap = new Map();
       latestLedgerRows.forEach(row => {
@@ -3509,6 +3404,7 @@ const handleSaveHabitForm = (habitData) => {
   if (!habitData || !habitData.name) return;
 
   const existingIdx = (localHabits.value || []).findIndex(h => String(h.id) === String(habitData.id));
+  let newHabitId = null;
   if (existingIdx > -1) {
     // Update existing habit
     localHabits.value[existingIdx] = {
@@ -3540,10 +3436,12 @@ const handleSaveHabitForm = (habitData) => {
       completed_days: [],
     };
     localHabits.value.push(newHabit);
+    newHabitId = String(newHabit.id);
     showToast(`Added "${newHabit.name}".`);
   }
 
-  saveState();
+  const saving = saveState();
+  if (newHabitId !== null && signedInPoints()) habitDefinitionSaves.set(newHabitId, saving);
   armSavedSchedule({ prompt: true });
   syncDueNowNotification?.();
   if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([15, 30, 15]);
@@ -3630,24 +3528,30 @@ const isRewardClaimedThisMonth = (rewardId) => {
   return (rewardLedger.value || []).some(entry => entry.reward_id === rewardId || (targetReward && entry.item === targetReward.item));
 };
 
+const isRedeemingReward = ref(false);
 const handleRedeemReward = async (r) => {
-  if (!r) return;
+  if (!r || isRedeemingReward.value) return;
   if (isGuestActive.value) {
     showToast('Sign in to redeem a reward.');
     return;
   }
-  const result = await callLocalApi(`/api/rewards/${encodeURIComponent(r.id)}/redeem`, 'POST', {}, { returnError: true });
-  if (result?.status === 422) {
-    if (result.balance !== undefined) rewardBalanceFromServer.value = Number(result.balance) || 0;
-    showToast('Not enough points to redeem that reward.');
-    return;
+  isRedeemingReward.value = true;
+  try {
+    const result = await callLocalApi(`/api/rewards/${encodeURIComponent(r.id)}/redeem`, 'POST', {}, { returnError: true });
+    if (result?.status === 422) {
+      if (result.balance !== undefined) rewardBalanceFromServer.value = Number(result.balance) || 0;
+      showToast('Not enough points to redeem that reward.');
+      return;
+    }
+    if (!result || result.error) {
+      showToast('That reward could not be redeemed.');
+      return;
+    }
+    applyRewardPayload(result);
+    showToast(`Claimed: ${r.item}`);
+  } finally {
+    isRedeemingReward.value = false;
   }
-  if (!result || result.error) {
-    showToast('That reward could not be redeemed.');
-    return;
-  }
-  applyRewardPayload(result);
-  showToast(`Claimed: ${r.item}`);
 };
 
 // Month Navigation
@@ -3723,13 +3627,12 @@ const handlePopState = (e) => {
 
 let clockInterval = null;
 let cloudSyncInterval = null;
-let partnerHeartbeatInterval = null;
 let nativeBackButtonHandle = null;
 
 const handleAppResume = async () => {
-  // 1. Immediately update clock time and partner heartbeat
+  // Refresh time and the current, authorized partner status.
   updateCurrentClock();
-  sendPartnerHeartbeat();
+  refreshPartnerLiveMetrics();
 
   // 2. Check if date rolled over midnight
   const now = new Date();
@@ -3779,6 +3682,8 @@ const handleAppResume = async () => {
 const handleVisibilityChange = () => {
   if (document.visibilityState === 'visible') {
     handleAppResume();
+  } else {
+    refreshPartnerLiveMetrics();
   }
 };
 
@@ -3813,6 +3718,7 @@ onMounted(() => {
   }
   loadLocalState();
   syncTabWithUrl();
+  ensureTodayMonth();
   syncCloudState(true);
 
   // High-efficiency reactive clock heartbeat (every 10s)
@@ -3855,43 +3761,7 @@ onMounted(() => {
 
   // ── Realtime Multi-Device Check-In Subscription ──
   if (effectiveUserId.value && effectiveUserId.value !== 'guest') {
-    realtimeCheckInsChannel = subscribeToHabitCheckIns(effectiveUserId.value, ({ eventType, new: newRec, old: oldRec }) => {
-      if (eventType === 'INSERT' && newRec && newRec.month_key === monthScope.value) {
-        const targetHabitId = String(newRec.habit_id);
-        const targetDay = Number(newRec.day);
-        let updated = false;
-        localHabits.value = (localHabits.value || []).map(h => {
-          if (String(h.id) === targetHabitId) {
-            const cds = Array.isArray(h.completed_days) ? h.completed_days.map(Number) : [];
-            if (!cds.includes(targetDay)) {
-              updated = true;
-              return { ...h, completed_days: [...cds, targetDay].sort((a, b) => a - b) };
-            }
-          }
-          return h;
-        });
-        if (updated) {
-          calculateHistoricalTotals();
-        }
-      } else if (eventType === 'DELETE' && oldRec && oldRec.month_key === monthScope.value) {
-        const targetHabitId = String(oldRec.habit_id);
-        const targetDay = Number(oldRec.day);
-        let updated = false;
-        localHabits.value = (localHabits.value || []).map(h => {
-          if (String(h.id) === targetHabitId) {
-            const cds = Array.isArray(h.completed_days) ? h.completed_days.map(Number) : [];
-            if (cds.includes(targetDay)) {
-              updated = true;
-              return { ...h, completed_days: cds.filter(d => d !== targetDay) };
-            }
-          }
-          return h;
-        });
-        if (updated) {
-          calculateHistoricalTotals();
-        }
-      }
-    });
+    realtimeCheckInsChannel = subscribeToHabitCheckIns(effectiveUserId.value, () => syncCloudState(true));
 
     // ── Realtime Partner Connection Sync Listener ──
     realtimePartnerChannel = subscribeToPartnerConnection(effectiveUserId.value, async (payload) => {
@@ -3910,88 +3780,6 @@ onMounted(() => {
         showToast('Partner connection unlinked. Switched to Standalone mode.');
       }
     });
-
-    // ── Realtime Couple Broadcast Listener ──
-    const handlePartnerBroadcastMessage = (msg) => {
-      const sender = msg.partner || msg.from || msg.by || 'Partner';
-      const isOwn = (msg.userId === effectiveUserId.value) ||
-                    (sender && sender.toLowerCase() === displayName.value.toLowerCase());
-
-      if (msg && (msg.type === 'kept_today' || msg.type === 'shared_habit_done' || msg.type === 'habit_completed')) {
-        if (!isOwn) {
-          showToast(`${sender} kept today.`, 4500);
-          firePartnerCelebration();
-          playSharedAnchorSync();
-          if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            navigator.vibrate([25, 50, 25]);
-          }
-          dispatchPartnerNotification({
-            title: `${sender} kept today`,
-            body: 'They kept today.',
-          });
-          refreshPartnerLiveMetrics();
-        }
-      } else if (msg && msg.type === 'partner_unpair') {
-        showToast(`Partner (${sender}) unlinked. Switched to Standalone mode.`);
-        activePartnerConnection.value = null;
-        refreshPartnerLiveMetrics();
-      } else if (msg && msg.type === 'partner_emote') {
-        if (!isOwn) {
-          showToast(`${sender} sent ${msg.label || 'a note'}. ${msg.message || ''}`.trim(), 5500);
-          playPartnerEmote();
-          if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            navigator.vibrate([35, 70, 35, 70]);
-          }
-          dispatchPartnerNotification({
-            title: sender,
-            body: msg.message || `${sender} sent a note.`,
-          });
-        }
-      } else if (msg && msg.type === 'partner_heartbeat') {
-        if (!isOwn) {
-          const windowName = msg.window || 'Active Protocol';
-          partnerPresence.value = {
-            isOnline: true,
-            lastSeen: Date.now(),
-            currentWindow: windowName,
-            statusLabel: `Active in ${windowName}`,
-          };
-        }
-      } else if (msg && msg.type === 'partner_nudge') {
-        if (!isOwn) {
-          const nudge = msg.nudge || {};
-          showToast(`${sender}: ${nudge.label || 'A nudge'}. ${nudge.message || 'Keep going.'}`, 5500);
-          playPartnerNudge();
-          if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            navigator.vibrate([40, 80, 40]);
-          }
-          dispatchPartnerNotification({
-            title: `${nudge.label || 'Nudge'} from ${sender}`,
-            body: nudge.message || 'A nudge from your partner.',
-          });
-          const windowName = msg.window || 'Active Protocol';
-          partnerPresence.value = {
-            isOnline: true,
-            lastSeen: Date.now(),
-            currentWindow: windowName,
-            statusLabel: `Active in ${windowName}`,
-          };
-        }
-      }
-    };
-
-    coupleLiveChannel = initCoupleBroadcastChannel(handlePartnerBroadcastMessage, pairChannelId.value);
-
-    // Initial heartbeat pulse and 25s recurring presence cycle
-    sendPartnerHeartbeat();
-    partnerHeartbeatInterval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      sendPartnerHeartbeat();
-      if (partnerPresence.value.isOnline && partnerPresence.value.lastSeen && (Date.now() - partnerPresence.value.lastSeen > 45000)) {
-        partnerPresence.value.isOnline = false;
-        partnerPresence.value.statusLabel = 'Offline';
-      }
-    }, 25000);
   }
 
   // ── Native Android Hardware / Gesture Back Button Handler ──
@@ -4034,10 +3822,6 @@ onMounted(() => {
         }
         if (partnerViewOpen.value) {
           partnerViewOpen.value = false;
-          return;
-        }
-        if (weeklyReviewExpanded.value) {
-          weeklyReviewExpanded.value = false;
           return;
         }
         if (tierDetailHabitId.value) {
@@ -4092,15 +3876,13 @@ onBeforeUnmount(() => {
   }
   if (clockInterval) clearInterval(clockInterval);
   if (cloudSyncInterval) clearInterval(cloudSyncInterval);
-  if (partnerHeartbeatInterval) clearInterval(partnerHeartbeatInterval);
+  ++partnerRead;
+  clearTimeout(partnerRefreshTimer);
   if (realtimeCheckInsChannel) {
     try { realtimeCheckInsChannel.unsubscribe(); } catch {}
   }
   if (realtimePartnerChannel) {
     try { realtimePartnerChannel.unsubscribe(); } catch {}
-  }
-  if (coupleLiveChannel) {
-    try { coupleLiveChannel.unsubscribe(); } catch {}
   }
   window.removeEventListener('popstate', handlePopState);
   window.removeEventListener('focus', handleAppResume);
@@ -4114,6 +3896,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleZenKeyDown);
   window.removeEventListener('habuilt:open-protocol-settings', handleOpenProtocolSettingsEvent);
   window.removeEventListener(CHECK_IN_REJECTED_EVENT, handleCheckInRejected);
+  window.removeEventListener(CHECK_IN_SAVED_EVENT, handleCheckInSaved);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker.removeEventListener('message', handleSwPeriodicSync);
@@ -4163,7 +3946,7 @@ onBeforeUnmount(() => {
 
     <!-- Pinned Floating Deep Work Timer HUD -->
     <div
-      v-if="timerState && activeMobileTab !== 'focus'"
+      v-if="timerState && shellTab !== 'focus'"
       class="deep-timer"
       :class="{
         'deep-timer--running': timerState.running,
@@ -4174,13 +3957,11 @@ onBeforeUnmount(() => {
       aria-label="Active Focus Timer HUD"
     >
       <div class="deep-timer__bar">
-        <div
+        <button
+          type="button"
           class="deep-timer__left"
-          @click="activeMobileTab = 'focus'"
-          title="Open Focus Workstation"
-          role="button"
-          tabindex="0"
-          @keydown.enter="activeMobileTab = 'focus'"
+          @click="shellTab = 'focus'"
+          aria-label="Open Focus timer"
         >
           <span class="deep-timer__pulse" aria-hidden="true"></span>
           <span class="deep-timer__icon"><Timer class="icon-sm" /></span>
@@ -4192,7 +3973,7 @@ onBeforeUnmount(() => {
           <span v-else-if="timerState.isBreak" class="deep-timer__linked deep-timer__linked--break">
             Break
           </span>
-        </div>
+        </button>
         <div class="deep-timer__right">
           <div
             class="deep-timer__progress-bar"
@@ -4233,142 +4014,56 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- ── STICKY MINI HUD — shows after scrolling past hero ── -->
-    <StickyMiniHud
-      v-if="shellTab === 'insights'"
-      :show-sticky-hud="showStickyHud"
-      :today-points="todayPoints"
-      :today-possible-daily-points="todayPossibleDailyPoints"
-      :system-streak="systemStreak"
-      :hud-time-label="hudTimeLabel"
-      :zen-mode="zenMode"
-      :up-next-habit-info="upNextHabitInfo"
-    />
-
     <!-- Main Dashboard Flow (Multi-view SPA Tab Coordinator) -->
     <div class="dashboard-flow" ref="shellFlow" :class="{ 'dashboard-flow--zen': zenMode }">
       <header class="calm-chrome">
         <HabuiltLogo with-text :show-badge="false" size="sm" />
+        <nav class="calm-tabs" aria-label="Habuilt">
+          <button
+            v-for="tab in primaryTabs"
+            :key="tab.id"
+            type="button"
+            :aria-current="shellTab === tab.id ? 'page' : undefined"
+            @click="shellTab = tab.id"
+          >
+            <span class="calm-tab-icon"><component :is="tab.icon" :size="20" aria-hidden="true" /></span>
+            <span>{{ tab.label }}</span>
+          </button>
+        </nav>
         <button
           ref="calmAccountBtnRef"
           type="button"
           class="calm-account-btn"
           :aria-expanded="accountMenuOpen ? 'true' : 'false'"
+          aria-haspopup="dialog"
           @click="openAccountMenu"
         >
-          Account
+          <UserRound :size="17" aria-hidden="true" /> Account
         </button>
       </header>
-      <nav class="calm-tabs" aria-label="Habuilt">
-        <button type="button" :class="{ 'is-on': shellTab === 'today' }" @click="shellTab = 'today'">Today</button>
-        <button type="button" :class="{ 'is-on': shellTab === 'habits' }" @click="shellTab = 'habits'">Habits</button>
-        <button type="button" :class="{ 'is-on': shellTab === 'rewards' }" @click="shellTab = 'rewards'">Rewards</button>
-        <button type="button" :class="{ 'is-on': shellTab === 'review' }" @click="shellTab = 'review'">Review</button>
-      </nav>
-      <section v-if="shellTab === 'today'" class="calm-today" data-calm-panel aria-label="Today">
-        <div class="calm-today__stage">
-          <div class="calm-today__lead">
-            <div class="calm-today__headline">
-              <p class="calm-today__hero" data-calm-hero-count>{{ calmToday?.hero }}</p>
-              <div v-if="todayScheduledCount > 0" class="calm-today__progress-row">
-                <div class="calm-today__meter" aria-hidden="true">
-                  <span :style="{ width: `${todayProgressPct}%` }"></span>
-                </div>
-                <span class="calm-today__pct">{{ todayProgressPct }}%</span>
-              </div>
-            </div>
-
-            <button
-              v-if="calmToday?.showAddHabit"
-              type="button"
-              class="calm-today__add"
-              data-calm-empty
-              @click="shellTab = 'habits'; openAddHabitModal('morning')"
-            >
-              Add a habit
-            </button>
-
-            <div v-else-if="todayQuickHabits.length > 0" class="calm-today__queue" aria-label="Quick check today">
-              <div class="calm-today__queue-head">
-                <strong>{{ todayCompletedCount === todayScheduledCount ? 'All kept today' : 'Next on today’s list' }}</strong>
-                <button type="button" class="calm-today__all-link" @click="shellTab = 'habits'">
-                  All {{ todayScheduledCount }} in Habits →
-                </button>
-              </div>
-              <div class="calm-today__queue-list">
-                <button
-                  v-for="(habit, idx) in todayQuickHabits"
-                  :key="habit.id"
-                  type="button"
-                  class="calm-queue-row"
-                  :class="{ 'is-kept': hasCompletedDay(habit, props.currentDay) }"
-                  :aria-pressed="hasCompletedDay(habit, props.currentDay) ? 'true' : 'false'"
-                  @click="toggleHabitForDay(habit, props.currentDay)"
-                >
-                  <span class="calm-queue-row__box" aria-hidden="true">
-                    <Check v-if="hasCompletedDay(habit, props.currentDay)" :size="15" stroke-width="2.7" />
-                  </span>
-                  <span class="calm-queue-row__copy">
-                    <span class="calm-queue-row__title">{{ habit.name }}</span>
-                    <span class="calm-queue-row__meta">
-                      {{ habit.scheduled_time || habit.slot || 'Today' }}
-                      <template v-if="idx === 0 && !hasCompletedDay(habit, props.currentDay) && upNextHabitInfo?.habit?.id === habit.id"> · Due now</template>
-                    </span>
-                  </span>
-                  <span class="calm-queue-row__pts">+{{ habit.points || 1 }}pt</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div class="calm-today__rail">
-            <div class="calm-protocol-bento">
-              <div class="calm-protocol-bento__top">
-                <div>
-                  <span class="calm-protocol-bento__label">Today’s points</span>
-                  <strong class="calm-protocol-bento__pts">{{ todayPoints }} <span>/ {{ todayMaxPoints || tierThresholds.full }} pts</span></strong>
-                </div>
-                <span class="calm-protocol-bento__badge" :class="{ 'is-active': todayPoints >= tierThresholds.floor }">
-                  {{ autoProtocolTier.title }}
-                </span>
-              </div>
-              <div class="calm-protocol-bento__tiers" aria-label="Daily targets">
-                <div class="calm-tier-chip" :class="{ 'is-hit': todayPoints >= tierThresholds.floor }">
-                  <span>Floor</span>
-                  <strong>{{ tierThresholds.floor }}p</strong>
-                </div>
-                <div class="calm-tier-chip" :class="{ 'is-hit': todayPoints >= tierThresholds.half }">
-                  <span>Half</span>
-                  <strong>{{ tierThresholds.half }}p</strong>
-                </div>
-                <div class="calm-tier-chip" :class="{ 'is-hit': todayPoints >= tierThresholds.full }">
-                  <span>Full</span>
-                  <strong>{{ tierThresholds.full }}p</strong>
-                </div>
-              </div>
-              <div class="calm-protocol-bento__actions">
-                <button type="button" class="calm-bento-btn" @click="shellTab = 'focus'">Start 25m Focus</button>
-                <button type="button" class="calm-bento-btn calm-bento-btn--lime" @click="shellTab = 'habits'">Open checklist</button>
-              </div>
-            </div>
-
-            <div class="calm-today__tiles">
-              <button type="button" data-calm-tile @click="shellTab = 'habits'">
-                <span>Streak</span>
-                <strong>{{ calmToday?.streak }}</strong>
-              </button>
-              <button type="button" data-calm-tile @click="onReminderTile">
-                <span>Reminder</span>
-                <strong>{{ reminderControlCopy({ permission: notificationPermission, nextLabel: calmToday?.reminder }) }}</strong>
-              </button>
-              <button type="button" data-calm-tile @click="isUniversalPartnerPairModalOpen = true">
-                <span>Partner</span>
-                <strong>{{ calmToday?.partner }}</strong>
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
+      <TodayPlan
+        v-if="shellTab === 'today'"
+        :checklist="todayChecklist"
+        :date="todayDate"
+        :date-key="props.today"
+        :loading="!props.isCurrentMonth || (isSyncingCloud && !visibleHabits.length && !weeklyReview.listSaved)"
+        :next-is-due="todayNextIsDue"
+        :reminder="todayReminder"
+        :partner-status="todayPartnerStatus"
+        :habit-start="(habit) => getScheduleForHabit(habit)?.start || ''"
+        @toggle="toggleTodayHabit"
+        @add="openAddHabitModal('morning')"
+        @schedule="shellTab = 'habits'"
+        @reminder="shellTab = 'habits'"
+      >
+        <template #partner>
+          <HouseholdDayCard
+            :key="partnerUserId"
+            :partner-status="partnerDay?.status"
+            :suggested-day-type="dayType"
+          />
+        </template>
+      </TodayPlan>
 
       <Teleport to="body">
         <div v-if="accountMenuOpen" class="calm-sheet">
@@ -4382,71 +4077,23 @@ onBeforeUnmount(() => {
             @keydown.tab="handleAccountSheetTab"
           >
             <div class="calm-account__bar">
-              <strong>Account</strong>
-              <button type="button" class="calm-account__close" aria-label="Close" @click="closeAccountMenu(true)">Close</button>
+              <h2>Account</h2>
+              <button type="button" class="calm-account__close" aria-label="Close account" @click="closeAccountMenu(true)"><X :size="19" aria-hidden="true" /></button>
             </div>
-            <button type="button" @click="closeAccountMenu(false); isProtocolSettingsOpen = true">Protocol settings</button>
-            <button type="button" @click="closeAccountMenu(false); showAdherence = true">Adherence</button>
-            <button type="button" @click="startAccountExport">Export</button>
-            <button type="button" @click="emit('sign-out')">Sign out</button>
-            <button type="button" @click="closeAccountMenu(false); shellTab = 'focus'">Focus</button>
-            <button type="button" @click="closeAccountMenu(false); shellTab = 'insights'">Insights</button>
+            <div class="calm-account__group">
+              <button type="button" @click="closeAccountMenu(false); shellTab = 'focus'"><Timer :size="18" aria-hidden="true" /> Focus <ChevronRight :size="16" aria-hidden="true" /></button>
+              <button type="button" @click="closeAccountMenu(false); shellTab = 'insights'"><BarChart3 :size="18" aria-hidden="true" /> Insights <ChevronRight :size="16" aria-hidden="true" /></button>
+              <button type="button" @click="closeAccountMenu(false); showAdherence = true"><Activity :size="18" aria-hidden="true" /> Adherence <ChevronRight :size="16" aria-hidden="true" /></button>
+            </div>
+            <div class="calm-account__group">
+              <button type="button" @click="closeAccountMenu(false); isProtocolSettingsOpen = true"><Settings :size="18" aria-hidden="true" /> Settings <ChevronRight :size="16" aria-hidden="true" /></button>
+              <button type="button" @click="closeAccountMenu(false); isUniversalPartnerPairModalOpen = true"><Users :size="18" aria-hidden="true" /> Partner <ChevronRight :size="16" aria-hidden="true" /></button>
+              <button type="button" @click="startAccountExport"><Download :size="18" aria-hidden="true" /> Export account</button>
+              <button type="button" @click="closeAccountMenu(false); emit('sign-out')">Sign out</button>
+            </div>
           </div>
         </div>
       </Teleport>
-
-      <!-- ── SECTION: INSIGHTS & PROTOCOL SUMMARY ── -->
-      <section
-        v-if="shellTab === 'insights'"
-        data-calm-panel
-        class="card card--hero mobile-tab-hero calm-tool"
-        :class="{ 'card--hero-compact': activeMobileTab !== 'today' }"
-        id="overview"
-      >
-        <div class="calm-tool-bar">
-          <button type="button" class="calm-tool-bar__back" @click="shellTab = 'today'">← Today</button>
-          <div class="calm-tool-bar__title">
-            <strong>Insights</strong>
-            <span>{{ monthLabel }} {{ props.year }} · {{ activeProtocolDisplayName }}</span>
-          </div>
-          <button type="button" class="calm-tool-bar__action" @click="isProtocolSettingsOpen = true">Protocol settings</button>
-        </div>
-
-        <!-- ── Mission Control Main Executive Deck (2-Column Balanced Grid) ── -->
-        <HeroExecutiveDeck
-          v-if="shellTab === 'insights'"
-          :time-greeting="timeGreeting"
-          :performance-grade="performanceGrade"
-          :current-routine-window="currentRoutineWindow"
-          :up-next-habit-info="upNextHabitInfo"
-          :is-current-month="props.isCurrentMonth"
-          :current-day="props.currentDay"
-          :today-points="todayPoints"
-          :today-completed-count="todayCompletedCount"
-          :today-scheduled-count="todayScheduledCount"
-          :tier-thresholds="tierThresholds"
-          :timer-state="timerState"
-          :is-syncing-cloud="isSyncingCloud"
-          :has-completed-day="hasCompletedDay"
-          @toggle-up-next="toggleHabitForDay"
-          @start-focus="startQuickFocus"
-          @share-scorecard="shareDailyScorecard"
-          @sync-app="handleAppReload"
-        />
-
-        <!-- ── Mission Control Row 2: Executive 4-Card KPI Ribbon ── -->
-        <ExecutiveKpiRibbon
-          v-if="shellTab === 'insights'"
-          :system-streak="systemStreak"
-          :available-wallet="availableWallet"
-          :monthly-total-earned="monthlyTotalEarned"
-          :consistency-score="consistencyScore"
-          :performance-grade="performanceGrade"
-          :today-completed-count="todayCompletedCount"
-          :today-scheduled-count="todayScheduledCount"
-          @navigate-tab="tab => { shellTab = tab === 'stats' ? 'review' : tab; activeMobileTab = tab; }"
-        />
-      </section>
 
       <!-- ── SECTION: ZOETICOACH LIVE ADHERENCE & AI INSIGHTS HUD ── -->
       <ZoetiCoachAdherenceHud
@@ -4464,41 +4111,7 @@ onBeforeUnmount(() => {
         @toast="p => showToast(typeof p === 'string' ? p : p.message)"
       />
 
-      <!-- ── SECTION: WARRIOR INTELLIGENCE COCKPIT (Circadian Battle Plan, Keystone Analysis & Biometrics) ── -->
-      <WarriorIntelligenceCockpit
-        ref="cockpitRef"
-        v-if="shellTab === 'insights'"
-        :is-ashish="isAshish"
-        :is-jyoti="isJyoti"
-        :display-name="displayName"
-        :partner-name="partnerDisplayName"
-        :day-type="dayType"
-        :day-type-label="getDayTypeLabel(dayType)"
-        :current-day="props.currentDay"
-        :today-points="todayPoints"
-        :today-completed-count="todayCompletedCount"
-        :today-scheduled-count="todayScheduledCount"
-        :today-habits="todayScheduledHabits"
-        :all-habits="localHabits"
-        :system-streak="systemStreak"
-        :performance-grade="performanceGrade"
-        :has-completed-day="hasCompletedDay"
-        :biomarkers="biomarkersState"
-        :hydration-ml="hydrationMlState"
-        :tier-thresholds="tierThresholds"
-        :consistency-score="consistencyScore"
-        :month="props.month"
-        :year="props.year"
-        @update-biomarkers="handleUpdateBiomarkers"
-        @update-hydration="handleUpdateHydration"
-        @open-data-backup="isDataBackupModalOpen = true"
-        @toast="msg => showToast(msg)"
-      />
 
-      <HouseholdDayCard
-        v-if="isPartnerPaired && shellTab === 'today'"
-        :suggested-day-type="dayType"
-      />
 
       <!-- ── SECTION: DEDICATED DEEP WORK FOCUS STATION (Focus Tab on Mobile) ── -->
       <div v-if="shellTab === 'focus'" data-calm-panel class="calm-focus-wrap">
@@ -4540,24 +4153,21 @@ onBeforeUnmount(() => {
       <!-- ── SECTION: HABIT CHECKLIST (Today Tab on Mobile & Main Grid on Desktop) ── -->
       <section
         data-calm-panel
-        class="card mobile-tab-section"
+        class="mobile-tab-section calm-page"
         :class="[shellTab === 'habits' ? 'mobile-tab-section--active' : '']"
         id="habits"
       >
-        <div class="section-head">
-          <div class="section-title-wrap">
-            <h2 class="section-title">
-              <span class="section-title__icon"><CheckSquare class="icon-md" /></span>
-              <span>Habits</span>
-            </h2>
-            <small>Mark a day when you kept it.</small>
+        <div class="calm-page__head">
+          <div>
+            <h1>Habits</h1>
+            <p>Manage your list and see past check-ins.</p>
           </div>
           <div class="section-actions-wrap">
             <button id="habits-btn-add" class="btn btn--primary-action" @click="openAddHabitModal('morning')">
-              <Plus class="icon-sm" /> <span>Add Habit</span>
+              <Plus class="icon-sm" aria-hidden="true" /> <span>Add a habit</span>
             </button>
             <button id="habits-btn-edit" v-if="!habitsEditing" class="btn btn--secondary" @click="startEditingHabits" title="Customize Habits">
-              <Edit3 class="icon-sm" /> <span>Batch Edit</span>
+              <Edit3 class="icon-sm" aria-hidden="true" /> <span>Edit list</span>
             </button>
           </div>
         </div>
@@ -4599,16 +4209,14 @@ onBeforeUnmount(() => {
           :mobile-day-is-future="mobileDayIsFuture"
           :is-weekend="isMobileDayWeekend"
           :month-days="props.monthDays"
+          :month="props.month"
+          :year="props.year"
+          :is-current-month="props.isCurrentMonth"
           :active-time-filter="activeTimeFilter"
           :time-slot-counts="timeSlotCounts"
           :time-slot-completed="timeSlotCompleted"
           :time-slot-definitions="dynamicTimeSlotDefinitions"
           :get-current-time-block="getCurrentTimeBlock"
-          :is-ashish="isAshish"
-          :mobile-day-completed="mobileDayCompleted"
-          :total-habits="mobileDayTotalHabits"
-          :mobile-day-points="mobileDayPoints"
-          :max-daily-points="maxDailyPoints"
           :visible-habits="visibleHabits"
           :missing-default-habits="missingDefaultHabits"
           :timeline-grouped-habits="timelineGroupedHabits"
@@ -4638,7 +4246,6 @@ onBeforeUnmount(() => {
           @update:active-time-filter="val => activeTimeFilter = val"
           @toggle-schedule-filter="scheduleFilterMode = (scheduleFilterMode === 'scheduled' ? 'all' : 'scheduled')"
           @toggle-travel="toggleTravelMode"
-          @start-editing="startEditingHabits"
           @restore-defaults="restoreDefaultHabits"
           @toggle-slot-collapse="toggleSlotCollapse"
           @toggle-habit="toggleHabitForDay"
@@ -4678,34 +4285,18 @@ onBeforeUnmount(() => {
       <!-- ── SECTION: PERFORMANCE ANALYTICS (Stats Tab on Mobile) ── -->
       <section
         data-calm-panel
-        class="card mobile-tab-section calm-tool"
+        class="mobile-tab-section calm-page"
         :class="[shellTab === 'insights' ? 'mobile-tab-section--active' : '']"
         id="analytics"
       >
-        <div class="section-head">
-          <div class="section-title-wrap">
-            <h2 class="section-title">
-              <span class="section-title__icon"><BarChart3 class="icon-md" /></span>
-              <span>Performance Analytics</span>
-            </h2>
-            <small>Consistency grade, streak patterns, and monthly heatmap matrix</small>
-          </div>
+        <div class="calm-page__head">
+          <div><h1>Insights</h1><p>Check-ins for {{ monthLabel }} {{ props.year }}.</p></div>
         </div>
-
         <PerformanceAnalytics
-          :consistency-score="consistencyScore"
-          :consistency-grade="consistencyGrade"
-          :system-streak="systemStreak"
-          :level-data="levelData"
-          :level-title="levelTitle"
-          :total-x-p="totalXP"
-          :available-wallet="availableWallet"
-          :monthly-total-earned="monthlyTotalEarned"
           :heatmap-data="heatmapData"
           :hovered-heatmap-day="hoveredHeatmapDay"
           :hovered-heatmap-cell="hoveredHeatmapCell"
           :habit-streaks="habitStreaks"
-          :milestone-badges="milestoneBadges"
           :biomarkers="biomarkersState"
           :hydration-ml="hydrationMlState"
           :month-scope="monthScope"
@@ -4715,40 +4306,62 @@ onBeforeUnmount(() => {
           :habits="localHabits"
           :display-name="displayName"
           @update:hovered-heatmap-day="val => hoveredHeatmapDay = val"
-          @select-heatmap-day="day => mobileSelectedDay = day"
+          @select-heatmap-day="day => { mobileSelectedDay = day; shellTab = 'habits'; }"
           @toast="msg => showToast(msg)"
         />
       </section>
 
+      <details v-if="shellTab === 'insights'" class="calm-page calm-advanced">
+        <summary>Tools and saved observations</summary>
+        <WarriorIntelligenceCockpit
+          ref="cockpitRef"
+          :is-ashish="isAshish"
+          :is-jyoti="isJyoti"
+          :display-name="displayName"
+          :partner-name="partnerDisplayName"
+          :day-type="dayType"
+          :day-type-label="getDayTypeLabel(dayType)"
+          :current-day="props.currentDay"
+          :today-points="todayPoints"
+          :today-completed-count="todayCompletedCount"
+          :today-scheduled-count="todayScheduledCount"
+          :today-habits="todayScheduledHabits"
+          :all-habits="localHabits"
+          :system-streak="systemStreak"
+          :performance-grade="performanceGrade"
+          :has-completed-day="hasCompletedDay"
+          :biomarkers="biomarkersState"
+          :hydration-ml="hydrationMlState"
+          :tier-thresholds="tierThresholds"
+          :consistency-score="consistencyScore"
+          :month="props.month"
+          :year="props.year"
+          @update-biomarkers="handleUpdateBiomarkers"
+          @update-hydration="handleUpdateHydration"
+          @open-data-backup="isDataBackupModalOpen = true"
+          @toast="msg => showToast(msg)"
+        />
+      </details>
+
       <!-- ── SECTION: REWARDS SHOP (Rewards Tab on Mobile) ── -->
       <section
         data-calm-panel
-        class="card mobile-tab-section"
+        class="mobile-tab-section calm-page"
         :class="[shellTab === 'rewards' ? 'mobile-tab-section--active' : '']"
         id="rewards"
       >
-        <div class="section-head">
-          <div class="section-title-wrap">
-            <h2 class="section-title">
-              <span class="section-title__icon"><Gift class="icon-md" /></span>
-              <span>Rewards</span>
-            </h2>
-            <small>Points from habits you kept. They are not cash.</small>
-          </div>
-        </div>
+        <div class="calm-page__head"><div><h1>Rewards</h1><p>Spend your earned points on rewards you choose.</p></div></div>
 
         <RewardShop
           :available-wallet="availableWallet"
           :monthly-total-earned="monthlyTotalEarned"
-          :rewards-expanded="true"
           :rewards-editing="rewardsEditing"
           :rewards-draft="rewardsDraft"
           :active-rewards="rewards"
           :reward-ledger="rewardLedger"
-          :is-redeeming="false"
+          :is-redeeming="isRedeemingReward"
           :is-claimed-this-month="isRewardClaimedThisMonth"
           :can-afford-reward="r => availableWallet >= r.cost"
-          @toggle-expand="() => {}"
           @start-editing="startEditingRewards"
           @cancel-editing="cancelEditingRewards"
           @save-rewards="saveRewardsCatalog"
@@ -4762,24 +4375,18 @@ onBeforeUnmount(() => {
       <!-- ── SECTION: SUNDAY REVIEW ── -->
       <section
         data-calm-panel
-        class="card mobile-tab-section"
+        class="mobile-tab-section calm-page"
         :class="[shellTab === 'review' ? 'mobile-tab-section--active' : '']"
         id="weekly-review"
       >
+        <div class="calm-page__head"><div><h1>Review</h1><p>Look back on the week and decide what to keep doing.</p></div></div>
         <SundayReview
-          :weekly-review-expanded="weeklyReviewExpanded"
-          :weekly-snapshot-label="calculatePastWeekStickiness()"
-          :monthly-snapshot-label="`${consistencyScore}%`"
-          :weekly-points="calculatePastWeekPoints()"
-          :monthly-points="monthlyTotalEarned"
           :weekly-review="weeklyReview"
           :title="sundaySummary.title"
           :share-text="sundayShareText"
           :completed-slots="sundaySummary.completed_slots"
           :missed-slots="sundaySummary.missed_slots"
           :streak-days="sundaySummary.streak"
-          @toggle-expand="weeklyReviewExpanded = !weeklyReviewExpanded"
-          @fill-metrics="fillSundayMetrics"
           @save-review="saveState"
           @toast="msg => showToast(msg)"
         />
@@ -4905,9 +4512,7 @@ onBeforeUnmount(() => {
         :date-label="mobileDayIsToday ? '' : mobileDayLabel"
         :is-partner-paired="isPartnerPaired"
         :partner-display-name="partnerDisplayName"
-        :partner-points="partnerPointsToday || 0"
-        :shared-anchors="dynamicSharedAnchors"
-        :alignment-score="partnerAlignmentScore || 0"
+        :partner-day="partnerDay"
         @close="isShareModalOpen = false"
         @toast="msg => showToast(msg)"
         @open-partner-pair="isUniversalPartnerPairModalOpen = true"
@@ -5004,26 +4609,11 @@ onBeforeUnmount(() => {
         @toast="msg => showToast(msg)"
       />
 
-      <!-- Shared Couple Cockpit Modal (Live Peer Visibility & Emote Cheers) -->
       <PartnerSyncModal
         :is-open="partnerViewOpen"
-        :is-ashish="isAshish"
-        :is-jyoti="isJyoti"
-        :display-name="displayName"
         :partner-name="partnerDisplayName"
-        :partner-status="partnerStatusReady ? (partnerKeptToday ? 'kept' : 'not_yet') : 'pending'"
-        :partner-completed-count="partnerCompletedCountToday"
-        :partner-total-count="partnerTotalHabitsCount"
-        :partner-points="partnerPointsToday"
-        :current-day="props.currentDay"
-        :shared-anchors="dynamicSharedAnchors"
-        :alignment-score="partnerAlignmentScore"
-        :is-offline="partnerLiveOffline"
-        :partner-presence="partnerPresence"
+        :partner-status="partnerDay?.status"
         @close="partnerViewOpen = false"
-        @send-emote="handleSendPartnerEmote"
-        @send-nudge="handleSendPartnerNudge"
-        @toast="msg => showToast(msg)"
       />
 
       <!-- Dynamic Protocol Builder & Onboarding Wizard Modal -->
@@ -5078,18 +4668,6 @@ onBeforeUnmount(() => {
         @toast="msg => showToast(msg)"
       />
 
-      <!-- Android Floating Action Button (FAB) for Quick Add Habit -->
-      <button
-        v-if="shellTab === 'habits'"
-        id="mobile-habits-fab"
-        type="button"
-        class="mobile-fab"
-        @click="openAddHabitModal('morning')"
-        aria-label="Add Habit"
-        title="Add Habit"
-      >
-        <Plus class="mobile-fab__icon" />
-      </button>
     </div>
   </AppLayout>
 </template>
@@ -5103,24 +4681,26 @@ onBeforeUnmount(() => {
   font-size: 16px;
 }
 .calm-chrome {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 16px;
-  padding: calc(8px + env(safe-area-inset-top, 0px)) 0 4px;
+  padding: calc(4px + env(safe-area-inset-top, 0px)) 0 14px;
+  border-bottom: 1px solid #e0e4d7;
 }
 .calm-account-btn,
 .calm-tabs button,
-.calm-account button,
-.calm-today__add {
+.calm-account button {
   font: inherit;
   color: #0C110D;
   cursor: pointer;
 }
 .calm-account-btn {
   display: inline-flex;
+  justify-self: end;
   align-items: center;
   justify-content: center;
+  gap: 7px;
   min-height: 44px;
   min-width: 44px;
   box-sizing: border-box;
@@ -5128,391 +4708,86 @@ onBeforeUnmount(() => {
   background: #fff;
   border-radius: 999px;
   padding: 10px 16px;
+  font-size: .875rem;
+  font-weight: 650;
 }
 .calm-account-btn:hover,
-.calm-account button:hover,
-.calm-today__tiles button:hover {
+.calm-account button:hover {
   border-color: var(--text-primary, #0C110D);
 }
 .calm-account-btn:focus-visible,
 .calm-tabs button:focus-visible,
 .calm-account button:focus-visible,
-.calm-today__tiles button:focus-visible,
-.calm-today__add:focus-visible,
 .calm-account__close:focus-visible {
   outline: 2px solid var(--text-primary, #0C110D);
   outline-offset: 2px;
 }
 .calm-account-btn:active,
 .calm-tabs button:active,
-.calm-account button:active,
-.calm-today__tiles button:active,
-.calm-today__add:active {
+.calm-account button:active {
   transform: scale(0.98);
 }
 .calm-tabs {
   display: flex;
-  gap: 8px;
+  gap: 3px;
   width: fit-content;
   max-width: 100%;
-  margin: 14px 0 8px;
-  padding: 6px;
-  border: 1px solid #E4E6DC;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
+  padding: 4px;
+  border: 1px solid #e0e4d7;
+  border-radius: 16px;
+  background: #fff;
   box-sizing: border-box;
 }
 .calm-tabs button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   min-width: 44px;
   min-height: 44px;
   box-sizing: border-box;
   border: 0;
-  border-radius: 999px;
+  border-radius: 11px;
   background: transparent;
   padding: 10px 16px;
-  font-size: clamp(13px, 3.1vw, 15px);
+  font-size: .875rem;
+  font-weight: 650;
   white-space: nowrap;
 }
-.calm-tabs button.is-on,
-.calm-today__add {
+.calm-tab-icon { display: inline-grid; place-items: center; }
+.calm-tabs button[aria-current='page'] {
   background: #D9F27A;
   color: #0C110D;
 }
-.calm-today {
-  padding: 14px 0 12px;
-}
-.calm-today__stage {
-  display: grid;
-  gap: 20px;
-}
-.calm-today__lead {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  min-width: 0;
-}
-.calm-today__headline {
-  display: grid;
-  gap: 12px;
-}
-.calm-today__hero {
-  margin: 0;
-  max-width: 12em;
-  font-family: var(--font-display, 'Urbanist', sans-serif);
-  font-size: var(--type-fluid-hero, clamp(2rem, 1.05rem + 2.6vw, 3.85rem));
-  font-weight: 650;
-  line-height: 1.02;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
-  text-wrap: balance;
-  overflow-wrap: break-word;
-}
-.calm-today__progress-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: 440px;
-}
-.calm-today__meter {
-  flex: 1;
-  height: 8px;
-  border-radius: 999px;
-  background: #E4E6DC;
-  overflow: hidden;
-}
-.calm-today__meter span {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: #0C110D;
-  transition: width 0.32s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.calm-today__pct {
-  font-size: 13px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  color: #3A4338;
-}
-.calm-today__add {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  align-self: flex-start;
-  min-height: 44px;
-  min-width: 44px;
-  box-sizing: border-box;
-  margin-top: 4px;
-  border: 1px solid #0C110D;
-  border-radius: 999px;
-  background: #D9F27A;
-  padding: 11px 20px;
-  font-weight: 650;
-}
-.calm-today__queue {
-  display: grid;
-  gap: 10px;
-  padding: 16px;
-  border: 1px solid #E4E6DC;
-  border-radius: 22px;
-  background: #ffffff;
-}
-.calm-today__queue-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.calm-today__queue-head strong {
-  font-family: var(--font-display, 'Urbanist', sans-serif);
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-}
-.calm-today__all-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 8px;
-  margin: -8px -8px -8px 0;
-  border: 0;
+.calm-tabs button:not([aria-current]):hover { background: #eff2e7; }
+.dashboard-flow > .calm-page {
+  width: min(100%, 62rem);
+  margin: clamp(1.5rem, 4vw, 3.5rem) auto 0;
   background: transparent;
-  color: #3A4338;
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
 }
-.calm-today__all-link:hover {
-  color: #0C110D;
-}
-.calm-today__queue-list {
-  display: grid;
-  gap: 8px;
-}
-.calm-queue-row {
+.calm-page__head {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 48px;
-  padding: 10px 12px;
-  border: 1px solid #E4E6DC;
-  border-radius: 16px;
-  background: #F7F8F2;
-  color: #0C110D;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.calm-queue-row:hover {
-  border-color: #0C110D;
-}
-.calm-queue-row:active {
-  transform: scale(0.99);
-}
-.calm-queue-row.is-kept {
-  background: color-mix(in srgb, #D9F27A 26%, #ffffff);
-  border-color: color-mix(in srgb, #0C110D 22%, #E4E6DC);
-}
-.calm-queue-row__box {
-  width: 24px;
-  height: 24px;
-  border-radius: 8px;
-  border: 1.5px solid #BFC4B6;
-  background: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.calm-queue-row.is-kept .calm-queue-row__box {
-  background: #D9F27A;
-  border-color: #0C110D;
-  color: #0C110D;
-}
-.calm-queue-row__copy {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-}
-.calm-queue-row__title {
-  font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-.calm-queue-row.is-kept .calm-queue-row__title {
-  text-decoration: line-through;
-  color: #3A4338;
-}
-.calm-queue-row__meta {
-  font-size: 12.5px;
-  color: #3A4338;
-}
-.calm-queue-row__pts {
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: #ffffff;
-  border: 1px solid #E4E6DC;
-  font-size: 12px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.calm-today__rail {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-}
-.calm-protocol-bento {
-  display: grid;
-  gap: 12px;
-  padding: 18px;
-  border: 1px solid #E4E6DC;
-  border-radius: 22px;
-  background: #ffffff;
-}
-.calm-protocol-bento__top {
-  display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: end;
   justify-content: space-between;
-  gap: 10px;
+  gap: 14px 24px;
+  margin-bottom: 1.65rem;
 }
-.calm-protocol-bento__label {
-  display: block;
-  font-size: 13px;
-  color: #3A4338;
-  margin-bottom: 2px;
+.calm-page__head h1 {
+  margin: 0;
+  font: 800 clamp(2.75rem, 7vw, 4.25rem)/1 var(--font-display, Urbanist, sans-serif);
+  letter-spacing: -.035em;
 }
-.calm-protocol-bento__pts {
-  font-family: var(--font-display, 'Urbanist', sans-serif);
-  font-size: 28px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
-  color: #0C110D;
-}
-.calm-protocol-bento__pts span {
-  font-size: 15px;
-  font-weight: 500;
-  color: #3A4338;
-}
-.calm-protocol-bento__badge {
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: #F7F8F2;
-  border: 1px solid #E4E6DC;
-  font-size: 12px;
-  font-weight: 600;
-  color: #3A4338;
-  white-space: nowrap;
-}
-.calm-protocol-bento__badge.is-active {
-  background: #D9F27A;
-  border-color: #0C110D;
-  color: #0C110D;
-}
-.calm-protocol-bento__tiers {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-.calm-tier-chip {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: 14px;
-  border: 1px solid #E4E6DC;
-  background: #F7F8F2;
-  font-variant-numeric: tabular-nums;
-}
-.calm-tier-chip span {
-  font-size: 11.5px;
-  color: #3A4338;
-}
-.calm-tier-chip strong {
-  font-family: var(--font-display, 'Urbanist', sans-serif);
-  font-size: 15px;
-  font-weight: 650;
-}
-.calm-tier-chip.is-hit {
-  background: color-mix(in srgb, #D9F27A 35%, #ffffff);
-  border-color: #0C110D;
-}
-.calm-protocol-bento__actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.calm-bento-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  padding: 10px 12px;
-  border-radius: 999px;
-  border: 1px solid #E4E6DC;
-  background: #F7F8F2;
-  color: #0C110D;
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.calm-bento-btn:hover {
-  border-color: #0C110D;
-  background: #ffffff;
-}
-.calm-bento-btn--lime {
-  background: #D9F27A;
-  border-color: #0C110D;
-  font-weight: 650;
-}
-.calm-bento-btn--lime:hover {
-  background: #E7F7A8;
-}
-.calm-today__tiles {
-  display: grid;
-  gap: 10px;
-}
-.calm-today__tiles button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-height: 76px;
-  padding: 14px 16px;
-  border: 1px solid #E4E6DC;
-  border-radius: 20px;
-  background: #fff;
-  text-align: left;
-  transition: border-color 0.18s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.calm-today__tiles button:hover {
-  border-color: #0C110D;
-}
-.calm-today__tiles button span {
-  color: #3A4338;
-  font-size: 13px;
-}
-.calm-today__tiles button strong {
-  font-family: var(--font-display, 'Urbanist', sans-serif);
-  font-size: clamp(17px, 2vw, 20px);
-  font-weight: 650;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
-  overflow-wrap: anywhere;
-}
+.calm-page__head p { margin: .45rem 0 0; color: #50594b; line-height: 1.5; }
+.calm-focus-wrap, .calm-tool { margin-top: 1.5rem; }
+.calm-advanced { border-top: 1px solid #dce1d3; margin-top: 1.75rem; }
+.calm-advanced summary { padding: .8rem 0; min-height: 44px; color: #354427; font-weight: 650; cursor: pointer; }
+.calm-advanced summary:focus-visible { outline: 2px solid #435a1e; outline-offset: 3px; }
+.deep-timer__left { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.deep-timer__left:focus-visible { outline: 2px solid #435a1e; outline-offset: 3px; }
 .calm-tool-bar {
   display: flex;
   align-items: center;
@@ -5566,9 +4841,6 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 12px;
 }
-.calm-queue-row:focus-visible,
-.calm-bento-btn:focus-visible,
-.calm-today__all-link:focus-visible,
 .calm-tool-bar__back:focus-visible,
 .calm-tool-bar__action:focus-visible {
   outline: 2px solid var(--text-primary, #0C110D);
@@ -5609,9 +4881,11 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding-bottom: 4px;
 }
-.calm-account__bar strong {
+.calm-account__bar h2 {
+  margin: 0;
   font-family: var(--font-display, 'Urbanist', sans-serif);
-  font-size: 22px;
+  font-size: 1.9rem;
+  letter-spacing: -.035em;
 }
 .calm-account__close {
   display: inline-flex !important;
@@ -5625,26 +4899,37 @@ onBeforeUnmount(() => {
   padding: 10px 16px !important;
   text-align: center !important;
 }
-.calm-account button {
+.calm-account__group {
+  display: grid;
+  border: 1px solid #e0e4d7;
+  border-radius: 14px;
+  overflow: clip;
+}
+.calm-account__group button,
+.calm-account__close {
   width: 100%;
-  min-height: 44px;
+  min-height: 48px;
   box-sizing: border-box;
   padding: 12px 16px;
-  border: 1px solid #E4E6DC;
-  border-radius: 16px;
+  border: 0;
   background: #fff;
   text-align: left;
   overflow-wrap: anywhere;
 }
+.calm-account__group button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+}
+.calm-account__group button + button { border-top: 1px solid #e0e4d7; }
+.calm-account__group button:hover, .calm-account__close:hover { background: #f4f6ee; }
+.calm-account__group button:focus-visible { outline-offset: -3px; }
+.calm-account__group svg + svg { margin-left: auto; }
 @media (min-width: 768px) {
   .dashboard-flow {
     width: min(1080px, calc(100% - clamp(28px, 4vw, 80px)));
     margin-top: 28px;
-  }
-  .calm-today__stage {
-    grid-template-columns: minmax(0, 1.15fr) minmax(260px, 0.85fr);
-    gap: clamp(18px, 3vw, 36px);
-    align-items: start;
   }
   .calm-sheet {
     align-items: center;
@@ -5661,33 +4946,39 @@ onBeforeUnmount(() => {
     width: min(100% - 28px, 720px);
     padding-bottom: var(--calm-shell-pad, calc(96px + env(safe-area-inset-bottom, 0px)));
   }
+  .calm-chrome { grid-template-columns: minmax(0, 1fr) auto; }
   .calm-tabs {
     position: fixed;
     z-index: 70;
-    left: max(12px, env(safe-area-inset-left, 0px));
-    right: max(12px, env(safe-area-inset-right, 0px));
-    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    left: 0;
+    right: 0;
+    bottom: 0;
     width: auto;
     justify-content: space-between;
-    margin: 0;
-    background: rgba(247, 248, 242, 0.94);
-    backdrop-filter: blur(16px);
+    padding: 5px max(10px, env(safe-area-inset-right, 0px)) calc(5px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
+    border: 0;
+    border-top: 1px solid #e0e4d7;
+    border-radius: 0;
+    background: #fbfcf8;
   }
   .calm-tabs button {
     flex: 1 1 0;
-    padding: 10px 4px;
+    flex-direction: column;
+    min-height: 56px;
+    gap: 3px;
+    padding: 2px 4px;
+    font-size: .75rem;
   }
-  .calm-protocol-bento__actions {
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  .calm-tabs button[aria-current='page'] { background: transparent; }
+  .calm-tab-icon { width: 48px; min-height: 27px; border-radius: 99px; }
+  .calm-tabs button[aria-current='page'] .calm-tab-icon { background: #D9F27A; }
+  .calm-page__head :deep(.btn) {
+    margin: 0;
+    min-height: 44px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .calm-tabs button,
-  .calm-today__tiles button,
-  .calm-today__add,
-  .calm-today__meter span,
-  .calm-queue-row,
-  .calm-bento-btn,
   .calm-account button,
   .calm-account-btn {
     transition: none;

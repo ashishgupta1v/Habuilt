@@ -7,7 +7,8 @@ const motion = readFileSync(new URL('../../resources/js/lib/calmMotion.js', impo
 
 test('landing describes the live tracker and drops the film', () => {
   assert.match(vue, /Nothing scheduled today|kept today|Kept or Not yet/);
-  assert.match(vue, /readStoredTodaySummary/);
+  assert.match(vue, /Sample day/);
+  assert.doesNotMatch(vue, /readStoredTodaySummary/);
   assert.match(vue, /data-calm-phone/);
   assert.match(vue, /bindLandingMotion/);
   assert.match(motion, /ScrollTrigger/);

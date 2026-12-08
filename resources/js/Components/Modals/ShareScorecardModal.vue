@@ -25,12 +25,10 @@ const props = defineProps({
   performanceGrade: { type: Object, default: () => ({ grade: '', text: 'Your check-ins' }) },
   completedHabitsList: { type: Array, default: () => [] },
   dateLabel: { type: String, default: '' },
-  // Couple Alignment Props
+  // Partner Status Props
   isPartnerPaired: { type: Boolean, default: false },
   partnerDisplayName: { type: String, default: 'Partner' },
-  partnerPoints: { type: Number, default: 0 },
-  sharedAnchors: { type: Array, default: () => [] },
-  alignmentScore: { type: Number, default: 0 },
+  partnerDay: { type: Object, default: null },
 });
 
 const emit = defineEmits(['close', 'toast', 'open-partner-pair']);
@@ -57,11 +55,15 @@ const formattedDate = computed(() => {
   });
 });
 
+const partnerStatusLabel = computed(() => {
+  if (props.partnerDay?.status === 'kept') return 'Kept';
+  if (props.partnerDay?.status === 'not_yet') return 'Not yet';
+  return 'Status unavailable';
+});
+
 const shareCaptionText = computed(() => {
   if (activeMode.value === 'couple' && props.isPartnerPaired) {
-    const syncedCount = (props.sharedAnchors || []).filter(a => a.completedTogether || a.status === 'both').length;
-    const totalAnchors = (props.sharedAnchors || []).length || 3;
-    return `Habuilt, together — ${formattedDate.value}\n${props.displayName} (${props.todayPoints} pts) and ${props.partnerDisplayName} (${props.partnerPoints} pts)\nStreak: ${props.streak} days. Kept together: ${props.alignmentScore}%\nCombined: ${props.todayPoints + props.partnerPoints} pts\nShared habits kept by both: ${syncedCount}/${totalAnchors}\n\nhttps://habuilt.com`;
+    return `Habuilt, together\n${props.displayName} and ${props.partnerDisplayName}\n${props.partnerDay?.date || ''} ${partnerStatusLabel.value}`;
   }
   return `Habuilt — ${formattedDate.value}\n${props.displayName}\nStreak: ${props.streak} days. Points saved: ${props.wallet}\n${props.tierTitle}: ${props.todayPoints}/${props.todayTarget} pts\n${props.completedCount}/${props.totalHabits} habits kept\n\nhttps://habuilt.com`;
 });
@@ -423,442 +425,27 @@ const generateScorecardCanvas = async () => {
   isGenerating.value = false;
 };
 
-// ── Shared Couple Alignment Scorecard Renderer (1080x1920 9:16) ──
+// ── Shared Partner Status Scorecard Renderer (1080x1920 9:16) ──
 const generateCoupleScorecardCanvas = async () => {
-  isGenerating.value = true;
   await nextTick();
-
-  if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
-    await document.fonts.ready;
-  }
-
   const canvas = canvasRef.value;
   if (!canvas) return;
-
+  canvas.width = 1080;
+  canvas.height = 1920;
   const ctx = canvas.getContext('2d');
-  const width = 1080;
-  const height = 1920;
-
-  canvas.width = width;
-  canvas.height = height;
-
-  // 1. Deep Obsidian Base Gradient
-  const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-  bgGrad.addColorStop(0, '#F7F8F2');
-  bgGrad.addColorStop(0.25, '#F7F8F2');
-  bgGrad.addColorStop(0.55, '#F7F8F2');
-  bgGrad.addColorStop(0.85, '#F7F8F2');
-  bgGrad.addColorStop(1, '#F7F8F2');
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, width, height);
-
-  // 2. Dual Aurora Ambient Glow Orbs
-  // Top-Left Gold Glow for User
-  const goldOrb = ctx.createRadialGradient(220, 260, 20, 220, 260, 480);
-  goldOrb.addColorStop(0, 'rgba(217, 242, 122, 0.45)');
-  goldOrb.addColorStop(1, 'rgba(200, 164, 86, 0)');
-  ctx.fillStyle = goldOrb;
-  ctx.fillRect(0, 0, width, height);
-
-  // Top-Right Rose Glow for Partner
-  const roseOrb = ctx.createRadialGradient(860, 260, 20, 860, 260, 480);
-  roseOrb.addColorStop(0, 'rgba(217, 242, 122, 0.2)');
-  roseOrb.addColorStop(1, 'rgba(217, 242, 122, 0)');
-  ctx.fillStyle = roseOrb;
-  ctx.fillRect(0, 0, width, height);
-
-  // Mid-Center Emerald Alignment Orb
-  const emeraldOrb = ctx.createRadialGradient(540, 680, 20, 540, 680, 520);
-  emeraldOrb.addColorStop(0, 'rgba(217, 242, 122, 0.35)');
-  emeraldOrb.addColorStop(1, 'rgba(16, 185, 129, 0)');
-  ctx.fillStyle = emeraldOrb;
-  ctx.fillRect(0, 0, width, height);
-
-  // Bottom Violet Glow
-  const purpleOrb = ctx.createRadialGradient(540, 1650, 20, 540, 1650, 550);
-  purpleOrb.addColorStop(0, 'rgba(217, 242, 122, 0)');
-  purpleOrb.addColorStop(1, 'rgba(139, 92, 246, 0)');
-  ctx.fillStyle = purpleOrb;
-  ctx.fillRect(0, 0, width, height);
-
-  // 3. Luxurious Outer & Inner Borders
-  ctx.strokeStyle = '#E4E6DC';
-  ctx.lineWidth = 4;
-  drawRoundRect(ctx, 36, 36, width - 72, height - 72, 44);
-  ctx.stroke();
-
-  ctx.strokeStyle = '#E4E6DC';
-  ctx.lineWidth = 2;
-  drawRoundRect(ctx, 48, 48, width - 96, height - 96, 34);
-  ctx.stroke();
-
-  // 4. Top Header Badge
-  const topPillGrad = ctx.createLinearGradient(width / 2 - 260, 75, width / 2 + 260, 120);
-  topPillGrad.addColorStop(0, 'rgba(217, 242, 122, 0.45)');
-  topPillGrad.addColorStop(1, '#D9F27A');
-  ctx.fillStyle = topPillGrad;
-  ctx.strokeStyle = '#E4E6DC';
-  ctx.lineWidth = 1.5;
-  drawRoundRect(ctx, width / 2 - 270, 75, 540, 46, 23);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '800 17px "Inter", -apple-system, sans-serif';
-  ctx.letterSpacing = '0px';
-  ctx.fillText('Kept together', width / 2, 105);
-
-  // 5. Brand Header & Date
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '900 52px "Inter", sans-serif';
-  ctx.letterSpacing = '0px';
-  ctx.fillText('HABUILT', 85, 195);
-
-  ctx.fillStyle = '#3A4338';
-  ctx.font = '700 18px "Inter", sans-serif';
-  ctx.letterSpacing = '0px';
-  ctx.fillText('Together', 85, 228);
-
-  // Date Tag on Right
-  ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#E4E6DC';
-  ctx.lineWidth = 1.5;
-  drawRoundRect(ctx, width - 425, 165, 340, 64, 18);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '700 20px "Inter", sans-serif';
-  ctx.fillText(`📅 ${formattedDate.value}`, width - 255, 206);
-
-  // Header Divider
-  const headerLine = ctx.createLinearGradient(85, 260, width - 85, 260);
-  headerLine.addColorStop(0, '#E4E6DC');
-  headerLine.addColorStop(0.5, 'rgba(255, 255, 255, 0.25)');
-  headerLine.addColorStop(1, 'rgba(244, 63, 94, 0.6)');
-  ctx.strokeStyle = headerLine;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(85, 260);
-  ctx.lineTo(width - 85, 260);
-  ctx.stroke();
-
-  // 6. Two profile cards
-  const cardW = (width - 170 - 24) / 2; // 443px
-  const profileY = 285;
-  const profileH = 185;
-
-  // Left card: this person
-  const userGrad = ctx.createLinearGradient(85, profileY, 85 + cardW, profileY + profileH);
-  userGrad.addColorStop(0, 'rgba(200, 164, 86, 0.14)');
-  userGrad.addColorStop(1, '#ffffff');
-  ctx.fillStyle = userGrad;
-  ctx.strokeStyle = '#D9F27A';
-  ctx.lineWidth = 1.5;
-  drawRoundRect(ctx, 85, profileY, cardW, profileH, 24);
-  ctx.fill();
-  ctx.stroke();
-
-  // User Avatar
-  const uAvatarGrad = ctx.createLinearGradient(110, profileY + 20, 175, profileY + 85);
-  uAvatarGrad.addColorStop(0, '#D9F27A');
-  uAvatarGrad.addColorStop(1, '#D9F27A');
-  ctx.fillStyle = uAvatarGrad;
-  ctx.beginPath();
-  ctx.arc(142, profileY + 54, 34, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.textAlign = 'center';
   ctx.fillStyle = '#F7F8F2';
-  ctx.font = '900 30px "Inter", sans-serif';
-  ctx.fillText((props.displayName || 'U')[0].toUpperCase(), 142, profileY + 65);
-
-  // User Name & Title
-  ctx.textAlign = 'left';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = '#0C110D';
-  ctx.font = '900 26px "Inter", sans-serif';
-  const cleanUserName = props.displayName.length > 15 ? props.displayName.slice(0, 14) + '…' : props.displayName;
-  ctx.fillText(cleanUserName, 192, profileY + 48);
-
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '700 16px "Inter", sans-serif';
-  ctx.fillText(props.levelTitle || 'Practitioner', 192, profileY + 74);
-
-  // User Status Tag
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '800 20px "Inter", sans-serif';
-  ctx.fillText(`${props.todayPoints} pts`, 110, profileY + 140);
-
-  // User Badge
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '800 13px "Inter", sans-serif';
-  ctx.letterSpacing = '0px';
-  ctx.fillText('You', 85 + cardW - 22, profileY + 40);
-
-  // Right: partner
-  const pCardX = 85 + cardW + 24; // 552
-  const partnerGrad = ctx.createLinearGradient(pCardX, profileY, pCardX + cardW, profileY + profileH);
-  partnerGrad.addColorStop(0, '#ffffff');
-  partnerGrad.addColorStop(1, '#ffffff');
-  ctx.fillStyle = partnerGrad;
-  ctx.strokeStyle = '#E4E6DC';
-  ctx.lineWidth = 1.5;
-  drawRoundRect(ctx, pCardX, profileY, cardW, profileH, 24);
-  ctx.fill();
-  ctx.stroke();
-
-  // Partner Avatar
-  const pAvatarGrad = ctx.createLinearGradient(pCardX + 25, profileY + 20, pCardX + 90, profileY + 85);
-  pAvatarGrad.addColorStop(0, '#fda4af');
-  pAvatarGrad.addColorStop(1, '#e11d48');
-  ctx.fillStyle = pAvatarGrad;
-  ctx.beginPath();
-  ctx.arc(pCardX + 57, profileY + 54, 34, 0, Math.PI * 2);
-  ctx.fill();
-
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '900 30px "Inter", sans-serif';
-  ctx.fillText((props.partnerDisplayName || 'P')[0].toUpperCase(), pCardX + 57, profileY + 65);
-
-  // Partner Name & Title
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '900 26px "Inter", sans-serif';
-  const cleanPartnerName = props.partnerDisplayName.length > 15 ? props.partnerDisplayName.slice(0, 14) + '…' : props.partnerDisplayName;
-  ctx.fillText(cleanPartnerName, pCardX + 107, profileY + 48);
-
-  ctx.fillStyle = '#fb7185';
-  ctx.font = '700 16px "Inter", sans-serif';
-  ctx.fillText('Allied Partner', pCardX + 107, profileY + 74);
-
-  // Partner Status Tag
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '800 20px "Inter", sans-serif';
-  ctx.fillText(`${props.partnerPoints} pts`, pCardX + 25, profileY + 140);
-
-  // Partner Badge
-  ctx.textAlign = 'right';
-  ctx.fillStyle = 'rgba(244, 63, 94, 0.9)';
-  ctx.font = '800 13px "Inter", sans-serif';
-  ctx.letterSpacing = '0px';
-  ctx.fillText('Partner', pCardX + cardW - 22, profileY + 40);
-
-  // 7. HERO SECTION: Massive Alignment Score & Sync Rate Card
-  const heroY = 495;
-  const heroH = 325;
-  const heroGrad = ctx.createLinearGradient(85, heroY, width - 85, heroY + heroH);
-  heroGrad.addColorStop(0, 'rgba(16, 185, 129, 0.2)');
-  heroGrad.addColorStop(0.5, '#ffffff');
-  heroGrad.addColorStop(1, '#F7F8F2');
-  ctx.fillStyle = heroGrad;
-  ctx.strokeStyle = 'rgba(16, 185, 129, 0.5)';
-  ctx.lineWidth = 3;
-  drawRoundRect(ctx, 85, heroY, width - 170, heroH, 32);
-  ctx.fill();
-  ctx.stroke();
-
-  // Alignment Score Big Display
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '900 128px "Inter", sans-serif';
-  ctx.fillText(`${props.alignmentScore}%`, width / 2, heroY + 140);
-
-  ctx.fillStyle = '#3A4338';
-  ctx.font = '800 20px "Inter", sans-serif';
-  ctx.letterSpacing = '0px';
-  ctx.fillText('Kept together', width / 2, heroY + 185);
-
-  // Dynamic Harmony Status Pill
-  const harmonyPillGrad = ctx.createLinearGradient(width / 2 - 270, heroY + 225, width / 2 + 270, heroY + 285);
-  harmonyPillGrad.addColorStop(0, '#D9F27A');
-  harmonyPillGrad.addColorStop(1, '#D9F27A');
-  ctx.fillStyle = harmonyPillGrad;
-  ctx.strokeStyle = '#E4E6DC';
-  ctx.lineWidth = 2.5;
-  drawRoundRect(ctx, width / 2 - 280, heroY + 220, 560, 64, 32);
-  ctx.fill();
-  ctx.stroke();
-
-  const harmonyTitle = props.alignmentScore >= 80
-    ? 'Mostly kept together'
-    : props.alignmentScore >= 50
-    ? 'Some kept together'
-    : 'Still starting';
-
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '900 24px "Inter", sans-serif';
-  ctx.letterSpacing = '0px';
-  ctx.fillText(harmonyTitle, width / 2, heroY + 262);
-
-  // 8. 4-Metrics Highlights Grid (2x2)
-  const syncedAnchorsCount = (props.sharedAnchors || []).filter(a => a.completedTogether || a.status === 'both').length;
-  const totalAnchorsCount = (props.sharedAnchors || []).length || 3;
-  const combinedPointsTotal = (props.todayPoints || 0) + (props.partnerPoints || 0);
-
-  const stats = [
-    { label: 'Combined', value: `${combinedPointsTotal} pts`, icon: '', color: '#3A4338', sub: 'Points today' },
-    { label: 'Streak', value: `${props.streak} days`, icon: '', color: '#3A4338', sub: 'Days in a row' },
-    { label: 'Shared', value: `${syncedAnchorsCount}/${totalAnchorsCount}`, icon: '', color: '#3A4338', sub: 'Kept by both' },
-    { label: 'Together', value: `${combinedPointsTotal} pts`, icon: '', color: '#3A4338', sub: 'Combined points' },
-  ];
-
-  const gridX = 85;
-  const gridY = 850;
-  const gridCardH = 150;
-
-  stats.forEach((item, i) => {
-    const col = i % 2;
-    const row = Math.floor(i / 2);
-    const x = gridX + col * (cardW + 24);
-    const y = gridY + row * (gridCardH + 18);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#E4E6DC';
-    ctx.lineWidth = 1.5;
-    drawRoundRect(ctx, x, y, cardW, gridCardH, 20);
-    ctx.fill();
-    ctx.stroke();
-
-    // Icon
-    ctx.textAlign = 'left';
-    ctx.font = '36px sans-serif';
-    ctx.fillText(item.icon, x + 24, y + 54);
-
-    // Label
-    ctx.fillStyle = '#3A4338';
-    ctx.font = '800 14px "Inter", sans-serif';
-    ctx.letterSpacing = '0px';
-    ctx.fillText(item.label, x + 75, y + 46);
-
-    // Value
-    ctx.fillStyle = '#0C110D';
-    ctx.font = '900 32px "Inter", sans-serif';
-    ctx.fillText(item.value, x + 75, y + 90);
-
-    // Subtext
-    ctx.fillStyle = item.color;
-    ctx.font = '700 16px "Inter", sans-serif';
-    ctx.fillText(item.sub, x + 24, y + 128);
-  });
-
-  // 9. Shared Anchors Live Sync Showcase Table
-  const anchorsY = 1195;
-  const anchorsH = 485;
-  ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#E4E6DC';
-  ctx.lineWidth = 1.5;
-  drawRoundRect(ctx, 85, anchorsY, width - 170, anchorsH, 26);
-  ctx.fill();
-  ctx.stroke();
-
-  // Section Title
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '900 21px "Inter", sans-serif';
-  ctx.letterSpacing = '0px';
-  ctx.fillText('Shared habits', 120, anchorsY + 48);
-
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '800 18px "Inter", sans-serif';
-  ctx.fillText(`${syncedAnchorsCount}/${totalAnchorsCount} Synced`, width - 120, anchorsY + 48);
-
-  // Divider
-  ctx.strokeStyle = '#E4E6DC';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(115, anchorsY + 66);
-  ctx.lineTo(width - 115, anchorsY + 66);
-  ctx.stroke();
-
-  // Anchor list (up to 4 items)
-  const anchorsToRender = (props.sharedAnchors && props.sharedAnchors.length > 0)
-    ? props.sharedAnchors.slice(0, 4)
-    : [
-        { label: 'Morning Sunlight & Hydration', status: 'both' },
-        { label: 'Deep Work Focus Block', status: 'both' },
-        { label: 'Evening Wind-down & Sleep Ritual', status: 'user' },
-      ];
-
-  anchorsToRender.forEach((anchor, idx) => {
-    const rowY = anchorsY + 84 + idx * 90;
-    const isBoth = Boolean(anchor.completedTogether || anchor.status === 'both');
-    const isPartner = Boolean((anchor.completedByPartner && !anchor.completedTogether) || anchor.status === 'partner');
-    const isUser = Boolean((anchor.completedByUser && !anchor.completedTogether) || anchor.status === 'user');
-
-    // Row Card Background
-    ctx.fillStyle = isBoth ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.025)';
-    ctx.strokeStyle = isBoth ? '#D9F27A' : '#E4E6DC';
-    ctx.lineWidth = 1;
-    drawRoundRect(ctx, 110, rowY, width - 220, 78, 14);
-    ctx.fill();
-    ctx.stroke();
-
-    // Check Icon Indicator
-    ctx.fillStyle = isBoth ? '#D9F27A' : (isUser || isPartner ? '#F7F8F2' : 'rgba(255, 255, 255, 0.06)');
-    ctx.beginPath();
-    ctx.arc(148, rowY + 39, 20, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#0C110D';
-    ctx.font = '900 20px sans-serif';
-    ctx.fillText(isBoth ? 'Both' : (isUser || isPartner ? 'One' : 'Open'), 148, rowY + 47);
-
-    // Anchor Title
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#0C110D';
-    ctx.font = '700 22px "Inter", sans-serif';
-    const rawAnchorTitle = anchor.title || anchor.label || anchor.name || 'Shared Routine';
-    const cleanAnchorName = rawAnchorTitle.length > 36 ? rawAnchorTitle.slice(0, 33) + '…' : rawAnchorTitle;
-    ctx.fillText(cleanAnchorName, 188, rowY + 34);
-
-    // Subtitle badges (You / Partner status)
-    ctx.font = '600 15px "Inter", sans-serif';
-    ctx.fillStyle = '#0C110D';
-    ctx.fillText(`You: ${isBoth || isUser ? 'Kept' : 'Not yet'}`, 188, rowY + 60);
-
-    ctx.fillStyle = '#3A4338';
-    ctx.fillText(`${props.partnerDisplayName}: ${isBoth || isPartner ? 'Kept' : 'Not yet'}`, 320, rowY + 60);
-
-    // Pill badge on right
-    ctx.textAlign = 'right';
-    let badgeText = 'Not yet';
-    let badgeColor = '#3A4338';
-    if (isBoth) {
-      badgeText = 'Both';
-      badgeColor = '#0C110D';
-    } else if (isPartner) {
-      badgeText = 'Partner';
-      badgeColor = '#0C110D';
-    } else if (isUser) {
-      badgeText = 'You';
-      badgeColor = '#0C110D';
-    }
-    ctx.fillStyle = badgeColor;
-    ctx.font = '900 17px "Inter", sans-serif';
-    ctx.fillText(badgeText, width - 135, rowY + 46);
-  });
-
-  // 10. Couple Motivational Quote & Branding Footer
-  const footerY = 1715;
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '600 23px "Inter", sans-serif';
-  ctx.fillText('Kept together.', width / 2, footerY);
-
-  ctx.fillStyle = '#0C110D';
-  ctx.font = '900 21px "Inter", sans-serif';
-  ctx.letterSpacing = '0px';
-  ctx.fillText('habuilt.com', width / 2, footerY + 44);
-
-  previewImageSrc.value = canvas.toDataURL('image/png', 0.96);
+  ctx.font = '600 44px Inter, sans-serif';
+  ctx.fillText('Habuilt · Together', 540, 340);
+  ctx.font = '700 82px Urbanist, sans-serif';
+  ctx.fillText(props.partnerDisplayName, 540, 820, 930);
+  ctx.font = '700 100px Urbanist, sans-serif';
+  ctx.fillText(partnerStatusLabel.value, 540, 995, 930);
+  ctx.font = '400 44px Inter, sans-serif';
+  ctx.fillText(props.partnerDay?.date || '', 540, 1105);
+  previewImageSrc.value = canvas.toDataURL('image/png');
   isGenerating.value = false;
 };
 
@@ -871,8 +458,9 @@ const renderCurrentCanvas = async () => {
   }
 };
 
-watch(() => props.isOpen, (open) => {
+watch(() => [props.isOpen, props.isPartnerPaired, props.partnerDay], ([open]) => {
   if (open) {
+    previewImageSrc.value = '';
     renderCurrentCanvas();
   }
 });
@@ -895,7 +483,7 @@ const shareNativeImage = async () => {
       const file = new File([blob], `habuilt-${modeSuffix}-${Date.now()}.png`, { type: 'image/png' });
 
       const shareTitle = activeMode.value === 'couple' && props.isPartnerPaired
-        ? `Habuilt Couple Alignment — ${props.displayName} & ${props.partnerDisplayName}`
+        ? `Habuilt Partner Status — ${props.displayName} & ${props.partnerDisplayName}`
         : `Habuilt Scorecard — ${props.displayName}`;
 
       if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1040,7 +628,6 @@ const fallbackShareText = () => {
           @click="setMode('couple')"
         >
           <span>Together</span>
-          <span v-if="isPartnerPaired" class="share-mode-badge">{{ alignmentScore }}%</span>
         </button>
       </div>
 
@@ -1051,7 +638,7 @@ const fallbackShareText = () => {
         </div>
         <h4 class="share-unpaired-title">Connect a partner</h4>
         <p class="share-unpaired-desc">
-          The together card shows both names and the shared habits.
+          The together card shows your partner’s status for their local day.
         </p>
         <button
           type="button"
@@ -1079,13 +666,13 @@ const fallbackShareText = () => {
 
         <div v-if="isGenerating" class="share-modal-loading">
           <div class="share-modal-spinner"></div>
-          <span>Rendering {{ activeMode === 'couple' ? 'Couple Alignment' : '9:16 Story' }} Scorecard...</span>
+          <span>Rendering {{ activeMode === 'couple' ? 'Partner Status' : '9:16 Story' }} Scorecard...</span>
         </div>
 
         <div v-else-if="previewImageSrc" class="share-modal-image-wrap">
           <img
             :src="previewImageSrc"
-            :alt="activeMode === 'couple' ? 'Habuilt 9:16 Couple Alignment Scorecard' : 'Habuilt 9:16 Daily Story Scorecard'"
+            :alt="activeMode === 'couple' ? 'Habuilt 9:16 Partner Status Scorecard' : 'Habuilt 9:16 Daily Story Scorecard'"
             class="share-modal-preview-img share-modal-preview-img--story"
           />
         </div>

@@ -3,7 +3,6 @@ import { computed } from 'vue';
 import {
   ChevronLeft,
   ChevronRight,
-  Sparkles,
   Plus,
   RotateCcw,
   Sliders,
@@ -18,16 +17,14 @@ const props = defineProps({
   mobileDayIsFuture: { type: Boolean, default: false },
   isWeekend: { type: Boolean, default: false },
   monthDays: { type: Number, default: 31 },
+  month: { type: Number, required: true },
+  year: { type: Number, required: true },
+  isCurrentMonth: Boolean,
   activeTimeFilter: { type: String, default: 'all' },
   timeSlotCounts: { type: Object, required: true },
   timeSlotCompleted: { type: Object, required: true },
   timeSlotDefinitions: { type: Object, default: () => ({}) },
   getCurrentTimeBlock: { type: Function, required: true },
-  isAshish: { type: Boolean, default: false },
-  mobileDayCompleted: { type: Number, default: 0 },
-  totalHabits: { type: Number, default: 0 },
-  mobileDayPoints: { type: Number, default: 0 },
-  maxDailyPoints: { type: Number, default: 0 },
   visibleHabits: { type: Array, default: () => [] },
   missingDefaultHabits: { type: Array, default: () => [] },
   timelineGroupedHabits: { type: Array, default: () => [] },
@@ -58,7 +55,6 @@ const emit = defineEmits([
   'go-today',
   'set-day',
   'update:activeTimeFilter',
-  'start-editing',
   'restore-defaults',
   'toggle-slot-collapse',
   'toggle-habit',
@@ -73,8 +69,9 @@ const emit = defineEmits([
   'open-protocol-wizard',
 ]);
 
-import { onMounted, onUnmounted, ref, watch, nextTick } from 'vue';
+import { onMounted, ref, watch, nextTick } from 'vue';
 import { gsap } from 'gsap';
+import { prefersReducedMotion } from '@/lib/calmMotion';
 
 const checklistRoot = ref(null);
 
@@ -91,19 +88,19 @@ const weekStripDays = computed(() => {
   }
 
   const daysArr = [];
-  const dayNames = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  const briefDay = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+  const fullDay = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
   for (let d = start; d <= end; d++) {
-    const now = new Date();
-    const dateObj = new Date(now.getFullYear(), now.getMonth(), d);
-    const dow = dayNames[dateObj.getDay()];
+    const dateObj = new Date(props.year, props.month - 1, d);
 
     daysArr.push({
       dayNum: d,
-      dowLetter: dow,
-      isToday: d === actualToday && props.mobileDayIsToday,
+      label: fullDay.format(dateObj),
+      dowLetter: briefDay.format(dateObj),
+      isToday: d === actualToday && props.isCurrentMonth,
       isSelected: d === props.mobileDay,
-      isFuture: d > actualToday,
+      isFuture: props.isCurrentMonth && d > actualToday,
     });
   }
   return daysArr;
@@ -117,7 +114,7 @@ const handleSelectWeekDay = (dayNum) => {
 };
 
 const animateCardsEntrance = () => {
-  if (typeof window === 'undefined' || !checklistRoot.value) return;
+  if (typeof window === 'undefined' || !checklistRoot.value || prefersReducedMotion()) return;
   nextTick(() => {
     const cards = checklistRoot.value.querySelectorAll('.mobile-daily__card');
     if (cards.length > 0) {
@@ -159,7 +156,7 @@ const availableTimeSlots = computed(() => {
     @touchend="onTouchEnd"
   >
     <!-- ── Apple/Fitflow 7-Day Horizontal Week Strip ── -->
-    <div class="mobile-week-strip" role="tablist" aria-label="Day selection strip">
+    <div class="mobile-week-strip" role="group" aria-label="Choose a day">
       <button
         v-for="day in weekStripDays"
         :key="day.dayNum"
@@ -171,8 +168,9 @@ const availableTimeSlots = computed(() => {
           'mobile-week-strip__pill--future': day.isFuture
         }"
         @click="handleSelectWeekDay(day.dayNum)"
-        :aria-selected="day.isSelected"
-        :title="`Day ${day.dayNum}`"
+        :aria-pressed="day.isSelected"
+        :aria-current="day.isToday ? 'date' : undefined"
+        :aria-label="day.label"
       >
         <span class="mobile-week-strip__dow">{{ day.dowLetter }}</span>
         <span class="mobile-week-strip__num">{{ day.dayNum }}</span>
@@ -195,7 +193,7 @@ const availableTimeSlots = computed(() => {
           <span class="mobile-daily__nav-label" :class="{ 'mobile-daily__nav-label--today': mobileDayIsToday }">
             {{ mobileDayLabel }}
           </span>
-          <span v-if="mobileDayIsToday" class="mobile-daily__today-badge">TODAY</span>
+          <span v-if="mobileDayIsToday" class="mobile-daily__today-badge">Today</span>
           <button v-else class="mobile-daily__today-link" @click="emit('go-today')">
             Jump to today
           </button>
@@ -206,11 +204,11 @@ const availableTimeSlots = computed(() => {
           class="mobile-daily__schedule-chip"
           :class="{ 'mobile-daily__schedule-chip--active': scheduleFilterMode === 'scheduled' }"
           @click="emit('toggle-schedule-filter')"
-          :title="scheduleFilterMode === 'scheduled' ? 'Showing habits scheduled specifically for today. Tap to show master list.' : 'Showing master list. Tap to show scheduled routine.'"
+          :aria-pressed="scheduleFilterMode === 'all'"
+          aria-label="Show all habits"
         >
-          <Sparkles class="icon-xs" />
           <span v-if="scheduleFilterMode === 'scheduled'">{{ scheduledHabitsCount }} scheduled</span>
-          <span v-else>Master ({{ totalMasterHabitsCount }})</span>
+          <span v-else>All habits ({{ totalMasterHabitsCount }})</span>
         </button>
       </div>
       <button
@@ -224,19 +222,17 @@ const availableTimeSlots = computed(() => {
     </div>
 
     <!-- Future Day Interactive Alert Banner -->
-    <div v-if="mobileDayIsFuture" class="future-day-alert-banner" @click="emit('go-today')">
-      <div class="future-alert-left">
-        <Sparkles class="icon-sm icon-gold" />
-        <span>Viewing Future Day ({{ mobileDayLabel }}). Tap to <strong>Jump to Today</strong></span>
-      </div>
-      <button type="button" class="btn-jump-today">Jump to Today</button>
+    <div v-if="mobileDayIsFuture" class="future-day-alert-banner">
+      <span>Check-ins open on the scheduled day.</span>
+      <button type="button" class="btn-jump-today" @click="emit('go-today')">Jump to today</button>
     </div>
 
     <!-- Time-Slot Filter Carousel Pills (Dynamic & Smooth) -->
-    <div class="time-filter-bar">
+    <div v-if="availableTimeSlots.length > 1" class="time-filter-bar" role="group" aria-label="Filter by time of day">
       <button
         class="time-filter-pill"
         :class="{ 'time-filter-pill--active': activeTimeFilter === 'all' }"
+        :aria-pressed="activeTimeFilter === 'all'"
         @click="emit('update:activeTimeFilter', 'all')"
       >
         <span class="time-filter-pill__label">All</span>
@@ -246,6 +242,7 @@ const availableTimeSlots = computed(() => {
         v-for="slot in availableTimeSlots"
         :key="slot.key"
         class="time-filter-pill"
+        :aria-pressed="activeTimeFilter === slot.key"
         :class="{
           'time-filter-pill--active': activeTimeFilter === slot.key,
           'time-filter-pill--current': getCurrentTimeBlock() === slot.key && activeTimeFilter === 'all'
@@ -257,47 +254,31 @@ const availableTimeSlots = computed(() => {
       </button>
     </div>
 
-    <!-- Slim Daily Execution Progress Line -->
-    <div class="mobile-daily__progress">
-      <div class="mobile-daily__progress-bar">
-        <div
-          class="mobile-daily__progress-fill"
-          :style="{ width: totalHabits > 0 ? (mobileDayCompleted / totalHabits * 100) + '%' : '0%' }"
-        ></div>
-      </div>
-      <div class="mobile-daily__progress-stats">
-        <span><strong>{{ mobileDayCompleted }}</strong>/{{ totalHabits }} habits completed</span>
-        <span><strong>{{ mobileDayPoints }}</strong>/{{ maxDailyPoints }} pts earned</span>
-      </div>
-    </div>
-
     <!-- Timeline-Grouped Habit Cards -->
     <div class="mobile-daily__list">
       <!-- Empty state -->
       <div v-if="visibleHabits.length === 0" class="checklist-empty" data-calm-empty>
-        <div class="checklist-empty__icon"><Sparkles class="icon-md" /></div>
-        <h3 class="checklist-empty__title">Your checklist is empty</h3>
-        <p class="checklist-empty__body">
-          Launch our 60-second Archetype Quiz to auto-calibrate your routine, or add custom habits manually.
-        </p>
+        <h2 class="checklist-empty__title">Your list is empty</h2>
+        <p class="checklist-empty__body">Start with a habit you want to keep, or choose a starter routine.</p>
         <div class="checklist-empty__actions">
-          <button class="btn btn--primary-action" @click="emit('open-protocol-wizard')">
-            <Sliders class="icon-sm" /> <span>Generate Protocol (Archetype Quiz)</span>
+          <button class="btn btn--primary-action" @click="emit('add-habit')">
+            <Plus class="icon-sm" aria-hidden="true" /> <span>Add a habit</span>
           </button>
-          <button class="btn btn--secondary" @click="emit('start-editing')">
-            <Plus class="icon-sm" /> <span>Add Custom Habits</span>
+          <button class="btn btn--secondary" @click="emit('open-protocol-wizard')">
+            <Sliders class="icon-sm" aria-hidden="true" /> <span>Browse routines</span>
           </button>
           <button v-if="missingDefaultHabits.length > 0" class="btn btn--secondary" @click="emit('restore-defaults')">
-            <RotateCcw class="icon-sm" /> <span>Load Starter Preset ({{ missingDefaultHabits.length }})</span>
+            <RotateCcw class="icon-sm" aria-hidden="true" /> <span>Restore starter habits</span>
           </button>
         </div>
       </div>
+      <p v-else-if="!timelineGroupedHabits.length" class="checklist-empty__body">No habits scheduled for this day.</p>
 
       <!-- Accordion Slot Groups -->
       <template v-for="group in timelineGroupedHabits" :key="'tg-' + group.slot">
         <TimeSlotAccordion
           :group="group"
-          :mobile-day="mobileDay"
+          :disabled="mobileDayIsFuture"
           :is-collapsed="isSlotCollapsed(group.slot, group.habits, mobileDay)"
           :completed-count="group.habits.filter(h => hasCompletedDay(h, mobileDay)).length"
           @toggle-collapse="emit('toggle-slot-collapse', group.slot, group.habits, mobileDay)"
@@ -305,12 +286,12 @@ const availableTimeSlots = computed(() => {
         />
 
         <!-- Render habits in slot when not collapsed -->
-        <template v-if="!isSlotCollapsed(group.slot, group.habits, mobileDay)">
+        <div :id="'habit-slot-' + group.slot" v-show="!isSlotCollapsed(group.slot, group.habits, mobileDay)" class="mobile-daily__slot">
           <HabitCard
+            v-if="!isSlotCollapsed(group.slot, group.habits, mobileDay)"
             v-for="habit in group.habits"
             :key="'m-' + habit.id"
             :habit="habit"
-            :group-meta="group.meta"
             :mobile-day="mobileDay"
             :mobile-day-is-today="mobileDayIsToday"
             :mobile-day-is-future="mobileDayIsFuture"
@@ -333,20 +314,33 @@ const availableTimeSlots = computed(() => {
             @update-note="(val) => emit('set-note', habit.id, mobileDay, val)"
             @edit-habit="(h) => emit('edit-habit', h)"
           />
-        </template>
+        </div>
       </template>
 
-      <!-- Quick Add Habit Footer Action -->
-      <div class="mobile-daily__add-footer">
-        <button
-          type="button"
-          class="btn-quick-add-habit"
-          @click="emit('add-habit')"
-        >
-          <Plus class="icon-sm" />
-          <span>Add New Habit</span>
-        </button>
-      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.mobile-daily { gap: 10px; }
+.mobile-daily .mobile-week-strip {
+  border: 1px solid #dce1d3; background: #fff; box-shadow: none; border-radius: 13px;
+}
+.mobile-daily .mobile-daily__nav { background: transparent; border: 0; box-shadow: none; padding: 0; }
+.mobile-daily .mobile-daily__nav-center { gap: .1rem; }
+.mobile-daily .mobile-week-strip__pill { min-height: 48px; color: #50594b; border-radius: 8px; }
+.mobile-daily .mobile-week-strip__pill--selected { background: #d9f27a; color: #0c110d; box-shadow: none; }
+.mobile-daily .mobile-daily__nav-btn { border-radius: 10px; color: #354427; }
+.mobile-daily .mobile-daily__schedule-chip, .mobile-daily .time-filter-pill {
+  background: #fff; border: 1px solid #dce1d3; color: #354427; min-height: 44px; box-shadow: none;
+}
+.mobile-daily .time-filter-pill--active { background: #eaf1d8; border-color: #aab98a; color: #0c110d; }
+.mobile-daily .time-filter-bar { flex-wrap: nowrap; overflow-x: auto; }
+.mobile-daily .time-filter-pill { flex: 0 0 auto; }
+.mobile-daily__slot { display: grid; gap: .45rem; }
+.mobile-daily__slot :deep(.mobile-daily__card) { border: 1px solid #dce1d3 !important; box-shadow: none; border-radius: 12px; }
+.mobile-daily__slot :deep(.mobile-daily__card--up-next) { background: #edf2e4; }
+.mobile-daily__slot :deep(.mobile-daily__card-body) { min-width: 0; }
+.mobile-daily__slot :deep(.mobile-daily__card-name) { overflow-wrap: anywhere; }
+.mobile-daily button:focus-visible, .mobile-daily :deep(button:focus-visible) { outline: 2px solid #435a1e; outline-offset: 2px; }
+</style>

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, nextTick, watch } from 'vue';
 import {
   Sparkles,
   Check,
@@ -30,6 +30,11 @@ const props = defineProps({
 const emit = defineEmits(['complete', 'skip']);
 
 const currentStep = ref(1);
+const currentHeading = ref(null);
+watch(currentStep, async () => {
+  await nextTick();
+  currentHeading.value?.focus();
+});
 
 // Step 1: Identity & Aspiration
 const displayName = ref(props.initialName || (props.userEmail ? props.userEmail.split('@')[0] : 'Guest'));
@@ -73,42 +78,34 @@ const commercialArchetypes = [
   {
     id: 'archetype-founder',
     key: 'founder',
-    name: 'Founder / Deep Work Executive',
-    tagline: 'High-output entrepreneurs & knowledge workers',
-    badge: '16 Habits • 24 Pts',
+    name: 'Focused work',
     icon: Briefcase,
     colorClass: 'text-amber-400 border-amber-500/40 bg-amber-500/10',
-    description: 'Structured deep work sprints, daily physical foundation, zero-friction evening shutdown.'
+    description: 'Make time for focused work, movement, and a clear end to the day.'
   },
   {
     id: 'archetype-longevity',
     key: 'longevity',
-    name: 'Mind-Body & Longevity Architecture',
-    tagline: 'Circadian health, spine alignment & clean fuel',
-    badge: '18 Habits • 24 Pts',
+    name: 'Daily well-being',
     icon: Activity,
     colorClass: 'text-emerald-400 border-emerald-500/40 bg-emerald-500/10',
-    description: 'NOAA solar sunrise exposure, spinal mobility, parasympathetic breathing, nutrition windows.'
+    description: 'Start with habits for daylight, movement, and quiet breaks.'
   },
   {
     id: 'archetype-athlete',
     key: 'athlete',
-    name: 'High-Performance Athlete & Discipline',
-    tagline: 'Hyper-focused training, metabolic recovery & stamina',
-    badge: '15 Habits • 25 Pts',
+    name: 'Training and recovery',
     icon: Flame,
     colorClass: 'text-orange-400 border-orange-500/40 bg-orange-500/10',
-    description: 'Compound strength training, cold contrast rinse, lean nutrition, and restorative 8h sleep.'
+    description: 'Plan time for training, meals, and rest.'
   },
   {
     id: 'archetype-postpartum',
     key: 'postpartum',
-    name: 'Parenting & Family Harmony',
-    tagline: 'Family balance, protected recovery & personal focus',
-    badge: '15 Habits • 20 Pts',
+    name: 'Family time',
     icon: Heart,
     colorClass: 'text-pink-400 border-pink-500/40 bg-pink-500/10',
-    description: 'Protected sleep recovery, wholesome nutrition, family bonding, and stress reduction.'
+    description: 'Make space for family time and a few habits of your own.'
   }
 ];
 
@@ -201,7 +198,7 @@ const handleSkip = () => {
         <div v-if="currentStep === 1" class="onb-step onboarding-step-1">
           <div class="onb-intro">
             <span class="onb-step__count">Step 1 of 3</span>
-            <h2>What should we call you?</h2>
+            <h2 ref="currentHeading" tabindex="-1">What should we call you?</h2>
             <p>Set the name on this list.</p>
           </div>
 
@@ -219,7 +216,7 @@ const handleSkip = () => {
           </div>
 
           <div class="onb-field">
-            <span class="onb-field__legend" id="onboarding-aspiration-label">Which list</span>
+            <span class="onb-field__legend" id="onboarding-aspiration-label">What matters to you?</span>
             <div class="onb-grid" role="group" aria-labelledby="onboarding-aspiration-label">
               <button
                 v-for="g in goals"
@@ -249,8 +246,8 @@ const handleSkip = () => {
         <div v-else-if="currentStep === 2" class="onb-step onboarding-step-2">
           <div class="onb-intro">
             <span class="onb-step__count">Step 2 of 3</span>
-            <h2>Select Your Routine Archetype</h2>
-            <p>Pick a curated blueprint designed for your lifestyle. You can customize habits anytime.</p>
+            <h2 ref="currentHeading" tabindex="-1">Choose a starting list</h2>
+            <p>Pick a routine that fits your day. You can edit every habit later.</p>
           </div>
 
           <div class="onb-stack">
@@ -270,9 +267,7 @@ const handleSkip = () => {
               <span class="onb-card__copy">
                 <span class="onb-arch__head">
                   <span class="onb-card__title">{{ arch.name }}</span>
-                  <span class="onb-badge">{{ arch.badge }}</span>
                 </span>
-                <span class="onb-arch__tag">{{ arch.tagline }}</span>
                 <span class="onb-card__sub">{{ arch.description }}</span>
               </span>
               <span class="onb-card__check" :class="{ 'is-on': selectedArchetypeId === arch.id }" aria-hidden="true">
@@ -286,39 +281,39 @@ const handleSkip = () => {
         <div v-else-if="currentStep === 3" class="onb-step onboarding-step-3">
           <div class="onb-intro">
             <span class="onb-step__count">Step 3 of 3</span>
-            <h2>Circadian Rhythm & Time Blocks</h2>
-            <p>Set your waking and sleeping targets to align your daily task matrix with natural energy curves.</p>
+            <h2 ref="currentHeading" tabindex="-1">Set your usual hours</h2>
+            <p>Choose when your day usually starts and ends.</p>
           </div>
 
           <div class="onb-grid">
             <div class="onb-time">
               <div class="onb-time__label">
-                <Sun aria-hidden="true" /> Wake & Morning Window
+                <Sun aria-hidden="true" /> Morning
               </div>
-              <label for="onboarding-wake-time">Target Wake Up Time</label>
+              <label for="onboarding-wake-time">Wake time</label>
               <input
                 type="time"
                 v-model="wakeTime"
                 id="onboarding-wake-time"
               />
               <p class="onb-time__window">
-                <span>Morning Energy Window</span>
+                <span>Morning window</span>
                 <strong>{{ morningWindow }}</strong>
               </p>
             </div>
 
             <div class="onb-time">
               <div class="onb-time__label">
-                <Moon aria-hidden="true" /> Sleep & Wind-Down Window
+                <Moon aria-hidden="true" /> Evening
               </div>
-              <label for="onboarding-sleep-time">Target Sleep Time</label>
+              <label for="onboarding-sleep-time">Bedtime</label>
               <input
                 type="time"
                 v-model="sleepTime"
                 id="onboarding-sleep-time"
               />
               <p class="onb-time__window">
-                <span>Evening Calm Window</span>
+                <span>Evening window</span>
                 <strong>{{ eveningWindow }}</strong>
               </p>
             </div>
@@ -330,7 +325,7 @@ const handleSkip = () => {
             </span>
             <span class="onb-card__copy">
               <span class="onb-card__title">
-                {{ displayName }}'s System · {{ archetypeOptions.find(a => a.id === selectedArchetypeId)?.name }}
+                {{ displayName }}’s list · {{ archetypeOptions.find(a => a.id === selectedArchetypeId)?.name }}
               </span>
               <span class="onb-card__sub">Your list is saved on this device and can sync when you are signed in.</span>
             </span>

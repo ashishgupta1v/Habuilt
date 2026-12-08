@@ -333,7 +333,8 @@ class HabuiltDueNowWidget : AppWidgetProvider() {
                         action = ACTION_MARK_DONE
                         putExtra("habit_id", targetHabitId)
                         putExtra("habit_name", targetHabitName)
-                        putExtra("day", currentDay)
+                        putExtra("completed_on", LaravelCheckInClient.localDate(cal.time))
+                        putExtra("user_id", prefs.getString("user_id", ""))
                         putExtra("points", targetPoints)
                     }
                     val markPending = PendingIntent.getBroadcast(

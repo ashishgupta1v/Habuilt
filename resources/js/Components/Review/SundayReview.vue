@@ -1,26 +1,8 @@
 <script setup>
 import { ref, computed } from 'vue';
-import {
-  Compass,
-  ChevronDown,
-  ChevronUp,
-  Sparkles,
-  CheckCircle2,
-  Circle,
-  Check,
-  Shield,
-  Target,
-  MessageSquare,
-  Copy,
-  Share2,
-} from 'lucide-vue-next';
+import { Copy, MessageSquare } from 'lucide-vue-next';
 
 const props = defineProps({
-  weeklyReviewExpanded: { type: Boolean, default: true },
-  weeklySnapshotLabel: { type: String, default: '0%' },
-  monthlySnapshotLabel: { type: String, default: '0%' },
-  weeklyPoints: { type: Number, default: 0 },
-  monthlyPoints: { type: Number, default: 0 },
   weeklyReview: { type: Object, required: true },
   title: { type: String, default: '' },
   shareText: { type: String, default: '' },
@@ -30,8 +12,6 @@ const props = defineProps({
 });
 
 const emit = defineEmits([
-  'toggle-expand',
-  'fill-metrics',
   'save-review',
   'toast',
 ]);
@@ -48,6 +28,8 @@ const handleSave = () => {
 };
 
 const reviewTitle = computed(() => (props.title && props.title.trim()) || 'This week');
+
+const totalSlots = computed(() => props.completedSlots + props.missedSlots);
 
 const reviewSummaryText = () => {
   if (props.shareText && props.shareText.trim()) return props.shareText.trim();
@@ -86,197 +68,106 @@ const copyWhatsAppDebrief = async () => {
 </script>
 
 <template>
-  <div class="sunday-review-card">
-    <div class="sunday-review-head">
-      <div class="sunday-review-head__left" @click="emit('toggle-expand')">
-        <div class="sunday-review-icon-wrap">
-          <Compass class="icon-md icon-compass-gold" />
-        </div>
-        <div>
-          <div class="sunday-review-title-row">
-            <h3 class="sunday-review-title">{{ reviewTitle }}</h3>
-            <span v-if="weeklyReview.reviewDate" class="sunday-review-date-badge mono-num">
-              {{ weeklyReview.reviewDate }}
-            </span>
-          </div>
-          <p class="sunday-review-sub">
-            <template v-if="completedSlots === 0 && streakDays === 0">0 kept · Ready when you check off today</template>
-            <template v-else>{{ completedSlots }} kept, {{ missedSlots }} missed, {{ streakDays }} day streak</template>
-          </p>
-        </div>
+  <div class="week-review">
+    <section class="week-summary" aria-labelledby="week-summary-title">
+      <div class="week-review__title">
+        <h2 id="week-summary-title">{{ reviewTitle }}</h2>
+        <span v-if="streakDays > 0">{{ streakDays }} day streak</span>
       </div>
-
-      <div class="sunday-review-head__actions">
-        <button
-          type="button"
-          class="btn btn--secondary btn--sm sunday-autofill-btn"
-          @click="emit('fill-metrics')"
-          title="Auto-calculate this week's points and consistency"
+      <template v-if="totalSlots > 0">
+        <div
+          class="week-summary__bar"
+          role="img"
+          :aria-label="completedSlots + ' kept and ' + missedSlots + ' missed out of ' + totalSlots + ' scheduled habits'"
         >
-          <Sparkles class="icon-xs" />
-          <span>Fill this week</span>
-        </button>
-        <button
-          type="button"
-          class="btn btn--icon-only"
-          @click="emit('toggle-expand')"
-          aria-label="Toggle Sunday Review"
-        >
-          <ChevronUp v-if="weeklyReviewExpanded" class="icon-sm" />
-          <ChevronDown v-else class="icon-sm" />
-        </button>
+          <span v-if="completedSlots" class="week-summary__kept" :style="{ flexGrow: completedSlots }"></span>
+          <span v-if="missedSlots" class="week-summary__missed" :style="{ flexGrow: missedSlots }"></span>
+        </div>
+        <dl class="week-summary__counts">
+          <div><dt>Kept</dt><dd>{{ completedSlots }}</dd></div>
+          <div><dt>Missed</dt><dd>{{ missedSlots }}</dd></div>
+        </dl>
+      </template>
+      <p v-else class="week-review__muted">No scheduled habits to review yet.</p>
+    </section>
+
+    <section class="week-review__section" aria-labelledby="week-notes-title">
+      <h2 id="week-notes-title">Private notes</h2>
+      <p class="week-review__muted">Use what you noticed to plan next week.</p>
+      <div class="week-review__notes">
+        <label><span>What went well?</span><textarea v-model="weeklyReview.reflections.wins" rows="3" @blur="handleSave"></textarea></label>
+        <label><span>What got in the way?</span><textarea v-model="weeklyReview.reflections.misses" rows="3" @blur="handleSave"></textarea></label>
+        <label><span>How did the week feel?</span><textarea v-model="weeklyReview.reflections.healthCheck" rows="3" @blur="handleSave"></textarea></label>
+        <label><span>What will you try next week?</span><textarea v-model="weeklyReview.reflections.nextWeekFocus" rows="3" @blur="handleSave"></textarea></label>
       </div>
-    </div>
-
-    <div v-show="weeklyReviewExpanded" class="sunday-review-body">
-      <div class="sunday-tab-content">
-        <div class="sunday-metrics-grid">
-          <div class="sunday-metric-tile">
-            <span class="sunday-metric-tile__label">Week Points</span>
-            <strong class="sunday-metric-tile__val mono-num">
-              {{ weeklyReview.metrics?.weeklyPoints || weeklyPoints }} <small>pts</small>
-            </strong>
-          </div>
-          <div class="sunday-metric-tile">
-            <span class="sunday-metric-tile__label">Week Consistency</span>
-            <strong class="sunday-metric-tile__val mono-num">
-              {{ weeklyReview.metrics?.weeklyStickiness || weeklySnapshotLabel }}
-            </strong>
-          </div>
-          <div class="sunday-metric-tile">
-            <span class="sunday-metric-tile__label">Month Total</span>
-            <strong class="sunday-metric-tile__val mono-num">
-              {{ weeklyReview.metrics?.monthlyPoints || monthlyPoints }} <small>pts</small>
-            </strong>
-          </div>
-          <div class="sunday-metric-tile">
-            <span class="sunday-metric-tile__label">Month Stickiness</span>
-            <strong class="sunday-metric-tile__val mono-num">
-              {{ weeklyReview.metrics?.monthlyStickiness || monthlySnapshotLabel }}
-            </strong>
-          </div>
-        </div>
-
-        <div class="sunday-section">
-          <label class="sunday-section-title">
-            <Shield class="icon-xs icon-gold" />
-            <span>This week</span>
-          </label>
-          <div class="sunday-checks-list">
-            <div
-              v-for="(check, idx) in (weeklyReview.checks || [])"
-              :key="'chk-' + idx"
-              class="sunday-check-row"
-              :class="{ 'sunday-check-row--done': check.done }"
-              role="checkbox"
-              tabindex="0"
-              :aria-checked="check.done"
-              @click="check.done = !check.done; handleSave()"
-              @keydown.enter="check.done = !check.done; handleSave()"
-              @keydown.space.prevent="check.done = !check.done; handleSave()"
-            >
-              <CheckCircle2 v-if="check.done" class="icon-sm icon-check-done" />
-              <Circle v-else class="icon-sm icon-check-circle" />
-              <span class="sunday-check-text">{{ check.text }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="sunday-section">
-          <label class="sunday-section-title">
-            <Target class="icon-xs icon-gold" />
-            <span>Notes</span>
-          </label>
-          <div class="sunday-reflections-grid">
-            <div class="sunday-reflection-box">
-              <span class="sunday-reflection-label">What went well</span>
-              <textarea
-                v-model="weeklyReview.reflections.wins"
-                rows="3"
-                placeholder="What did you keep?"
-                class="sunday-textarea"
-                @blur="handleSave"
-              ></textarea>
-            </div>
-
-            <div class="sunday-reflection-box">
-              <span class="sunday-reflection-label">What got in the way</span>
-              <textarea
-                v-model="weeklyReview.reflections.misses"
-                rows="3"
-                placeholder="What made a habit hard to keep?"
-                class="sunday-textarea"
-                @blur="handleSave"
-              ></textarea>
-            </div>
-
-            <div class="sunday-reflection-box">
-              <span class="sunday-reflection-label">Energy</span>
-              <textarea
-                v-model="weeklyReview.reflections.healthCheck"
-                rows="3"
-                placeholder="How the week felt."
-                class="sunday-textarea"
-                @blur="handleSave"
-              ></textarea>
-            </div>
-
-            <div class="sunday-reflection-box sunday-reflection-box--focus">
-              <span class="sunday-reflection-label">Next week</span>
-              <textarea
-                v-model="weeklyReview.reflections.nextWeekFocus"
-                rows="3"
-                placeholder="What to protect next week."
-                class="sunday-textarea"
-                @blur="handleSave"
-              ></textarea>
-            </div>
-          </div>
-        </div>
-
-        <div class="sunday-export-panel">
-          <div class="sunday-export-panel__info">
-            <div class="sunday-export-panel__badge">
-              <Share2 class="icon-xs text-amber-400" />
-              <span>Week summary</span>
-            </div>
-            <h5 class="sunday-export-panel__title">Share this week's check-ins</h5>
-            <p class="sunday-export-panel__desc" style="white-space: pre-line;">{{ reviewSummaryText() }}</p>
-          </div>
-          <div class="sunday-export-panel__actions">
-            <button
-              type="button"
-              id="sunday-share-whatsapp-btn"
-              class="btn btn--whatsapp btn--sm"
-              @click="shareDebriefToWhatsApp"
-              title="Send directly to WhatsApp"
-            >
-              <MessageSquare class="icon-xs" />
-              <span>Share summary</span>
-            </button>
-            <button
-              type="button"
-              id="sunday-copy-whatsapp-btn"
-              class="btn btn--secondary btn--sm"
-              @click="copyWhatsAppDebrief"
-              title="Copy formatted text to clipboard"
-            >
-              <Check v-if="copiedDebrief" class="icon-xs text-emerald-400" />
-              <Copy v-else class="icon-xs" />
-              <span>{{ copiedDebrief ? 'Copied' : 'Copy summary' }}</span>
-            </button>
-          </div>
-        </div>
+      <div class="week-review__actions">
+        <button type="button" class="week-review__button week-review__button--primary" @click="handleSave">Save notes</button>
+        <span v-if="saveFeedback" role="status" class="week-review__muted">Notes saved on this device</span>
       </div>
+    </section>
 
-      <div class="sunday-actions-bar">
-        <span v-if="saveFeedback" class="sunday-save-toast">
-          <Check class="icon-xs" /> Saved to storage
-        </span>
-        <button type="button" class="btn btn--primary-action btn--sm" @click="handleSave">
-          <Check class="icon-xs" /> <span>Save Sunday Review</span>
+    <details v-if="weeklyReview.checks?.length" class="week-review__disclosure">
+      <summary>Reflection checklist</summary>
+      <ul class="week-review__checklist">
+        <li v-for="(check, index) in weeklyReview.checks" :key="index">
+          <label><input v-model="check.done" type="checkbox" @change="handleSave"> {{ check.text }}</label>
+        </li>
+      </ul>
+    </details>
+
+    <details class="week-review__disclosure">
+      <summary>Share weekly summary</summary>
+      <p class="week-review__share-text">{{ reviewSummaryText() }}</p>
+      <div class="week-review__actions">
+        <button type="button" id="sunday-copy-whatsapp-btn" class="week-review__button" @click="copyWhatsAppDebrief">
+          <Copy :size="16" aria-hidden="true" /> {{ copiedDebrief ? 'Copied' : 'Copy summary' }}
+        </button>
+        <button type="button" id="sunday-share-whatsapp-btn" class="week-review__button" @click="shareDebriefToWhatsApp">
+          <MessageSquare :size="16" aria-hidden="true" /> Share to WhatsApp
         </button>
       </div>
-    </div>
+    </details>
   </div>
 </template>
+
+<style scoped>
+.week-review { --week-muted: #50594b; --week-line: #dadfd1; color: #0c110d; }
+.week-summary { padding: clamp(1.15rem, 4vw, 2rem); border: 1px solid #d5dec3; border-radius: 18px; background: #edf2e4; }
+.week-review h2 { margin: 0; font: 750 clamp(1.35rem, 4vw, 1.7rem)/1.15 var(--font-display, Urbanist, sans-serif); letter-spacing: -.025em; }
+.week-review__title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .45rem 1rem; }
+.week-review__title span { color: var(--week-muted); font-size: .875rem; font-weight: 650; }
+.week-summary__bar { display: flex; gap: 4px; height: 15px; margin-top: 1.3rem; }
+.week-summary__bar span { flex-basis: 0; border-radius: 4px; }
+.week-summary__kept { background: #607630; }
+.week-summary__missed { background: #adb49f; }
+.week-summary__counts { display: flex; gap: 2.4rem; margin: 1rem 0 0; }
+.week-summary__counts div { display: grid; gap: .12rem; }
+.week-summary__counts dt, .week-review__muted { color: var(--week-muted); font-size: .875rem; }
+.week-summary__counts dd { margin: 0; font-variant-numeric: tabular-nums; font-size: 1.6rem; font-weight: 750; line-height: 1; }
+.week-review__section { margin-top: 2rem; }
+.week-review__muted { margin: .25rem 0 0; }
+.week-review__notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem 1rem; margin-top: 1rem; }
+.week-review__notes label { display: grid; gap: .4rem; font-weight: 650; font-size: .875rem; }
+.week-review__notes textarea {
+  box-sizing: border-box; width: 100%; min-height: 5rem; border: 1px solid var(--week-line);
+  border-radius: 12px; padding: .75rem; color: inherit; background: #fff;
+  font: 400 1rem/1.5 var(--font-base, Inter, sans-serif); resize: vertical;
+}
+.week-review__actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: .85rem; }
+.week-review__button {
+  display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; border: 1px solid var(--week-line);
+  border-radius: 10px; padding: .55rem .85rem; background: #fff; color: inherit; font: inherit;
+  font-size: .875rem; font-weight: 650; cursor: pointer;
+}
+.week-review__button--primary { background: #d9f27a; border-color: #b5cb65; }
+.week-review__button:hover { border-color: #65744d; }
+.week-review__disclosure { margin-top: 1.4rem; border-top: 1px solid var(--week-line); }
+.week-review__disclosure + .week-review__disclosure { margin-top: 0; }
+.week-review__disclosure summary { padding: .8rem 0; min-height: 44px; color: #354427; font-weight: 650; cursor: pointer; }
+.week-review__share-text { white-space: pre-line; margin: 0; color: var(--week-muted); }
+.week-review__checklist { list-style: none; margin: 0; padding: 0; }
+.week-review__checklist label { display: flex; align-items: center; gap: .65rem; min-height: 44px; }
+.week-review__checklist input { accent-color: #607630; }
+.week-review :is(button, textarea, summary, input):focus-visible { outline: 2px solid #435a1e; outline-offset: 2px; }
+@media (max-width: 620px) { .week-review__notes { grid-template-columns: minmax(0, 1fr); } }
+</style>

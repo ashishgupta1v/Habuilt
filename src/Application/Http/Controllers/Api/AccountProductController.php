@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Services\Product\ProductTables;
+use App\Services\Product\PartnerDay;
 use App\Services\Review\SundayWeekSummary;
 use App\Support\CurrentUserResolver;
 use Illuminate\Http\JsonResponse;
@@ -39,7 +40,8 @@ final class AccountProductController
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        return response()->json($this->householdPayload($userId, $partnerId, $date));
+        return response()->json($this->householdPayload($userId, $partnerId, $date))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function saveHouseholdDay(Request $request): JsonResponse
@@ -85,7 +87,8 @@ final class AccountProductController
             DB::table('household_days')->where('id', $existing->id)->update($fields);
         }
 
-        return response()->json($this->householdPayload($userId, $partnerId, $date));
+        return response()->json($this->householdPayload($userId, $partnerId, $date))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function sundayReview(Request $request): JsonResponse
@@ -247,14 +250,11 @@ final class AccountProductController
     }
 
     /**
-     * @return array{date: string, you: array{status: string, day_type: string|null}, partner: array{status: string, day_type: string|null}, shared_anchors: array<int, array{key: string, label: string}>}
+     * Only the caller's household preferences are included in the response.
      */
     private function householdPayload(string $userId, string $partnerId, string $date): array
     {
         $mine = $this->dayRow($userId, $date);
-        $theirs = $this->dayRow($partnerId, $date);
-        $shared = array_values(array_intersect($mine['anchors'], $theirs['anchors']));
-        $anchors = $this->anchorLabels($shared);
 
         return [
             'date' => $date,
@@ -262,12 +262,9 @@ final class AccountProductController
                 'status' => $this->dayStatus($userId, $date),
                 'day_type' => $mine['day_type'],
             ],
-            'partner' => [
-                'status' => $this->dayStatus($partnerId, $date),
-                'day_type' => $theirs['day_type'],
-            ],
+            'partner' => [...PartnerDay::current($partnerId), 'day_type' => null],
             'your_anchors' => $this->anchorLabels($mine['anchors']),
-            'shared_anchors' => $anchors,
+            'shared_anchors' => [],
         ];
     }
 

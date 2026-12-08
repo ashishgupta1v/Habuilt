@@ -19,6 +19,44 @@ export function buildTodaySummary(input) {
   };
 }
 
+export function buildTodayChecklist({ dueHabits, hasHabits, nextHabitId, statusFor }) {
+  const remaining = [];
+  const kept = [];
+
+  for (const habit of dueHabits) {
+    const status = statusFor(habit);
+    (status === 'kept' ? kept : remaining).push({ habit, status });
+  }
+
+  const next = remaining.findIndex(({ habit, status }) => (
+    status === 'open' && String(habit.id) === String(nextHabitId)
+  ));
+  const firstAction = next >= 0 ? next : remaining.findIndex(({ status }) => status === 'open' || status === 'failed');
+  if (firstAction > 0) remaining.unshift(...remaining.splice(firstAction, 1));
+
+  const state = dueHabits.length === 0
+    ? (hasHabits ? 'rest' : 'empty')
+    : (remaining.length === 0 ? 'complete' : 'active');
+  return {
+    state,
+    remaining,
+    kept,
+    nextHabitId: firstAction >= 0 ? remaining[0].habit.id : null,
+  };
+}
+
+export function todayMutationIds(items, userId, monthKey, day) {
+  const ids = new Set();
+  for (const { type, payload } of items) {
+    if ((type === 'INSERT' || type === 'DELETE')
+      && payload?.userId === userId && payload.monthKey === monthKey
+      && Number(payload.day) === Number(day) && payload.habitId != null) {
+      ids.add(String(payload.habitId).toLowerCase());
+    }
+  }
+  return ids;
+}
+
 function dayNumber(value) {
   const number = Number(value);
   return Number.isFinite(number) ? number : null;

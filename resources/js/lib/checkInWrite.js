@@ -4,6 +4,7 @@
  */
 
 export const CHECK_IN_REJECTED_EVENT = 'habuilt:check-in-rejected';
+export const CHECK_IN_SAVED_EVENT = 'habuilt:check-in-saved';
 
 export function classifyCheckInWrite(response) {
   if (response && (response.guest === true || response.success === true)) return 'saved';

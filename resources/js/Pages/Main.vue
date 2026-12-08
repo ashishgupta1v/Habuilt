@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed } from 'vue';
-import { supabase, isSupabaseConfigured, updateAuthUser } from '@/lib/supabase';
+import { callLocalApi, supabase, isSupabaseConfigured, updateAuthUser } from '@/lib/supabase';
 import { describeOAuthExchangeError } from '@/lib/authFlow';
 import { clearNativeWidgetSession, refreshNativeWidgetToken } from '@/Composables/useNativeWidget';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
@@ -87,18 +87,27 @@ const handleInstall = async () => {
   deferredPrompt.value = null;
 };
 
-const todayDate = new Date();
+const todayDate = ref(new Date());
+let localDateTimer;
+const refreshLocalDate = () => {
+  const now = new Date();
+  if (now.toDateString() !== todayDate.value.toDateString()) todayDate.value = now;
+};
 const urlParams = new URLSearchParams(window.location.search);
 const qMonth = Number.parseInt(urlParams.get('month') ?? '', 10);
 const qYear  = Number.parseInt(urlParams.get('year')  ?? '', 10);
 
-const month = ref(Number.isInteger(qMonth) && qMonth >= 1 && qMonth <= 12 ? qMonth : todayDate.getMonth() + 1);
-const year  = ref(Number.isInteger(qYear)  && qYear  >= 2000 && qYear  <= 2100 ? qYear  : todayDate.getFullYear());
+const month = ref(Number.isInteger(qMonth) && qMonth >= 1 && qMonth <= 12 ? qMonth : todayDate.value.getMonth() + 1);
+const year  = ref(Number.isInteger(qYear)  && qYear  >= 2000 && qYear  <= 2100 ? qYear  : todayDate.value.getFullYear());
 
 const monthDays      = computed(() => new Date(year.value, month.value, 0).getDate());
-const isCurrentMonth = computed(() => year.value === todayDate.getFullYear() && month.value === todayDate.getMonth() + 1);
-const isFutureMonth  = computed(() => year.value * 100 + month.value > todayDate.getFullYear() * 100 + todayDate.getMonth() + 1);
-const currentDay     = computed(() => isCurrentMonth.value ? todayDate.getDate() : monthDays.value);
+const isCurrentMonth = computed(() => year.value === todayDate.value.getFullYear() && month.value === todayDate.value.getMonth() + 1);
+const isFutureMonth  = computed(() => year.value * 100 + month.value > todayDate.value.getFullYear() * 100 + todayDate.value.getMonth() + 1);
+const currentDay     = computed(() => isCurrentMonth.value ? todayDate.value.getDate() : monthDays.value);
+const todayKey = computed(() => {
+  const date = todayDate.value;
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+});
 
 const previousMonth = computed(() => {
   let m = month.value - 1, y = year.value;
@@ -259,11 +268,19 @@ const handleKeydown = (e) => {
   }
 };
 
+const reportDeviceZone = () => {
+  const owner = getMemoryUser()?.id;
+  if (!owner || owner !== activeUser.value?.id || isGuestMode() || document.hidden) return;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (zone) void callLocalApi('/api/user-settings/time-zone', 'POST', { user_id: owner, time_zone: zone });
+};
+
 const enterUserSession = (user) => {
   if (!user || user.id === 'guest') return;
   try { localStorage.removeItem('habuilt_guest_mode'); } catch { /* the guest flag must not keep the app open */ }
   isGuestActive.value = false;
   activeUser.value = user;
+  reportDeviceZone();
   isOnboardingComplete.value = checkIsOnboardingComplete(user);
   telemetry.setUserContext({ id: user.id, email: user.email });
   pushAppHistoryEntry();
@@ -323,6 +340,10 @@ const handleSignOut = async () => {
 };
 
 onMounted(async () => {
+  localDateTimer = window.setInterval(refreshLocalDate, 15000);
+  document.addEventListener('visibilitychange', refreshLocalDate);
+  document.addEventListener('visibilitychange', reportDeviceZone);
+  window.addEventListener('online', reportDeviceZone);
   // If user was already logged in (page refresh), push the sentinel
   if (activeUser.value) {
     pushAppHistoryEntry();
@@ -534,6 +555,10 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  clearInterval(localDateTimer);
+  document.removeEventListener('visibilitychange', refreshLocalDate);
+  document.removeEventListener('visibilitychange', reportDeviceZone);
+  window.removeEventListener('online', reportDeviceZone);
   window.removeEventListener('popstate', handlePopState);
   window.removeEventListener('keydown', handleKeydown);
 });
@@ -639,7 +664,7 @@ onUnmounted(() => {
               :month="month"
               :year="year"
               :monthDays="monthDays"
-              :today="todayDate.toISOString().slice(0, 10)"
+              :today="todayKey"
               :currentDay="currentDay"
               :isCurrentMonth="isCurrentMonth"
               :isFutureMonth="isFutureMonth"
@@ -692,5 +717,5 @@ onUnmounted(() => {
   </Teleport>
 
   <!-- Global Cookie & Privacy Consent Banner (GDPR / CCPA) -->
-  <CookieConsentBanner />
+  <CookieConsentBanner v-if="!authLoading && (!activeUser || isOnboardingComplete)" />
 </template>

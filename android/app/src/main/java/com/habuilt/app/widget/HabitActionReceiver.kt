@@ -16,12 +16,15 @@ class HabitActionReceiver : BroadcastReceiver() {
         if (intent?.action == HabuiltDueNowWidget.ACTION_MARK_DONE) {
             val habitId = intent.getStringExtra("habit_id") ?: return
             val habitName = intent.getStringExtra("habit_name") ?: "Habit"
-            val day = intent.getIntExtra("day", -1)
+            val date = intent.getStringExtra("completed_on")
+            val owner = intent.getStringExtra("user_id")
             val points = intent.getIntExtra("points", 1)
 
-            if (day <= 0) return
-
-            Log.d("HabuiltWidget", "1-Tap [Mark Done] received for '$habitName' (ID: $habitId, Day: $day, Points: +$points)")
+            val prefs = context.getSharedPreferences(LaravelCheckInClient.PREFS, Context.MODE_PRIVATE)
+            if (owner == null || date == null || owner != prefs.getString("user_id", "") || date != LaravelCheckInClient.localDate()) {
+                HabuiltDueNowWidget.updateAllWidgets(context)
+                return
+            }
 
             // 1. Subtle Haptic Feedback on widget tap
             try {
@@ -44,8 +47,27 @@ class HabitActionReceiver : BroadcastReceiver() {
                 // Vibration fallback
             }
 
-            // 2. Immediately update local widget preferences
-            val prefs = context.getSharedPreferences("habuilt_widget_prefs", Context.MODE_PRIVATE)
+            if (!LaravelCheckInClient.isRetryableAccountId(owner)) {
+                markDisplayedDay(context, owner, date, habitId, points)
+                HabuiltDueNowWidget.updateAllWidgets(context)
+                return
+            }
+
+            val pendingResult = goAsync()
+            LaravelCheckInClient.syncCompletion(context, owner, habitId, habitName, date, points) {
+                try {
+                    pendingResult.finish()
+                } catch (e: Exception) {
+                    Log.e("HabuiltWidget", "Error finishing pendingResult: ${e.message}")
+                }
+            }
+        }
+    }
+    companion object {
+        fun markDisplayedDay(context: Context, owner: String, date: String, habitId: String, points: Int) {
+            val prefs = context.getSharedPreferences(LaravelCheckInClient.PREFS, Context.MODE_PRIVATE)
+            if (owner != prefs.getString("user_id", "") || date != LaravelCheckInClient.localDate()) return
+            val day = date.takeLast(2).toInt()
             val rawHabits = prefs.getString("habits_json", null)
             var currentPoints = prefs.getInt("today_points", 0)
 
@@ -82,19 +104,6 @@ class HabitActionReceiver : BroadcastReceiver() {
                     }
                 } catch (e: Exception) {
                     Log.e("HabuiltWidget", "Failed to update local widget prefs: ${e.message}")
-                }
-            }
-
-            // 3. Immediately refresh all Home Screen Widgets (0ms UI lag!)
-            HabuiltDueNowWidget.updateAllWidgets(context)
-
-            // 4. Send the completion to Laravel. If the API is unreachable, it stays queued on device.
-            val pendingResult = goAsync()
-            LaravelCheckInClient.syncCompletion(context, habitId, habitName, day, points) {
-                try {
-                    pendingResult.finish()
-                } catch (e: Exception) {
-                    Log.e("HabuiltWidget", "Error finishing pendingResult: ${e.message}")
                 }
             }
         }
