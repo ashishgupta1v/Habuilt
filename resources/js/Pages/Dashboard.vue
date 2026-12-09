@@ -23,6 +23,8 @@ import {
   callLocalApi,
 } from '@/lib/supabase';
 import { getMemoryUser } from '@/lib/browserSession';
+import { editDefinitions, rebaseHabitEdits, sameEditDefinitions } from '@/lib/habitEditing';
+import { useHabitEditSave } from '@/Composables/useHabitEditSave';
 import {
   applyPersonalReview,
   decideSyncAction,
@@ -775,7 +777,7 @@ const {
   startBreakTimer,
   onCustomTimerInput,
 } = useDeepWorkTimer({
-  allHabits: () => (localHabits.value || []).filter(h => !enhancedState.value.archivedHabitIds?.includes(h.id) && !h.archived),
+  allHabits: () => (localHabits.value || []).filter(habit => !isHabitArchived(habit)),
   onHabitAutoComplete: (habitId) => {
     const targetHabit = (localHabits.value || []).find(h => String(h.id) === String(habitId));
     if (targetHabit && !hasCompletedDay(targetHabit, props.currentDay)) {
@@ -798,7 +800,6 @@ const {
 // Habit Editor State
 const habitsEditing = ref(false);
 const habitsDraft = ref([]);
-const habitSaveStatus = ref('idle');
 
 const rewardsEditing = ref(false);
 const rewardsDraft = ref([]);
@@ -1050,18 +1051,15 @@ const showToast = (message, duration = 2800) => {
 // ── OFFLINE PWA & BACKGROUND SYNC ENGINE ──
 const isOffline = ref(typeof navigator !== 'undefined' ? !navigator.onLine : false);
 const offlineQueuedCount = ref(0);
-const isManualSyncing = ref(false);
 const initialSyncState = syncEngine.getState();
 const deadLetterCount = ref(initialSyncState.deadLetterCount || 0);
 const deadLetterMessage = ref(initialSyncState.deadLetterMessage || '');
-const lastSyncSuccessAt = ref(initialSyncState.lastSyncedAt || '');
 const widgetDeadLetterCount = ref(0);
 const visibleDeadLetterCount = computed(() => deadLetterCount.value + widgetDeadLetterCount.value);
 const todayQueue = ref(syncEngine.getQueue());
 const todayStoppedQueue = ref(syncEngine.getDeadLetters());
 const todayWriting = ref({});
 const todayRejected = ref({});
-const habitDefinitionSaves = new Map();
 
 const updateOfflineQueueCount = () => {
   if (typeof window === 'undefined') return;
@@ -1086,7 +1084,6 @@ const handleOnline = async () => {
   refreshPartnerLiveMetrics();
   isOffline.value = false;
   updateOfflineQueueCount();
-  showToast('Back online. Saving queued changes.', 3000);
 
   try {
     const flushedCheckIns = await flushOfflineQueue();
@@ -1096,8 +1093,6 @@ const handleOnline = async () => {
     const totalFlushed = (flushedCheckIns || 0) + (zoetiRes?.flushed || 0);
     if (totalFlushed > 0) {
       showToast(`Saved ${totalFlushed} queued change${totalFlushed > 1 ? 's' : ''}.`, 3000);
-    } else {
-      showToast('Saved. Nothing is waiting.', 2500);
     }
   } catch (err) {
     console.warn('[Offline Engine] Online recovery sync warning:', err);
@@ -1108,7 +1103,6 @@ const handleOffline = () => {
   refreshPartnerLiveMetrics();
   isOffline.value = true;
   updateOfflineQueueCount();
-  showToast('Offline. Changes stay on this device until you reconnect.', 3500);
 };
 
 const handleReadFailed = () => {
@@ -1125,7 +1119,6 @@ const handleSyncStatus = (event) => {
   }
   deadLetterCount.value = nextCount;
   deadLetterMessage.value = detail.deadLetterMessage || '';
-  if (detail.lastSyncedAt) lastSyncSuccessAt.value = detail.lastSyncedAt;
   updateOfflineQueueCount();
 };
 
@@ -1133,9 +1126,6 @@ const rememberWidgetSync = (nativeData) => {
   if (!nativeData) return;
   widgetDeadLetterCount.value = Number(nativeData.deadLetterCount) || 0;
   const widgetSuccess = nativeData.lastSyncSuccessAt || '';
-  if (widgetSuccess && (!lastSyncSuccessAt.value || String(widgetSuccess) > String(lastSyncSuccessAt.value))) {
-    lastSyncSuccessAt.value = widgetSuccess;
-  }
   try {
     localStorage.setItem('habuilt_widget_sync_status', JSON.stringify({
       deadLetterCount: widgetDeadLetterCount.value,
@@ -1158,59 +1148,14 @@ const discardStoppedSync = () => {
   showToast('Discarded changes that could not sync.', 2500);
 };
 
-const handleManualOfflineSync = async () => {
-  if (isManualSyncing.value) return;
-  isManualSyncing.value = true;
-  updateOfflineQueueCount();
-
-  if (typeof navigator !== 'undefined' && navigator.onLine) {
-    isOffline.value = false;
-    try {
-      const flushedCheckIns = await flushOfflineQueue();
-      const zoetiRes = await flushZoetiCoachQueue();
-      await syncCloudState(true);
-      updateOfflineQueueCount();
-      const totalFlushed = (flushedCheckIns || 0) + (zoetiRes?.flushed || 0);
-      if (totalFlushed > 0) {
-        showToast(`Saved ${totalFlushed} queued change${totalFlushed > 1 ? 's' : ''}.`, 3500);
-      } else {
-        showToast('Saved. Nothing is waiting.', 3000);
-      }
-    } catch (e) {
-      showToast('Some changes are still waiting on this device.');
-    } finally {
-      isManualSyncing.value = false;
-    }
-  } else {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch('/manifest.webmanifest?t=' + Date.now(), { method: 'HEAD', signal: controller.signal });
-      clearTimeout(timeoutId);
-      if (res.ok) {
-        isOffline.value = false;
-        await flushOfflineQueue();
-        await flushZoetiCoachQueue();
-        await syncCloudState(true);
-        updateOfflineQueueCount();
-        showToast('Back online. Queued changes are saved.', 3000);
-      } else {
-        showToast('Still offline. Changes stay on this device.', 3000);
-      }
-    } catch {
-      showToast('Still offline. Changes stay on this device.', 3000);
-    } finally {
-      isManualSyncing.value = false;
-    }
-  }
-};
-
 const monthScope = computed(() => `${props.year}-${String(props.month).padStart(2, '0')}`);
 const localStateKey = computed(() => `habuilt.dashboard.${effectiveUserId.value}.${monthScope.value}`);
 const monthLabel = computed(() => new Intl.DateTimeFormat('en-US', { month: 'long' }).format(new Date(props.year, props.month - 1, 1)));
 const days = computed(() => Array.from({ length: props.monthDays }, (_, index) => index + 1));
 
-const isHabitArchived = (habit) => enhancedState.value.archivedHabitIds?.includes(habit.id) || !!habit.archived;
+function isHabitArchived(habit) {
+  return habit.archived ?? (enhancedState.value.archivedHabitIds || []).some(id => String(id) === String(habit.id));
+}
 const visibleHabits = computed(() => (localHabits.value || []).filter(h => !isHabitArchived(h)));
 const totalHabits = computed(() => visibleHabits.value.length); // MASTER count — every habit the user has, used for the "Master Checklist" toggle only
 
@@ -1366,15 +1311,6 @@ const timelineGroupedHabits = computed(() => {
     if (groupMap[slot]) groupMap[slot].push(h);
     else if (groupMap.anytime) groupMap.anytime.push(h);
     else if (groups.length > 0) groups[0].habits.push(h);
-  });
-
-  // Strict chronological sorting inside timed routine slots
-  groups.forEach(g => {
-    g.habits.sort((a, b) => {
-      const timeA = a.startTime || habitTimeSchedule[a.id]?.start || (a.name || '').match(/^(\d{2}:\d{2})/)?.[1] || '99:99';
-      const timeB = b.startTime || habitTimeSchedule[b.id]?.start || (b.name || '').match(/^(\d{2}:\d{2})/)?.[1] || '99:99';
-      return timeA.localeCompare(timeB);
-    });
   });
 
   return groups.filter(g => g.habits.length > 0);
@@ -2113,15 +2049,6 @@ const toggleTodayHabit = async (habit) => {
   delete todayRejected.value[key];
   todayWriting.value[key] = true;
   try {
-    const definitionId = String(habit.id);
-    if (habitDefinitionSaves.has(definitionId)) {
-      await habitDefinitionSaves.get(definitionId);
-      if (habitDefinitionSaves.has(definitionId)) {
-        todayRejected.value[key] = true;
-        showToast('This habit is waiting to sync. Try again after it saves.');
-        return;
-      }
-    }
     if (!props.isCurrentMonth || props.currentDay !== day || todayRowKey(habit.id, day) !== key) return;
     if (stopped.length > 0) {
       const ids = new Set(stopped.map(({ id }) => id));
@@ -2585,35 +2512,6 @@ const startQuickFocus = (minutes = 25) => {
   showToast(`Focus started for ${minutes} minutes.`);
 };
 
-const handleAppReload = async () => {
-  try {
-    isSyncingCloud.value = true;
-    showToast('Saving.');
-
-    // 1. Re-read and reconcile local storage
-    loadLocalState();
-
-    // 2. Pull remote cloud state if user is logged in
-    if (effectiveUserId.value && effectiveUserId.value !== 'guest') {
-      const remoteData = await loadUserMonthlyState(effectiveUserId.value, monthScope.value);
-      if (remoteData) {
-        applyLoadedState(remoteData, true);
-        lastSyncTimestamp = Date.now();
-      }
-    }
-
-    // 3. Save reconciled state to ensure latest presets are synced
-    await saveState();
-
-    showToast('Saved.');
-  } catch (err) {
-    console.warn('Reload sync error:', err);
-    showToast('Refreshed.');
-  } finally {
-    isSyncingCloud.value = false;
-  }
-};
-
 // ── State Persistence & Automatic Real-Time Cloud Sync ──
 const isSyncingCloud = ref(false);
 let lastSyncTimestamp = 0;
@@ -2624,6 +2522,7 @@ let latestLedgerRows = [];
 let savedListRetryTimer = null;
 let savedListRetryAttempt = 0;
 let persistChain = Promise.resolve();
+let editorWriteVersion = 0;
 
 function reviewWithoutCouple(review) {
   const next = { ...(review || {}) };
@@ -2706,7 +2605,6 @@ async function readSavedSettings() {
 
 function installServerHabits(settings, ledgerRows) {
   if (!listIsSaved(settings?.weekly_reviews) || !Array.isArray(settings?.custom_habits)) return false;
-  for (const habit of settings.custom_habits) habitDefinitionSaves.delete(String(habit?.id));
   localHabits.value = overlayCheckIns(habitsFromDefinitions(settings.custom_habits), ledgerRows);
   weeklyReview.value = applyPersonalReview(weeklyReview.value, settings.weekly_reviews);
   revisionReady = true;
@@ -2725,10 +2623,9 @@ function showPresetList(ledgerRows) {
 }
 
 function habitsReadyToSave() {
-  const paused = new Set((enhancedState.value?.archivedHabitIds || []).map((id) => String(id)));
   return (localHabits.value || []).map((habit) => {
     if (!habit) return habit;
-    if (habit.archived === true || paused.has(String(habit.id))) {
+    if (isHabitArchived(habit)) {
       return { ...habit, archived: true };
     }
     return habit;
@@ -2763,7 +2660,6 @@ async function postHabitList(expectedUpdatedAt) {
     scheduleSavedListRetry();
     return;
   }
-  for (const { id } of body.custom_habits) habitDefinitionSaves.delete(String(id));
   clearRetryRecord();
   clearSavedListRetryTimer();
   savedListRetryAttempt = 0;
@@ -2771,8 +2667,9 @@ async function postHabitList(expectedUpdatedAt) {
   rememberedUpdatedAt = result.updated_at ?? expectedUpdatedAt;
 }
 
-async function persistSavedHabitList({ source = 'edit', settings = null, ledgerRows = null } = {}) {
+async function persistSavedHabitList({ source = 'edit', settings = null, ledgerRows = null, editorVersion } = {}) {
   if (!effectiveUserId.value || effectiveUserId.value === 'guest') return;
+  if (editorVersion !== undefined && editorVersion !== editorWriteVersion) return;
   const rows = Array.isArray(ledgerRows) ? ledgerRows : latestLedgerRows;
   if (Array.isArray(ledgerRows)) latestLedgerRows = ledgerRows;
 
@@ -3280,10 +3177,11 @@ const syncCloudState = async (force = false) => {
     }
 
     // 2. Load user settings & reviews
+    const editorVersion = editorWriteVersion;
     const settingsData = await loadUserSettings(effectiveUserId.value);
     if (settingsData?.error || settingsData?.offline) {
       isOffline.value = true;
-      await enqueueSavedListPersist({ source: 'sync', settings: settingsData, ledgerRows: latestLedgerRows });
+      await enqueueSavedListPersist({ source: 'sync', settings: settingsData, ledgerRows: latestLedgerRows, editorVersion });
     } else {
       const settingsRow = settingsData || { missing: true, updated_at: null, custom_habits: [], weekly_reviews: {} };
       if (settingsData) {
@@ -3300,7 +3198,7 @@ const syncCloudState = async (force = false) => {
         if (settingsData.hydration_ml !== undefined) hydrationMlState.value = Number(settingsData.hydration_ml) || 0;
         armSavedSchedule();
       }
-      await enqueueSavedListPersist({ source: 'sync', settings: settingsRow, ledgerRows: latestLedgerRows });
+      await enqueueSavedListPersist({ source: 'sync', settings: settingsRow, ledgerRows: latestLedgerRows, editorVersion });
     }
     await refreshRewardAccount();
     await refreshSundayReview();
@@ -3328,134 +3226,238 @@ const syncCloudState = async (force = false) => {
 };
 
 // Habit Editor Handlers
-const startEditingHabits = () => {
-  habitsDraft.value = (localHabits.value || []).map(h => ({ ...h }));
+const editBase = ref([]);
+const recoveringHabitEdit = ref(false);
+const showStarterOptions = ref(false);
+const editListButton = ref(null);
+const editNotice = ref(null);
+const draftMissingStarters = computed(() => {
+  const ids = new Set(habitsDraft.value.map(habit => String(habit.id)));
+  return fallbackHabits.value.filter(habit => !ids.has(String(habit.id)));
+});
+const draftChanged = computed(() => !sameEditDefinitions(editBase.value, habitsDraft.value));
+
+function applyEditedHabits(definitions) {
+  const current = new Map(localHabits.value.map(habit => [String(habit.id), habit]));
+  const withDays = overlayCheckIns(editDefinitions(definitions), latestLedgerRows);
+  localHabits.value = withDays.map(habit => ({
+    ...habit,
+    completed_days: current.get(String(habit.id))?.completed_days?.slice() || habit.completed_days,
+  }));
+  enhancedState.value.archivedHabitIds = definitions.filter(habit => habit.archived).map(habit => habit.id);
+  writeLocalDashboardCache();
+  pushToNativeWidget();
+  armSavedSchedule();
+  syncDueNowNotification?.();
+}
+
+function writeHabitEdit(record) {
+  const result = persistChain.then(async () => {
+    const { owner, base, next } = record;
+    const options = {
+      returnError: true,
+      expectedUserId: owner,
+      signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(12000) : undefined,
+    };
+    const fresh = await callLocalApi('/api/user-settings', 'GET', null, options);
+    if (owner !== effectiveUserId.value || getMemoryUser()?.id !== owner) return 'failed';
+    if (fresh?.status >= 400 && fresh.status < 500 && ![408, 425, 429].includes(fresh.status)) return 'failed';
+    if (fresh?.error || fresh?.offline || fresh?.status >= 400) return 'queued';
+    const exists = Array.isArray(fresh?.custom_habits) && (listIsSaved(fresh.weekly_reviews) || fresh.custom_habits.length > 0);
+    const remote = exists ? fresh.custom_habits : base;
+    const alreadySaved = exists && sameEditDefinitions(remote, next);
+    if (!alreadySaved && !sameEditDefinitions(remote, base)) {
+      installEditorAccountList(fresh);
+      return 'conflict';
+    }
+    if (!alreadySaved) {
+      const body = settingsColumns(next, fresh?.weekly_reviews || weeklyReview.value, fresh?.updated_at ?? null);
+      const response = await callLocalApi('/api/user-settings', 'POST', body, options);
+      if (owner !== effectiveUserId.value || getMemoryUser()?.id !== owner) return 'failed';
+      if (response?.conflict || response?.status === 409) {
+        installEditorAccountList(response);
+        return 'conflict';
+      }
+      if (response?.status >= 400 && response.status < 500 && ![408, 425, 429].includes(response.status)) return 'failed';
+      if (!response?.success || response.guest) return 'queued';
+      rememberedUpdatedAt = response.updated_at ?? fresh?.updated_at ?? null;
+    } else {
+      rememberedUpdatedAt = fresh.updated_at ?? null;
+    }
+    revisionReady = true;
+    openedWithoutLocalList = false;
+    editorWriteVersion += 1;
+    if (fresh?.weekly_reviews) weeklyReview.value = applyPersonalReview(weeklyReview.value, fresh.weekly_reviews);
+    weeklyReview.value = { ...weeklyReview.value, listSaved: true };
+    clearRetryRecord();
+    clearSavedListRetryTimer();
+    applyEditedHabits(next);
+    showToast('Habit changes saved.');
+    return 'saved';
+  });
+  persistChain = result.catch(() => {});
+  return result;
+}
+
+function installEditorAccountList(settings) {
+  if (!Array.isArray(settings?.custom_habits)) return;
+  revisionReady = true;
+  openedWithoutLocalList = false;
+  rememberedUpdatedAt = settings.updated_at ?? null;
+  editorWriteVersion += 1;
+  clearRetryRecord();
+  clearSavedListRetryTimer();
+  weeklyReview.value = applyPersonalReview(weeklyReview.value, settings.weekly_reviews);
+  applyEditedHabits(settings.custom_habits);
+}
+
+const {
+  record: habitEditRecord,
+  saving: habitEditSaving,
+  message: habitEditMessage,
+  submit: submitHabitEdit,
+  discard: discardHabitEdit,
+} = useHabitEditSave({
+  userId: () => effectiveUserId.value,
+  write: writeHabitEdit,
+  applyLocal(habits) {
+    applyEditedHabits(habits);
+    showToast('Habit changes saved on this device.');
+  },
+});
+
+function showHabitEditNotice() {
+  shellTab.value = 'habits';
+  nextTick(() => editNotice.value?.focus());
+}
+
+function beginHabitDraft() {
+  editBase.value = editDefinitions(habitsReadyToSave());
+  recoveringHabitEdit.value = false;
+}
+
+function startEditingHabits(starters = false) {
+  if (habitEditRecord.value) return showHabitEditNotice();
+  beginHabitDraft();
+  habitsDraft.value = editDefinitions(editBase.value);
+  showStarterOptions.value = starters === true;
   habitsEditing.value = true;
-};
-const cancelEditingHabits = () => { habitsEditing.value = false; };
-const addDraftHabit = () => {
-  habitsDraft.value.push({ id: 'c-' + Date.now(), name: '', points: 1, hint: '', completed_days: [] });
-};
-const removeDraftHabit = (index) => { habitsDraft.value.splice(index, 1); };
+}
+
+function cancelEditingHabits() {
+  if (habitEditSaving.value) return;
+  habitsEditing.value = false;
+  habitsDraft.value = [];
+  showStarterOptions.value = false;
+  nextTick(() => (editListButton.value || document.getElementById('habits-btn-add'))?.focus());
+}
+
 const moveDraftHabit = (from, to) => {
   if (to < 0 || to >= habitsDraft.value.length) return;
   const item = habitsDraft.value.splice(from, 1)[0];
   habitsDraft.value.splice(to, 0, item);
 };
-const toggleArchiveHabit = (habit) => {
-  if (!habit) return;
-  const nextArchived = !isHabitArchived(habit);
-  localHabits.value = (localHabits.value || []).map((row) => (
-    String(row.id) === String(habit.id) ? { ...row, archived: nextArchived } : row
-  ));
-  if (!enhancedState.value.archivedHabitIds) enhancedState.value.archivedHabitIds = [];
-  const ids = enhancedState.value.archivedHabitIds;
-  const idx = ids.findIndex((id) => String(id) === String(habit.id));
-  if (nextArchived && idx === -1) ids.push(habit.id);
-  if (!nextArchived && idx > -1) ids.splice(idx, 1);
-  saveState();
-};
-const restoreDefaultHabits = () => {
-  const keptDays = new Map((localHabits.value || []).map((habit) => [
-    String(habit.id),
-    Array.isArray(habit.completed_days) ? habit.completed_days : [],
-  ]));
-  localHabits.value = (fallbackHabits.value || []).map((habit) => ({
-    ...habit,
-    completed_days: keptDays.get(String(habit.id)) || [],
-  }));
-  habitsEditing.value = false;
-  saveState();
-  showToast('List updated.');
-};
-const restoreSingleDefaultHabit = (dh) => {
-  localHabits.value.push({ ...dh, completed_days: [] });
-  saveState();
-};
-const saveHabits = () => {
-  localHabits.value = habitsDraft.value.map(h => ({ ...h }));
-  habitsEditing.value = false;
-  saveState();
-  armSavedSchedule({ prompt: true });
-};
+function toggleDraftArchive(habit) {
+  const row = habitsDraft.value.find(entry => entry.id === habit.id);
+  if (row) row.archived = !row.archived;
+}
+
+function addStarterHabits(id) {
+  const starters = id === undefined ? draftMissingStarters.value : draftMissingStarters.value.filter(habit => habit.id === id);
+  habitsDraft.value.push(...editDefinitions(starters));
+}
+
+function replaceDraftWithStarters() {
+  habitsDraft.value = editDefinitions(fallbackHabits.value);
+}
+
+async function saveHabits() {
+  const submitted = await submitHabitEdit({
+    base: editBase.value, next: habitsDraft.value, recovering: recoveringHabitEdit.value,
+  });
+  if (!submitted) return;
+  cancelEditingHabits();
+  if (habitEditRecord.value) showHabitEditNotice();
+}
 
 // ── Single Habit Form Modal Handlers (Quick Add & Edit) ──
 const isHabitFormModalOpen = ref(false);
 const editingHabitTarget = ref(null);
 const defaultSlotForNewHabit = ref('morning');
+const recoveredHabitList = ref(null);
 
 const openAddHabitModal = (slot = 'morning') => {
+  if (habitEditRecord.value) return showHabitEditNotice();
+  if (habitsEditing.value) return;
+  beginHabitDraft();
+  recoveredHabitList.value = null;
   editingHabitTarget.value = null;
   defaultSlotForNewHabit.value = slot || 'morning';
   isHabitFormModalOpen.value = true;
 };
 
 const openEditHabitModal = (habit) => {
+  if (habitEditRecord.value) return showHabitEditNotice();
+  if (habitsEditing.value) return;
+  beginHabitDraft();
+  recoveredHabitList.value = null;
   editingHabitTarget.value = habit;
   isHabitFormModalOpen.value = true;
 };
 
 const closeHabitFormModal = () => {
+  if (habitEditSaving.value) return;
   isHabitFormModalOpen.value = false;
   editingHabitTarget.value = null;
+  recoveredHabitList.value = null;
 };
 
-const handleSaveHabitForm = (habitData) => {
-  if (!habitData || !habitData.name) return;
-
-  const existingIdx = (localHabits.value || []).findIndex(h => String(h.id) === String(habitData.id));
-  let newHabitId = null;
-  if (existingIdx > -1) {
-    // Update existing habit
-    localHabits.value[existingIdx] = {
-      ...localHabits.value[existingIdx],
-      ...habitData,
-    };
-    // Also update allHistoricalHabits
-    allHistoricalHabits.value = (allHistoricalHabits.value || []).map(h => {
-      if (String(h.id) === String(habitData.id)) {
-        return { ...h, ...habitData };
-      }
-      return h;
-    });
-    showToast(`Updated "${habitData.name}".`);
-  } else {
-    // Add new custom habit
-    const newHabit = {
-      id: habitData.id || `c-${Date.now()}`,
-      name: habitData.name,
-      points: Number(habitData.points) || 1,
-      category: habitData.category || 'fitness',
-      isTimed: habitData.isTimed !== undefined ? habitData.isTimed : true,
-      startTime: habitData.startTime || null,
-      endTime: habitData.endTime || null,
-      timeSlot: habitData.timeSlot || 'morning',
-      scheduleType: habitData.scheduleType || 'all',
-      customDays: habitData.customDays || null,
-      hint: habitData.hint || '',
-      completed_days: [],
-    };
-    localHabits.value.push(newHabit);
-    newHabitId = String(newHabit.id);
-    showToast(`Added "${newHabit.name}".`);
+async function submitSingleHabit(habitId, next) {
+  const submitted = await submitHabitEdit({
+    base: editBase.value, next, habitId, recovering: recoveringHabitEdit.value,
+  });
+  if (submitted) {
+    closeHabitFormModal();
+    if (habitEditRecord.value) showHabitEditNotice();
+    else {
+      armSavedSchedule({ prompt: true });
+      nextTick(() => {
+        if (document.activeElement === document.body) document.getElementById('habits-btn-add')?.focus();
+      });
+    }
   }
+}
 
-  const saving = saveState();
-  if (newHabitId !== null && signedInPoints()) habitDefinitionSaves.set(newHabitId, saving);
-  armSavedSchedule({ prompt: true });
-  syncDueNowNotification?.();
-  if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([15, 30, 15]);
-};
+function handleSaveHabitForm(habitData) {
+  const next = editDefinitions(recoveredHabitList.value || editBase.value);
+  const index = next.findIndex(habit => String(habit.id) === String(habitData.id));
+  if (index < 0) next.push(habitData);
+  else next[index] = { ...next[index], ...habitData };
+  return submitSingleHabit(habitData.id, next);
+}
 
-const handleDeleteHabitFromForm = (habitId) => {
-  if (!habitId) return;
-  localHabits.value = (localHabits.value || []).filter(h => String(h.id) !== String(habitId));
-  allHistoricalHabits.value = (allHistoricalHabits.value || []).filter(h => String(h.id) !== String(habitId));
-  saveState();
-  syncDueNowNotification?.();
-  showToast('Habit removed.');
-  if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(20);
-};
+function handleDeleteHabitFromForm(habitId) {
+  const next = (recoveredHabitList.value || editBase.value).filter(habit => String(habit.id) !== String(habitId));
+  return submitSingleHabit(habitId, next);
+}
+
+function reviewHabitDraft() {
+  const record = habitEditRecord.value;
+  if (!record || habitEditSaving.value || record.status === 'queued') return;
+  beginHabitDraft();
+  recoveringHabitEdit.value = true;
+  const next = rebaseHabitEdits(record.base, record.next, editBase.value);
+  const target = next.find(habit => habit.id === record.habitId);
+  if (target) {
+    recoveredHabitList.value = next;
+    editingHabitTarget.value = target;
+    isHabitFormModalOpen.value = true;
+  } else {
+    habitsDraft.value = next;
+    showStarterOptions.value = false;
+    habitsEditing.value = true;
+  }
+}
 
 // Rewards Editor Handlers
 const startEditingRewards = () => {
@@ -3925,7 +3927,6 @@ onBeforeUnmount(() => {
       :day-type="dayType"
       :day-type-label="getDayTypeLabel(dayType)"
       :zen-mode="zenMode"
-      :is-syncing="isSyncingCloud"
       :notifications-supported="notificationsSupported"
       :due-now-notifications-enabled="dueNowNotificationsEnabled"
       :tier-thresholds="tierThresholds"
@@ -3934,7 +3935,6 @@ onBeforeUnmount(() => {
       @toggle-zen="toggleZenMode"
       @toggle-travel="toggleTravelMode"
       @share-scorecard="shareDailyScorecard"
-      @reload-app="handleAppReload"
       @toggle-notifications="handleToggleDueNowNotifications"
       @open-spotlight="openSpotlight"
       @open-calendar-sync="isCalendarSyncModalOpen = true"
@@ -4041,6 +4041,18 @@ onBeforeUnmount(() => {
           <UserRound :size="17" aria-hidden="true" /> Account
         </button>
       </header>
+      <div
+        v-if="habitEditRecord && !habitsEditing && !isHabitFormModalOpen"
+        ref="editNotice"
+        class="calm-edit-notice"
+        tabindex="-1"
+      >
+        <p role="status">{{ habitEditSaving ? 'Saving habit changes…' : habitEditMessage }}</p>
+        <template v-if="!habitEditSaving && habitEditRecord.status !== 'queued'">
+          <button type="button" class="btn btn--secondary" @click="reviewHabitDraft">Review draft</button>
+          <button type="button" class="btn btn--ghost" @click="discardHabitEdit">Discard draft</button>
+        </template>
+      </div>
       <TodayPlan
         v-if="shellTab === 'today'"
         :checklist="todayChecklist"
@@ -4054,7 +4066,6 @@ onBeforeUnmount(() => {
         @toggle="toggleTodayHabit"
         @add="openAddHabitModal('morning')"
         @schedule="shellTab = 'habits'"
-        @reminder="shellTab = 'habits'"
       >
         <template #partner>
           <HouseholdDayCard
@@ -4157,17 +4168,17 @@ onBeforeUnmount(() => {
         :class="[shellTab === 'habits' ? 'mobile-tab-section--active' : '']"
         id="habits"
       >
-        <div class="calm-page__head">
+        <div v-if="!habitsEditing" class="calm-page__head">
           <div>
             <h1>Habits</h1>
             <p>Manage your list and see past check-ins.</p>
           </div>
           <div class="section-actions-wrap">
-            <button id="habits-btn-add" class="btn btn--primary-action" @click="openAddHabitModal('morning')">
+            <button id="habits-btn-add" type="button" class="btn btn--primary-action" @click="openAddHabitModal('morning')">
               <Plus class="icon-sm" aria-hidden="true" /> <span>Add a habit</span>
             </button>
-            <button id="habits-btn-edit" v-if="!habitsEditing" class="btn btn--secondary" @click="startEditingHabits" title="Customize Habits">
-              <Edit3 class="icon-sm" aria-hidden="true" /> <span>Edit list</span>
+            <button v-if="localHabits.length" id="habits-btn-edit" ref="editListButton" type="button" class="btn btn--secondary" @click="startEditingHabits()">
+              <Edit3 class="icon-sm" aria-hidden="true" /> <span>Manage list</span>
             </button>
           </div>
         </div>
@@ -4176,14 +4187,15 @@ onBeforeUnmount(() => {
         <HabitEditorModal
           v-if="habitsEditing"
           :habits-draft="habitsDraft"
-          :habit-save-status="habitSaveStatus"
-          :missing-default-habits="missingDefaultHabits"
+          :saving="habitEditSaving"
+          :changed="draftChanged"
+          :recovering="recoveringHabitEdit"
+          :starter-habits="draftMissingStarters"
+          :show-starter-options="showStarterOptions"
           @move-draft-habit="moveDraftHabit"
-          @remove-draft-habit="removeDraftHabit"
-          @toggle-archive="toggleArchiveHabit"
-          @add-draft-habit="addDraftHabit"
-          @restore-defaults="restoreDefaultHabits"
-          @restore-single-default="restoreSingleDefaultHabit"
+          @toggle-archive="toggleDraftArchive"
+          @add-starters="addStarterHabits"
+          @replace-with-starters="replaceDraftWithStarters"
           @cancel="cancelEditingHabits"
           @save="saveHabits"
         />
@@ -4203,6 +4215,7 @@ onBeforeUnmount(() => {
 
         <!-- Mobile Daily Checklist View -->
         <TodayChecklist
+          v-if="!habitsEditing"
           :mobile-day="mobileDay"
           :mobile-day-label="mobileDayLabel"
           :mobile-day-is-today="mobileDayIsToday"
@@ -4246,14 +4259,13 @@ onBeforeUnmount(() => {
           @update:active-time-filter="val => activeTimeFilter = val"
           @toggle-schedule-filter="scheduleFilterMode = (scheduleFilterMode === 'scheduled' ? 'all' : 'scheduled')"
           @toggle-travel="toggleTravelMode"
-          @restore-defaults="restoreDefaultHabits"
+          @restore-defaults="startEditingHabits(true)"
           @toggle-slot-collapse="toggleSlotCollapse"
           @toggle-habit="toggleHabitForDay"
           @toggle-tier-detail="toggleTierDetail"
           @set-tier="setHabitTier"
           @toggle-note="toggleHabitNote"
           @set-note="setHabitNote"
-          @add-habit="openAddHabitModal"
           @edit-habit="openEditHabitModal"
           @batch-complete-slot="handleBatchCompleteSlot"
           @open-protocol-wizard="isProtocolWizardOpen = true"
@@ -4261,6 +4273,7 @@ onBeforeUnmount(() => {
 
         <!-- Desktop Month Grid Table -->
         <MonthGrid
+          v-if="!habitsEditing"
           :visible-habits="visibleHabits"
           :days="days"
           :current-day="props.currentDay"
@@ -4279,6 +4292,7 @@ onBeforeUnmount(() => {
           :cell-tooltip="cellTooltip"
           :get-day-total="getDayTotal"
           @toggle-cell="toggleHabitForDay"
+          @edit-habit="openEditHabitModal"
         />
       </section>
 
@@ -4395,7 +4409,7 @@ onBeforeUnmount(() => {
       <!-- Offline State & Background Sync Indicator Pill -->
       <transition name="offline-pill-fade">
         <div
-          v-if="isOffline || visibleDeadLetterCount > 0 || lastSyncSuccessAt"
+          v-if="isOffline || visibleDeadLetterCount > 0"
           id="offline-status-pill"
           class="offline-pill"
           :class="{ 'offline-pill--attention': visibleDeadLetterCount > 0 }"
@@ -4407,7 +4421,7 @@ onBeforeUnmount(() => {
               <WifiOff class="icon-xs" />
             </span>
             <div class="offline-pill__text">
-              <span class="offline-pill__title">{{ visibleDeadLetterCount > 0 ? 'Sync stopped' : (isOffline ? 'Offline Mode' : 'Sync') }}</span>
+              <span class="offline-pill__title">{{ visibleDeadLetterCount > 0 ? 'Sync stopped' : 'Offline Mode' }}</span>
               <span class="offline-pill__sub">
                 <template v-if="visibleDeadLetterCount > 0">
                   {{ visibleDeadLetterCount }} change{{ visibleDeadLetterCount > 1 ? 's' : '' }} stopped retrying.
@@ -4417,46 +4431,28 @@ onBeforeUnmount(() => {
                 <template v-else-if="isOffline">
                   {{ offlineQueuedCount > 0 ? `${offlineQueuedCount} action${offlineQueuedCount > 1 ? 's' : ''} queued locally` : 'Changes saved locally' }}
                 </template>
-                <template v-if="lastSyncSuccessAt">
-                  Last success {{ new Date(lastSyncSuccessAt).toLocaleString() }}.
-                </template>
               </span>
             </div>
           </div>
-          <div class="offline-pill__actions">
-            <template v-if="visibleDeadLetterCount > 0">
-              <button
-                id="btn-retry-dead-letters"
-                type="button"
-                class="offline-pill__sync-btn"
-                @click="retryStoppedSync"
-                aria-label="Retry changes that stopped syncing"
-              >
-                <RefreshCw class="icon-xs" />
-                <span>Retry</span>
-              </button>
-              <button
-                id="btn-discard-dead-letters"
-                type="button"
-                class="offline-pill__discard-btn"
-                @click="discardStoppedSync"
-                aria-label="Discard changes that stopped syncing"
-              >
-                <span>Discard</span>
-              </button>
-            </template>
+          <div v-if="deadLetterCount > 0" class="offline-pill__actions">
             <button
-              v-else
-              id="btn-offline-sync-now"
+              id="btn-retry-dead-letters"
               type="button"
               class="offline-pill__sync-btn"
-              :disabled="isManualSyncing"
-              @click="handleManualOfflineSync"
-              title="Attempt network reconnect & sync pending check-ins"
-              aria-label="Sync offline changes now"
+              @click="retryStoppedSync"
+              aria-label="Retry changes that stopped syncing"
             >
-              <RefreshCw class="icon-xs" :class="{ 'animate-spin': isManualSyncing }" />
-              <span>{{ isManualSyncing ? 'Syncing...' : 'Sync Now' }}</span>
+              <RefreshCw class="icon-xs" />
+              <span>Retry</span>
+            </button>
+            <button
+              id="btn-discard-dead-letters"
+              type="button"
+              class="offline-pill__discard-btn"
+              @click="discardStoppedSync"
+              aria-label="Discard changes that stopped syncing"
+            >
+              <span>Discard</span>
             </button>
           </div>
         </div>
@@ -4522,11 +4518,15 @@ onBeforeUnmount(() => {
       <HabitFormModal
         :is-open="isHabitFormModalOpen"
         :habit="editingHabitTarget"
+        :habit-timing="getScheduleForHabit(editingHabitTarget)"
+        :saving="habitEditSaving"
+        :recovering="recoveringHabitEdit"
         :default-slot="defaultSlotForNewHabit"
         :active-protocol-id="activeProtocolId || activeProtocol?.id || 'default'"
         :user-id="effectiveUserId"
         @close="closeHabitFormModal"
         @save="handleSaveHabitForm"
+        @archive="handleSaveHabitForm"
         @delete="handleDeleteHabitFromForm"
       />
 
@@ -4776,6 +4776,16 @@ onBeforeUnmount(() => {
   gap: 14px 24px;
   margin-bottom: 1.65rem;
 }
+.calm-edit-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid #e0e4d7;
+}
+.calm-edit-notice p { margin: 0 auto 0 0; color: #50594b; }
+.calm-edit-notice .btn { min-height: 44px; }
 .calm-page__head h1 {
   margin: 0;
   font: 800 clamp(2.75rem, 7vw, 4.25rem)/1 var(--font-display, Urbanist, sans-serif);

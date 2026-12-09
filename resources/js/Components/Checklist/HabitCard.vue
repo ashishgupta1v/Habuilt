@@ -9,6 +9,7 @@ import {
   Edit2,
   MoreVertical,
 } from 'lucide-vue-next';
+import CheckInIndicator from './CheckInIndicator.vue';
 import HabitGuidanceCard from './HabitGuidanceCard.vue';
 import { useAudioHapticFeedback } from '../../Composables/useAudioHapticFeedback.js';
 
@@ -200,13 +201,10 @@ const handleCardClick = () => {
         :aria-label="isDone ? 'Undo check-in for ' + habit.name : 'Mark kept: ' + habit.name"
         :disabled="isPending"
       >
-        <div class="mobile-daily__card-check">
+        <span class="mobile-daily__card-check" aria-hidden="true">
           <span v-if="isPending" class="mobile-daily__spinner">…</span>
-          <span v-else-if="isDone" class="mobile-daily__checkmark">
-            <Check class="icon-check-mobile" />
-          </span>
-          <span v-else class="mobile-daily__circle"></span>
-        </div>
+          <CheckInIndicator v-else :kept="isDone" />
+        </span>
       </button>
 
       <!-- Habit Body Info -->
@@ -260,7 +258,17 @@ const handleCardClick = () => {
           +{{ habit.points }}<small>pt{{ habit.points !== 1 ? 's' : '' }}</small>
         </span>
 
-        <!-- Habit Options / Details & Note Toggle (Isolated Touch Area) -->
+        <button
+          type="button"
+          class="habit-action-btn habit-card-edit"
+          :aria-label="'Edit habit: ' + habit.name"
+          title="Edit habit"
+          @click.stop="emit('edit-habit', habit)"
+        >
+          <Edit2 class="icon-sm" aria-hidden="true" />
+        </button>
+
+        <!-- Notes and instructions -->
         <button
           type="button"
           class="habit-action-btn habit-note-btn"
@@ -282,17 +290,6 @@ const handleCardClick = () => {
 
     <!-- Habit Note Input & Guidance Drawer -->
     <div v-if="noteOpen" class="habit-note-input" @click.stop>
-      <div class="habit-drawer-toolbar">
-        <button
-          type="button"
-          class="habit-drawer-edit-btn habit-edit-card-btn"
-          @click.stop="emit('edit-habit', habit)"
-          title="Edit habit details, time & points"
-        >
-          <Edit2 class="icon-xs" />
-          <span>Edit habit</span>
-        </button>
-      </div>
       <HabitGuidanceCard :hint="habit.hint" />
       <textarea
         :value="noteValue"

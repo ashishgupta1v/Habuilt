@@ -11,7 +11,6 @@ import {
   Moon,
   Plane,
   Share2,
-  RefreshCw,
   Bell,
   BellOff,
   MapPin,
@@ -47,7 +46,6 @@ const props = defineProps({
   travelMode: { type: Boolean, default: false },
   dayType: { type: String, default: 'home' },
   dayTypeLabel: { type: String, default: 'Home' },
-  isSyncing: { type: Boolean, default: false },
   notificationsSupported: { type: Boolean, default: false },
   dueNowNotificationsEnabled: { type: Boolean, default: false },
   tierThresholds: { type: Object, default: () => ({ floor: 4, half: 8, full: 15, target: 15 }) },
@@ -60,7 +58,6 @@ const emit = defineEmits([
   'toggle-zen',
   'toggle-travel',
   'share-scorecard',
-  'reload-app',
   'toggle-notifications',
   'open-spotlight',
   'open-calendar-sync',
@@ -209,11 +206,6 @@ const autoProtocolBadge = computed(() => {
                 <div class="mcb-tool-icon" style="color: #25D366; background: rgba(37, 211, 102, 0.15);"><MessageSquare class="icon-sm" /></div>
                 <span>Ask a coach</span>
               </a>
-
-              <button type="button" class="mcb-tool-item" @click="emit('reload-app'); isToolsOpen = false;">
-                <div class="mcb-tool-icon icon-emerald"><RefreshCw class="icon-sm" :class="{ 'animate-spin': isSyncing }" /></div>
-                <span>Sync Cloud</span>
-              </button>
 
               <button type="button" class="mcb-tool-item" @click="emit('share-scorecard'); isToolsOpen = false;">
                 <div class="mcb-tool-icon icon-sky"><Share2 class="icon-sm" /></div>

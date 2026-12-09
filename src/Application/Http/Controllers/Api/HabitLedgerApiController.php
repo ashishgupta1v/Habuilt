@@ -158,7 +158,7 @@ final class HabitLedgerApiController
 
     /**
      * Save the habit definition and the personal Sunday review.
-     * Omitted columns stay as they are. updated_at is the server clock.
+     * Omitted columns stay as they are. updated_at also serves as the write version.
      */
     public function saveUserSettings(Request $request): JsonResponse
     {
@@ -216,7 +216,8 @@ final class HabitLedgerApiController
             return $this->settingsConflict($existing);
         }
 
-        $update = ['updated_at' => now()];
+        $version = $this->nextSettingsVersion($existing->updated_at ?? null);
+        $update = ['updated_at' => $version];
         if ($writesHabits) {
             $update['custom_habits'] = json_encode(array_values($incomingHabits), JSON_UNESCAPED_UNICODE);
         }
@@ -245,20 +246,15 @@ final class HabitLedgerApiController
             $wrote = $query->update($update);
             if ($wrote !== 1) {
                 $current = DB::table('user_settings')->where('user_id', $userId)->first();
-                if (!$current || !$this->updatedAtMatches($current->updated_at, $existing->updated_at)) {
-                    Log::warning('Dropped settings retry because updated_at moved');
+                Log::warning('Dropped settings retry because updated_at moved');
 
-                    return $this->settingsConflict($current);
-                }
-                DB::table('user_settings')->where('user_id', $userId)->update($update);
+                return $this->settingsConflict($current);
             }
         }
 
-        $storedAt = DB::table('user_settings')->where('user_id', $userId)->value('updated_at');
-
         return response()->json([
             'success' => true,
-            'updated_at' => $storedAt,
+            'updated_at' => $version,
         ]);
     }
 
@@ -335,7 +331,8 @@ final class HabitLedgerApiController
                 return;
             }
 
-            $update = ['updated_at' => now()];
+            $version = $this->nextSettingsVersion($existing->updated_at ?? null);
+            $update = ['updated_at' => $version];
             if ($writesHabits) {
                 $update['custom_habits'] = json_encode(array_values($incomingHabits ?? []), JSON_UNESCAPED_UNICODE);
             }
@@ -365,13 +362,10 @@ final class HabitLedgerApiController
                 $wrote = $query->update($update);
                 if ($wrote !== 1) {
                     $current = DB::table('user_settings')->where('user_id', $userId)->first();
-                    if (!$current || !$this->updatedAtMatches($current->updated_at, $existing->updated_at)) {
-                        Log::warning('Dropped guest import because updated_at moved');
-                        $result = ['kind' => 'conflict', 'updated_at' => null, 'row' => $current];
+                    Log::warning('Dropped guest import because updated_at moved');
+                    $result = ['kind' => 'conflict', 'updated_at' => null, 'row' => $current];
 
-                        return;
-                    }
-                    DB::table('user_settings')->where('user_id', $userId)->update($update);
+                    return;
                 }
             }
 
@@ -392,7 +386,7 @@ final class HabitLedgerApiController
 
             $result = [
                 'kind' => 'imported',
-                'updated_at' => DB::table('user_settings')->where('user_id', $userId)->value('updated_at'),
+                'updated_at' => $version,
                 'row' => null,
             ];
         });
@@ -1231,6 +1225,20 @@ final class HabitLedgerApiController
         return $date === '' && !$hasCheck && !$hasReflection;
     }
 
+    private function nextSettingsVersion(?string $previous): string
+    {
+        $version = now()->utc()->startOfSecond();
+        if ($previous !== null) {
+            $last = Carbon::parse($previous)->utc();
+            // The API compares versions at second precision, even when the database stores fractions.
+            if ($version->lessThanOrEqualTo($last)) {
+                $version = $last->addSecond()->startOfSecond();
+            }
+        }
+
+        return $version->toDateTimeString();
+    }
+
     private function updatedAtMatches(mixed $stored, mixed $expected): bool
     {
         if ($this->rawUpdatedAt($stored) === $this->rawUpdatedAt($expected)) {
@@ -1258,7 +1266,7 @@ final class HabitLedgerApiController
             return '';
         }
         try {
-            return Carbon::parse($raw)->format('Y-m-d H:i:s');
+            return Carbon::parse($raw)->utc()->format('Y-m-d H:i:s');
         } catch (\Throwable) {
             return '';
         }

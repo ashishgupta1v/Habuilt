@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { dispatchZoetiCoachEvent } from './zoetiCoachBridge.js';
 import { syncEngine, enqueueOfflineMutation, flushOfflineMutationQueue } from './syncEngine.js';
 import { isRetryableAccountId } from './syncQueuePolicy.js';
-import { apiUrl, getMemoryAccessToken, isNativeApp, purgeLegacyAuthStorage, restoreBrowserSession } from './browserSession.js';
+import { apiUrl, getMemoryAccessToken, getMemoryUser, isNativeApp, purgeLegacyAuthStorage, restoreBrowserSession } from './browserSession.js';
 import { settingsReadFromBody } from './followUpGates.js';
 import { CHECK_IN_REJECTED_EVENT, CHECK_IN_SAVED_EVENT, classifyCheckInWrite } from './checkInWrite.js';
 import { createTabAuthStorage, HABUILT_AUTH_FLOW } from './authFlow.js';
@@ -53,6 +53,9 @@ const collectAccountIds = (endpoint, body) => {
 export const callLocalApi = async (endpoint, method = 'GET', body = null, options = null) => {
   if (typeof window === 'undefined') return null;
   const returnError = Boolean(options && options.returnError);
+  if (options?.expectedUserId && getMemoryUser()?.id !== options.expectedUserId) {
+    return { success: false, status: 401 };
+  }
 
   // Guest and other non-account ids stay on this device.
   if (collectAccountIds(endpoint, body).some((id) => !isRetryableAccountId(id))) {
@@ -73,6 +76,7 @@ export const callLocalApi = async (endpoint, method = 'GET', body = null, option
       opts.headers.Authorization = `Bearer ${token}`;
     }
     opts.credentials = isNativeApp() ? 'omit' : 'same-origin';
+    if (options?.signal) opts.signal = options.signal;
 
     if (body) {
       opts.body = JSON.stringify(body);

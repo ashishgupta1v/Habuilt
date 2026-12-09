@@ -3,7 +3,6 @@ import { computed } from 'vue';
 import {
   ChevronLeft,
   ChevronRight,
-  Plus,
   RotateCcw,
   Sliders,
 } from 'lucide-vue-next';
@@ -63,7 +62,6 @@ const emit = defineEmits([
   'toggle-note',
   'set-note',
   'toggle-schedule-filter',
-  'add-habit',
   'edit-habit',
   'batch-complete-slot',
   'open-protocol-wizard',
@@ -261,9 +259,6 @@ const availableTimeSlots = computed(() => {
         <h2 class="checklist-empty__title">Your list is empty</h2>
         <p class="checklist-empty__body">Start with a habit you want to keep, or choose a starter routine.</p>
         <div class="checklist-empty__actions">
-          <button class="btn btn--primary-action" @click="emit('add-habit')">
-            <Plus class="icon-sm" aria-hidden="true" /> <span>Add a habit</span>
-          </button>
           <button class="btn btn--secondary" @click="emit('open-protocol-wizard')">
             <Sliders class="icon-sm" aria-hidden="true" /> <span>Browse routines</span>
           </button>
@@ -342,5 +337,6 @@ const availableTimeSlots = computed(() => {
 .mobile-daily__slot :deep(.mobile-daily__card--up-next) { background: #edf2e4; }
 .mobile-daily__slot :deep(.mobile-daily__card-body) { min-width: 0; }
 .mobile-daily__slot :deep(.mobile-daily__card-name) { overflow-wrap: anywhere; }
+.mobile-daily__slot :deep(.habit-card-edit) { min-width: 44px; min-height: 44px; }
 .mobile-daily button:focus-visible, .mobile-daily :deep(button:focus-visible) { outline: 2px solid #435a1e; outline-offset: 2px; }
 </style>

@@ -1181,33 +1181,6 @@
   transform: scale(0.85) !important;
 }
 
-.mobile-daily__circle {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 2px solid rgba(15, 23, 42, 0.2);
-  background: transparent;
-  transition: all 0.2s ease;
-}
-
-.mobile-daily__card-check-btn:hover .mobile-daily__circle {
-  border-color: #0C110D;
-  background: rgba(217, 242, 122, 0.06);
-}
-
-.mobile-daily__checkmark {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: #D9F27A !important;
-  color: #0C110D !important;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: none !important;
-  animation: checkPop 0.22s cubic-bezier(0.16, 1, 0.3, 1) !important;
-}
-
 .mobile-daily__card-pts {
   display: inline-flex;
   align-items: baseline;

@@ -2,33 +2,14 @@
 import { ref, computed, nextTick, watch } from 'vue';
 import {
   X,
-  Plus,
+  Archive,
   Check,
   Trash2,
   Clock,
   Calendar,
-  Sparkles,
-  Award,
-  HelpCircle,
-  Sun,
-  Briefcase,
-  Moon,
-  Heart,
-  Activity,
-  Dumbbell,
-  Apple,
-  Coffee,
-  Bed,
-  Users,
-  Zap,
-  Book,
-  Shield,
-  Flame,
-  Target,
-  Compass,
-  Crown,
 } from 'lucide-vue-next';
 import { useCategoryTaxonomy } from '@/Composables/useCategoryTaxonomy';
+import { readHabitSchedule } from '@/lib/habitEditing';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -36,9 +17,12 @@ const props = defineProps({
   defaultSlot: { type: String, default: 'morning' },
   activeProtocolId: { type: String, default: 'default' },
   userId: { type: String, default: 'guest' },
+  saving: Boolean,
+  recovering: Boolean,
+  habitTiming: { type: Object, default: null },
 });
 
-const emit = defineEmits(['close', 'save', 'delete']);
+const emit = defineEmits(['close', 'save', 'archive', 'delete']);
 
 // Form Reactive State
 const name = ref('');
@@ -52,9 +36,21 @@ const scheduleType = ref('all'); // 'all' | 'weekdays' | 'weekends' | 'custom'
 const customDays = ref([1, 2, 3, 4, 5, 6, 7]); // 1=Mon .. 7=Sun
 const hint = ref('');
 const validationError = ref('');
+const invalidField = ref('');
+const confirmAction = ref('');
 const dialog = ref(null);
 const nameInput = ref(null);
 let returnFocus = null;
+let originalValues;
+
+function clearError() {
+  validationError.value = '';
+  invalidField.value = '';
+}
+
+function close() {
+  if (!props.saving) emit('close');
+}
 
 watch(() => props.isOpen, async (isOpen) => {
   if (isOpen) {
@@ -68,7 +64,8 @@ watch(() => props.isOpen, async (isOpen) => {
 });
 
 function keepTabInDialog(event) {
-  const controls = [...(dialog.value?.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)') || [])]
+  const controls = [...(dialog.value?.querySelectorAll('button, input, select, textarea, summary') || [])]
+    .filter(item => !item.matches(':disabled'))
     .filter((item) => item.getClientRects().length > 0);
   if (!controls.length) return;
   const end = event.shiftKey ? controls[0] : controls.at(-1);
@@ -99,33 +96,10 @@ const habitPresets = [
   { name: 'Movement Break Every 45 Minutes', slot: 'anytime', cat: 'fitness', pts: 1, timed: false, hint: 'Stand up, decompress spine, drink water' },
 ];
 
-const {
-  categories: dynamicTaxonomyCategories,
-  reloadCategories: reloadTaxonomyCategories,
-} = useCategoryTaxonomy(
+const { categories: categoryOptions, reloadCategories: reloadTaxonomyCategories } = useCategoryTaxonomy(
   () => props.activeProtocolId || 'default',
   () => props.userId || 'guest'
 );
-
-const ICON_MAP = {
-  Dumbbell, Apple, Briefcase, Heart, Bed, Activity,
-  Zap, Sun, Moon, Book, Shield, Flame, Sparkles,
-  Compass, Crown, Target, Coffee, Users
-};
-const resolveCategoryIconComponent = (iconName) => ICON_MAP[iconName] || Activity;
-
-const categoryOptions = computed(() => {
-  return dynamicTaxonomyCategories.value.map(c => ({
-    id: c.id,
-    label: c.label,
-    icon: resolveCategoryIconComponent(c.icon),
-    color: `cat-${c.id}`,
-    accentColor: c.accentColor || '#3b82f6',
-    defaultPoints: c.defaultPoints || 1
-  }));
-});
-
-const pointPresets = [1, 2, 3, 5];
 
 const dayOptions = [
   { id: 1, label: 'Mon' },
@@ -144,19 +118,11 @@ const toMinutes = (timeStr) => {
   return (h || 0) * 60 + (m || 0);
 };
 
-// Helper: minutes to HH:MM
-const fromMinutes = (mins) => {
-  const normalized = ((mins % 1440) + 1440) % 1440;
-  const h = String(Math.floor(normalized / 60)).padStart(2, '0');
-  const m = String(normalized % 60).padStart(2, '0');
-  return `${h}:${m}`;
-};
-
 // Duration Calculation
 const durationMinutes = computed(() => {
   if (!isTimed.value || !startTime.value || !endTime.value) return 0;
   let diff = toMinutes(endTime.value) - toMinutes(startTime.value);
-  if (diff <= 0) diff += 1440; // crosses midnight
+  if (diff < 0) diff += 1440; // crosses midnight
   return diff;
 });
 
@@ -178,13 +144,6 @@ const computedSlot = computed(() => {
   if (mins >= 18 * 60 + 30 && mins < 21 * 60 + 30) return 'evening'; // 18:30–21:30
   return 'evening';
 });
-
-// Set Quick Duration Shortcut
-const setDuration = (minsToAdd) => {
-  if (!startTime.value) startTime.value = '06:00';
-  const startMins = toMinutes(startTime.value);
-  endTime.value = fromMinutes(startMins + minsToAdd);
-};
 
 // Apply a preset
 const applyPreset = (preset) => {
@@ -219,53 +178,25 @@ watch(() => props.isOpen, (newVal) => {
     if (typeof reloadTaxonomyCategories === 'function') {
       reloadTaxonomyCategories();
     }
-    validationError.value = '';
+    clearError();
+    confirmAction.value = '';
+    timeSlot.value = props.habit?.timeSlot || props.defaultSlot || 'morning';
+    startTime.value = '06:00';
+    endTime.value = '06:30';
     if (props.habit) {
-      // Edit mode
-      name.value = props.habit.name || '';
+      const savedTiming = props.habit.isTimed === false ? null : props.habitTiming;
+      name.value = savedTiming ? (props.habit.name || '').replace(/^\d{2}:\d{2}\s+(?=\S)/, '') : props.habit.name || '';
       points.value = Number(props.habit.points) || 1;
       category.value = props.habit.category || 'fitness';
       hint.value = props.habit.hint || '';
-
-      if (props.habit.startTime && props.habit.endTime) {
-        isTimed.value = true;
-        startTime.value = props.habit.startTime;
-        endTime.value = props.habit.endTime;
-      } else {
-        // Try extracting time from title if present (e.g. "04:45 Spinal Mobility")
-        const match = (props.habit.name || '').match(/^(\d{2}:\d{2})/);
-        if (match) {
-          isTimed.value = true;
-          startTime.value = match[1];
-          endTime.value = fromMinutes(toMinutes(match[1]) + 30);
-        } else {
-          isTimed.value = false;
-          timeSlot.value = props.habit.timeSlot || 'morning';
-        }
+      isTimed.value = Boolean(savedTiming);
+      if (savedTiming) {
+        startTime.value = savedTiming.start.padStart(5, '0');
+        endTime.value = savedTiming.end.padStart(5, '0');
       }
-
-      if (props.habit.scheduleType) {
-        scheduleType.value = props.habit.scheduleType;
-        customDays.value = Array.isArray(props.habit.customDays) ? [...props.habit.customDays] : [1, 2, 3, 4, 5, 6, 7];
-      } else if (Array.isArray(props.habit.daysOfWeek) && props.habit.daysOfWeek.length > 0) {
-        const dows = props.habit.daysOfWeek;
-        if (dows.length === 7) {
-          scheduleType.value = 'all';
-          customDays.value = [1, 2, 3, 4, 5, 6, 7];
-        } else if (dows.length === 5 && [1, 2, 3, 4, 5].every(d => dows.includes(d))) {
-          scheduleType.value = 'weekdays';
-          customDays.value = [1, 2, 3, 4, 5];
-        } else if (dows.length === 2 && [0, 6].every(d => dows.includes(d))) {
-          scheduleType.value = 'weekends';
-          customDays.value = [6, 7];
-        } else {
-          scheduleType.value = 'custom';
-          customDays.value = dows.map(d => (d === 0 ? 7 : d)).sort((a, b) => a - b);
-        }
-      } else {
-        scheduleType.value = 'all';
-        customDays.value = [1, 2, 3, 4, 5, 6, 7];
-      }
+      const schedule = readHabitSchedule(props.habit);
+      scheduleType.value = schedule.type;
+      customDays.value = schedule.days;
     } else {
       // Add mode default
       name.value = '';
@@ -294,64 +225,79 @@ watch(() => props.isOpen, (newVal) => {
         category.value = 'fitness';
       }
     }
+    originalValues = formValues();
   }
 }, { immediate: true });
 
-// Form submission
-const handleSave = () => {
-  if (!name.value || !name.value.trim()) {
-    validationError.value = 'Please enter a habit title.';
-    return;
-  }
-
-  // Format habit name to include time prefix if habit is timed
-  let cleanName = name.value.trim();
-  if (isTimed.value && startTime.value) {
-    cleanName = cleanName.replace(/^\d{2}:\d{2}\s*/, '');
-    cleanName = `${startTime.value} ${cleanName}`;
-  }
-
-  // Compute normalized daysOfWeek (0=Sun, 1=Mon, ..., 6=Sat)
-  let daysOfWeek = [0, 1, 2, 3, 4, 5, 6];
-  if (scheduleType.value === 'weekdays') {
-    daysOfWeek = [1, 2, 3, 4, 5];
-  } else if (scheduleType.value === 'weekends') {
-    daysOfWeek = [0, 6];
-  } else if (scheduleType.value === 'custom') {
-    daysOfWeek = (customDays.value || []).map(d => (d === 7 ? 0 : d)).sort((a, b) => a - b);
-  }
-
-  const payload = {
-    id: props.habit ? props.habit.id : `c-${Date.now()}`,
-    name: cleanName,
-    points: Math.max(1, Number(points.value) || 1),
-    category: category.value,
-    isTimed: isTimed.value,
-    startTime: isTimed.value ? startTime.value : null,
-    endTime: isTimed.value ? endTime.value : null,
-    timeSlot: isTimed.value ? computedSlot.value : timeSlot.value,
-    scheduleType: scheduleType.value,
-    customDays: scheduleType.value === 'custom' ? customDays.value : null,
-    daysOfWeek,
-    hint: hint.value.trim(),
-    completed_days: props.habit ? (props.habit.completed_days || []) : [],
+function formValues() {
+  return {
+    name: name.value.trim(), points: Number(points.value), category: category.value, hint: hint.value.trim(),
+    timing: isTimed.value ? [true, startTime.value, endTime.value] : [false, timeSlot.value],
+    schedule: [scheduleType.value, ...(scheduleType.value === 'custom' ? customDays.value : [])],
   };
+}
 
-  emit('save', payload);
-  emit('close');
-};
+function invalid(field, message) {
+  invalidField.value = field;
+  validationError.value = message;
+  nextTick(() => dialog.value?.querySelector(`#habit-${field}`)?.focus());
+}
 
-const handleDelete = () => {
-  if (props.habit && props.habit.id) {
-    emit('delete', props.habit.id);
-    emit('close');
+function handleSave() {
+  if (props.saving || confirmAction.value) return;
+  const values = formValues();
+  const changed = field => !props.habit || JSON.stringify(values[field]) !== JSON.stringify(originalValues[field]);
+  if (!values.name) return invalid('name', 'Enter a habit name.');
+  if (changed('points') && (!Number.isInteger(values.points) || values.points < 1 || values.points > 100)) {
+    return invalid('points', 'Enter a whole number from 1 to 100.');
   }
-};
+  if (changed('timing') && isTimed.value) {
+    if (!startTime.value) return invalid('start', 'Choose a start time.');
+    if (!endTime.value || endTime.value === startTime.value) return invalid('end', 'Choose an end time that differs from the start.');
+  }
+  if (changed('schedule') && scheduleType.value === 'custom' && customDays.value.length === 0) {
+    return invalid('days', 'Choose at least one day.');
+  }
+
+  const payload = { id: props.habit?.id ?? `c-${crypto.randomUUID?.() || Date.now()}` };
+  for (const field of ['points', 'category', 'hint']) {
+    if (changed(field)) payload[field] = values[field];
+  }
+  if (changed('name') || changed('timing')) {
+    payload.name = values.name;
+    // Legacy schedules can be stored only in the name. Preserve their timing on rename.
+    if (isTimed.value && (changed('timing') || !props.habit?.startTime)) {
+      payload.startTime = startTime.value;
+      payload.endTime = endTime.value;
+    }
+  }
+  if (changed('timing')) {
+    payload.isTimed = isTimed.value;
+    payload.startTime = isTimed.value ? startTime.value : null;
+    payload.endTime = isTimed.value ? endTime.value : null;
+    payload.timeSlot = isTimed.value ? computedSlot.value : timeSlot.value;
+    payload.time = isTimed.value ? startTime.value : timeSlot.value;
+  }
+  if (changed('schedule')) {
+    const type = scheduleType.value;
+    const selected = type === 'custom' ? customDays.value : type === 'weekdays' ? [1, 2, 3, 4, 5] : type === 'weekends' ? [6, 7] : [1, 2, 3, 4, 5, 6, 7];
+    const days = selected.map(day => day % 7).sort((a, b) => a - b);
+    Object.assign(payload, { schedule: type, scheduleType: type, days, daysOfWeek: days, customDays: type === 'custom' ? [...selected] : null });
+  }
+  emit('save', payload);
+}
+
+function confirmHabitAction() {
+  if (props.saving || !props.habit) return;
+  if (confirmAction.value === 'delete') emit('delete', props.habit.id);
+  else emit('archive', { id: props.habit.id, archived: !props.habit.archived });
+}
 </script>
 
 <template>
-  <div v-if="isOpen" class="habit-modal-overlay" @click.self="emit('close')">
-    <div ref="dialog" class="habit-modal-card" role="dialog" aria-modal="true" aria-labelledby="habit-dialog-title" @keydown.tab="keepTabInDialog" @keydown.escape.stop.prevent="emit('close')">
+  <div v-if="isOpen" class="habit-modal-overlay" @click.self="close">
+    <form ref="dialog" class="habit-modal-card" role="dialog" aria-modal="true" aria-labelledby="habit-dialog-title"
+      novalidate @submit.prevent="handleSave" @keydown.tab="keepTabInDialog" @keydown.escape.stop.prevent="close">
       <!-- Modal Header -->
       <div class="habit-modal__header">
         <div class="habit-modal__header-left">
@@ -359,7 +305,7 @@ const handleDelete = () => {
             <h2 id="habit-dialog-title" class="habit-modal__title">{{ habit ? 'Edit habit' : 'Add a habit' }}</h2>
           </div>
         </div>
-        <button type="button" class="habit-modal__close-btn" @click="emit('close')" aria-label="Close habit form">
+        <button type="button" class="habit-modal__close-btn" :disabled="saving" @click="close" aria-label="Close habit form">
           <X class="icon-sm" />
         </button>
       </div>
@@ -373,6 +319,7 @@ const handleDelete = () => {
             :key="'preset-' + idx"
             type="button"
             class="habit-preset-chip"
+            :disabled="saving"
             @click="applyPreset(p)"
           >
             + {{ p.name.length > 22 ? p.name.slice(0, 22) + '…' : p.name }}
@@ -382,8 +329,10 @@ const handleDelete = () => {
 
       <!-- Modal Body Form -->
       <div class="habit-modal__body">
+        <fieldset class="habit-modal__fields" :disabled="saving" @input="clearError">
+        <p v-if="recovering" class="habit-modal__review-note">Review this draft before saving it to your current list.</p>
         <!-- Error Banner -->
-        <div v-if="validationError" id="habit-name-error" class="habit-modal__alert" role="alert">
+        <div v-if="validationError" id="habit-form-error" class="habit-modal__alert" role="alert">
           {{ validationError }}
         </div>
 
@@ -401,10 +350,8 @@ const handleDelete = () => {
             placeholder="e.g. Walk outside"
             maxlength="120"
             required
-            :aria-invalid="Boolean(validationError)"
-            :aria-describedby="validationError ? 'habit-name-error' : undefined"
-            @input="validationError = ''"
-            @keydown.enter.prevent="handleSave"
+            :aria-invalid="invalidField === 'name'"
+            :aria-describedby="invalidField === 'name' ? 'habit-form-error' : undefined"
           />
         </div>
 
@@ -421,7 +368,7 @@ const handleDelete = () => {
                 class="timing-toggle-btn"
                 :class="{ 'timing-toggle-btn--active': isTimed }"
                 :aria-pressed="isTimed"
-                @click="isTimed = true"
+                @click="isTimed = true; clearError()"
               >
                 At a set time
               </button>
@@ -430,7 +377,7 @@ const handleDelete = () => {
                 class="timing-toggle-btn"
                 :class="{ 'timing-toggle-btn--active': !isTimed }"
                 :aria-pressed="!isTimed"
-                @click="isTimed = false"
+                @click="isTimed = false; clearError()"
               >
                 Anytime
               </button>
@@ -441,11 +388,14 @@ const handleDelete = () => {
           <div v-if="isTimed" class="timed-pickers-card">
             <div class="timed-pickers-row">
               <div class="time-field-box">
-                <span class="time-field-caption">Start Time</span>
+                <label class="time-field-caption" for="habit-start">Start time</label>
                 <input
                   v-model="startTime"
+                  id="habit-start"
                   type="time"
                   class="time-native-input"
+                  :aria-invalid="invalidField === 'start'"
+                  :aria-describedby="invalidField === 'start' ? 'habit-form-error' : undefined"
                   required
                 />
               </div>
@@ -453,131 +403,33 @@ const handleDelete = () => {
               <span class="time-field-arrow">→</span>
 
               <div class="time-field-box">
-                <span class="time-field-caption">End Time</span>
+                <label class="time-field-caption" for="habit-end">End time</label>
                 <input
                   v-model="endTime"
+                  id="habit-end"
                   type="time"
                   class="time-native-input"
+                  :aria-invalid="invalidField === 'end'"
+                  :aria-describedby="invalidField === 'end' ? 'habit-form-error' : undefined"
                   required
                 />
               </div>
 
               <div class="time-duration-badge" v-if="durationMinutes > 0">
                 <span class="time-duration-val">{{ formattedDuration }}</span>
-                <span class="time-duration-sub">{{ computedSlot }} slot</span>
               </div>
             </div>
 
-            <!-- Quick Duration Shortcuts -->
-            <div class="quick-duration-row">
-              <span class="quick-duration-label">Quick Duration:</span>
-              <div class="quick-duration-chips">
-                <button type="button" class="duration-chip" @click="setDuration(15)">+15m</button>
-                <button type="button" class="duration-chip" @click="setDuration(30)">+30m</button>
-                <button type="button" class="duration-chip" @click="setDuration(45)">+45m</button>
-                <button type="button" class="duration-chip" @click="setDuration(60)">+60m</button>
-                <button type="button" class="duration-chip" @click="setDuration(90)">+90m</button>
-              </div>
-            </div>
           </div>
 
-          <!-- Flexible / Untimed: Slot Selector -->
-          <div v-else class="flexible-slots-card">
-            <div class="slot-radios-grid">
-              <button
-                type="button"
-                class="slot-radio-btn"
-                :class="{ 'slot-radio-btn--active': timeSlot === 'morning' }"
-                @click="timeSlot = 'morning'"
-              >
-                <Sun class="icon-xs" /> Morning
-              </button>
-              <button
-                type="button"
-                class="slot-radio-btn"
-                :class="{ 'slot-radio-btn--active': timeSlot === 'work' }"
-                @click="timeSlot = 'work'"
-              >
-                <Briefcase class="icon-xs" /> Work
-              </button>
-              <button
-                type="button"
-                class="slot-radio-btn"
-                :class="{ 'slot-radio-btn--active': timeSlot === 'evening' }"
-                @click="timeSlot = 'evening'"
-              >
-                <Moon class="icon-xs" /> Evening
-              </button>
-              <button
-                type="button"
-                class="slot-radio-btn"
-                :class="{ 'slot-radio-btn--active': timeSlot === 'anytime' }"
-                @click="timeSlot = 'anytime'"
-              >
-                <Activity class="icon-xs" /> Health / All-Day
-              </button>
-              <button
-                type="button"
-                class="slot-radio-btn"
-                :class="{ 'slot-radio-btn--active': timeSlot === 'weekly' }"
-                @click="timeSlot = 'weekly'"
-              >
-                <Calendar class="icon-xs" /> Weekly
-              </button>
-            </div>
-          </div>
         </div>
 
-        <!-- 3. Category & Points Row -->
-        <div class="habit-form-two-col">
-          <!-- Category -->
-          <div class="habit-form-group">
-            <label class="habit-form-label">Category</label>
-            <div class="category-select-grid">
-              <button
-                v-for="cat in categoryOptions"
-                :key="cat.id"
-                type="button"
-                class="category-option-btn"
-                :class="{ 'category-option-btn--active': category === cat.id }"
-                :style="category === cat.id ? { borderColor: cat.accentColor, boxShadow: '0 0 12px ' + cat.accentColor + '33' } : {}"
-                @click="category = cat.id; if (!props.habit) points = cat.defaultPoints"
-                :id="`habit-form-cat-${cat.id}`"
-              >
-                <component :is="cat.icon" class="icon-xs" :style="{ color: category === cat.id ? cat.accentColor : undefined }" />
-                <span>{{ cat.label }}</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Points Weight -->
-          <div class="habit-form-group">
-            <label class="habit-form-label">
-              <Award class="icon-xs" />
-              <span>Point Value</span>
-            </label>
-            <div class="points-preset-row">
-              <button
-                v-for="pt in pointPresets"
-                :key="'pt-' + pt"
-                type="button"
-                class="points-preset-btn"
-                :class="{ 'points-preset-btn--active': points === pt }"
-                @click="points = pt"
-              >
-                +{{ pt }} pt{{ pt > 1 ? 's' : '' }}
-              </button>
-              <div class="points-custom-box">
-                <input
-                  v-model.number="points"
-                  type="number"
-                  min="1"
-                  max="50"
-                  class="points-custom-input"
-                />
-              </div>
-            </div>
-          </div>
+        <div class="habit-form-group">
+          <label class="habit-form-label" for="habit-points">Points per check-in</label>
+          <input v-model.number="points" id="habit-points" type="number" min="1" max="100" step="1"
+            inputmode="numeric" class="habit-form-input habit-form-input--points"
+            :aria-invalid="invalidField === 'points'"
+            :aria-describedby="invalidField === 'points' ? 'habit-form-error' : undefined" />
         </div>
 
         <!-- 4. Frequency / Schedule Rules -->
@@ -591,7 +443,8 @@ const handleDelete = () => {
               type="button"
               class="schedule-pill"
               :class="{ 'schedule-pill--active': scheduleType === 'all' }"
-              @click="scheduleType = 'all'"
+              :aria-pressed="scheduleType === 'all'"
+              @click="scheduleType = 'all'; clearError()"
             >
               Every day
             </button>
@@ -599,7 +452,8 @@ const handleDelete = () => {
               type="button"
               class="schedule-pill"
               :class="{ 'schedule-pill--active': scheduleType === 'weekdays' }"
-              @click="scheduleType = 'weekdays'"
+              :aria-pressed="scheduleType === 'weekdays'"
+              @click="scheduleType = 'weekdays'; clearError()"
             >
               Weekdays (Mon–Fri)
             </button>
@@ -607,7 +461,8 @@ const handleDelete = () => {
               type="button"
               class="schedule-pill"
               :class="{ 'schedule-pill--active': scheduleType === 'weekends' }"
-              @click="scheduleType = 'weekends'"
+              :aria-pressed="scheduleType === 'weekends'"
+              @click="scheduleType = 'weekends'; clearError()"
             >
               Weekends (Sat–Sun)
             </button>
@@ -615,14 +470,15 @@ const handleDelete = () => {
               type="button"
               class="schedule-pill"
               :class="{ 'schedule-pill--active': scheduleType === 'custom' }"
-              @click="scheduleType = 'custom'"
+              :aria-pressed="scheduleType === 'custom'"
+              @click="scheduleType = 'custom'; clearError()"
             >
               Custom days
             </button>
           </div>
 
           <!-- Custom Days Selector -->
-          <div v-if="scheduleType === 'custom'" class="custom-days-selector">
+          <div v-if="scheduleType === 'custom'" id="habit-days" tabindex="-1" class="custom-days-selector">
             <button
               v-for="day in dayOptions"
               :key="'cday-' + day.id"
@@ -630,55 +486,73 @@ const handleDelete = () => {
               class="custom-day-btn"
               :class="{ 'custom-day-btn--active': customDays.includes(day.id) }"
               :aria-pressed="customDays.includes(day.id)"
-              @click="toggleCustomDay(day.id)"
+              @click="toggleCustomDay(day.id); clearError()"
             >
               {{ day.label }}
             </button>
           </div>
         </div>
 
-        <!-- 5. Coaching Protocol / Hint (Optional) -->
-        <div class="habit-form-group">
-          <label class="habit-form-label">
-            <HelpCircle class="icon-xs" />
-            <span>Helpful cue <small>(optional)</small></span>
-          </label>
-          <input
-            v-model="hint"
-            type="text"
-            class="habit-form-input habit-form-input--hint"
-            placeholder="e.g. Keep water bottle by bed, start with 3 rounds of deep breathing"
-            maxlength="180"
-          />
-        </div>
+        <details class="habit-form-options">
+          <summary>More options</summary>
+          <div class="habit-form-group">
+            <label class="habit-form-label" for="habit-category">Category</label>
+            <select id="habit-category" v-model="category" class="habit-form-input"
+              @change="!habit && (points = categoryOptions.find(option => option.id === category)?.defaultPoints || 1)">
+              <option v-if="!categoryOptions.some(option => option.id === category)" :value="category">{{ category }}</option>
+              <option v-for="option in categoryOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
+            </select>
+          </div>
+          <div v-if="!isTimed" class="habit-form-group">
+            <label class="habit-form-label" for="habit-slot">Group in Habits</label>
+            <select id="habit-slot" v-model="timeSlot" class="habit-form-input">
+              <option value="morning">Morning</option>
+              <option value="work">Work</option>
+              <option value="evening">Evening</option>
+              <option value="anytime">Anytime</option>
+              <option value="weekly">Weekly</option>
+            </select>
+          </div>
+          <div class="habit-form-group">
+            <label class="habit-form-label" for="habit-cue">Helpful cue <small>(optional)</small></label>
+            <input id="habit-cue" v-model="hint" type="text" class="habit-form-input" maxlength="180" />
+          </div>
+          <div v-if="habit && !confirmAction" class="habit-form-options__actions">
+            <button type="button" class="btn btn--secondary" @click="confirmAction = 'archive'">
+              <Archive class="icon-sm" aria-hidden="true" /> {{ habit.archived ? 'Restore habit' : 'Archive habit' }}
+            </button>
+            <button type="button" class="btn btn--ghost btn-habit-delete" @click="confirmAction = 'delete'">
+              <Trash2 class="icon-sm" aria-hidden="true" /> Delete habit
+            </button>
+          </div>
+          <div v-if="confirmAction" class="habit-form-options__confirm">
+            <p v-if="confirmAction === 'delete'">Delete this habit from your list? Past check-ins and earned points stay in your account. To pause it, choose Archive.</p>
+            <p v-else>{{ habit.archived ? 'Restore this habit to your schedule?' : 'Hide this habit from your schedule? You can restore it in Manage list.' }}</p>
+            <div class="habit-form-options__actions">
+              <button type="button" class="btn btn--secondary" @click="confirmAction = ''">Go back</button>
+              <button type="button" class="btn" :class="confirmAction === 'delete' ? 'btn-habit-delete' : 'btn--primary-action'"
+                @click="confirmHabitAction">
+                {{ confirmAction === 'delete' ? 'Confirm deletion' : habit.archived ? 'Restore habit' : 'Confirm archive' }}
+              </button>
+            </div>
+          </div>
+        </details>
+        </fieldset>
       </div>
 
       <!-- Modal Footer Actions -->
       <div class="habit-modal__footer">
-        <div class="habit-modal__footer-left">
-          <button
-            v-if="habit"
-            type="button"
-            class="btn-habit-delete"
-            @click="handleDelete"
-            title="Delete this habit"
-          >
-            <Trash2 class="icon-xs" />
-            <span>Delete</span>
-          </button>
-        </div>
-
         <div class="habit-modal__footer-right">
-          <button type="button" class="btn btn--secondary" @click="emit('close')">
+          <button type="button" class="btn btn--secondary" :disabled="saving" @click="close">
             Cancel
           </button>
-          <button type="button" class="btn btn--primary-action" @click="handleSave">
+          <button type="submit" class="btn btn--primary-action" :disabled="saving || Boolean(confirmAction)">
             <Check class="icon-sm" />
-            <span>{{ habit ? 'Save changes' : 'Create habit' }}</span>
+            <span>{{ saving ? 'Saving…' : habit ? 'Save changes' : 'Create habit' }}</span>
           </button>
         </div>
       </div>
-    </div>
+    </form>
   </div>
 </template>
 
@@ -831,9 +705,6 @@ const handleDelete = () => {
   min-height: 0;
   padding: 1.25rem 1.5rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 1.15rem;
   background: #ffffff;
 }
 
@@ -1284,12 +1155,19 @@ const handleDelete = () => {
   border-color: #ef4444;
   color: #b91c1c;
 }
-.habit-modal-card :is(button, input, select):focus-visible {
+.habit-modal-card :is(button, input, select, summary):focus-visible {
   outline: 2px solid #435a1e;
   outline-offset: 2px;
 }
 .habit-modal__close-btn, .habit-modal__footer button { min-height: 44px; }
-.habit-modal__footer { background: #f7f8f2; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+.habit-modal__footer { flex-shrink: 0; justify-content: flex-end; background: #f7f8f2; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+.habit-modal__fields { display: flex; flex-direction: column; gap: 1rem; min-inline-size: 0; padding: 0; margin: 0; border: 0; }
+.habit-modal__review-note { margin: 0 0 12px; color: #50594b; }
+.habit-form-input--points { max-width: 8rem; }
+.habit-form-options summary { display: list-item; align-content: center; min-height: 44px; cursor: pointer; }
+.habit-form-options__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.habit-form-options__actions button { min-height: 44px; }
+.habit-form-options__confirm { padding: 12px; border: 1px solid #e0e4d7; border-radius: 12px; }
 @media (max-width: 520px) {
   .habit-modal-overlay { align-items: end; padding: 0; }
   .habit-modal-card { max-height: min(92dvh, 100%); border-radius: 18px 18px 0 0; }

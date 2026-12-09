@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
-import { ArrowRight, Bell, Check, ChevronDown, Clock3, Plus } from 'lucide-vue-next';
+import { ArrowRight, Bell, ChevronDown, Clock3, Plus } from 'lucide-vue-next';
+import CheckInIndicator from './CheckInIndicator.vue';
 
 const props = defineProps({
   checklist: { type: Object, required: true },
@@ -13,7 +14,7 @@ const props = defineProps({
   habitStart: { type: Function, required: true },
 });
 
-const emit = defineEmits(['toggle', 'add', 'schedule', 'reminder']);
+const emit = defineEmits(['toggle', 'add', 'schedule']);
 const surface = ref(null);
 const keptOpen = ref(false);
 const householdOpen = ref(false);
@@ -103,17 +104,16 @@ watch(groups, async () => {
             <button
               type="button"
               class="today-plan__habit"
-              :class="{ 'is-next': checklist.nextHabitId === habit.id, 'is-kept': status === 'kept' }"
+              :class="{ 'is-next': checklist.nextHabitId === habit.id }"
               :aria-pressed="status === 'kept'"
               :aria-disabled="isWaiting(status) ? 'true' : undefined"
               :data-today-open-check-in="!isWaiting(status) && group.id === 'remaining' ? '' : undefined"
               data-today-check-in
               @click="!isWaiting(status) && emit('toggle', habit)"
             >
-              <span class="today-plan__check" aria-hidden="true">
-                <Check v-if="status === 'kept'" :size="17" :stroke-width="2.5" />
-                <Clock3 v-else-if="isWaiting(status)" :size="15" />
-              </span>
+              <CheckInIndicator :kept="status === 'kept'">
+                <Clock3 v-if="isWaiting(status)" :size="15" />
+              </CheckInIndicator>
               <span class="today-plan__habit-copy">
                 <span class="today-plan__habit-name">{{ displayHabitName(habit) }}</span>
                 <span v-if="statusLabel[status]" class="today-plan__habit-note">{{ statusLabel[status] }}</span>
@@ -129,16 +129,17 @@ watch(groups, async () => {
     </template>
 
     <footer v-if="!loading && (reminder || partnerStatus)" class="today-plan__details">
-      <button v-if="reminder" type="button" class="today-plan__link" @click="emit('reminder')">
+      <p v-if="reminder" class="today-plan__reminder">
         <Bell :size="16" aria-hidden="true" /> {{ reminder }}
-      </button>
+      </p>
       <details
         v-if="partnerStatus"
         class="today-plan__household"
         @toggle="householdOpen = $event.currentTarget.open"
       >
-        <summary class="today-plan__link">
-          Partner · {{ partnerStatus }} <ChevronDown :size="16" aria-hidden="true" />
+        <summary class="today-plan__link today-plan__partner-toggle">
+          <span>Partner · {{ partnerStatus }}</span>
+          <ChevronDown :size="16" aria-hidden="true" />
         </summary>
         <slot v-if="householdOpen" name="partner" />
       </details>
@@ -246,18 +247,6 @@ watch(groups, async () => {
 .today-plan__habit:hover:not([aria-disabled='true']) { border-color: #7d9156; }
 .today-plan__habit[aria-disabled='true'] { cursor: default; }
 
-.today-plan__check {
-  display: grid;
-  flex: 0 0 1.65rem;
-  height: 1.65rem;
-  place-items: center;
-  border: 1px solid #87927a;
-  border-radius: 0.45rem;
-  color: #344325;
-  background: #fff;
-}
-
-.today-plan__habit.is-kept .today-plan__check { border-color: #b4cc59; background: var(--today-lime); }
 .today-plan__habit-copy { display: grid; flex: 1 1 auto; min-width: 0; gap: 0.15rem; }
 .today-plan__habit-name { font-weight: 650; overflow-wrap: anywhere; }
 .today-plan__habit-note, .today-plan__next { font-size: 0.8125rem; }
@@ -300,8 +289,20 @@ watch(groups, async () => {
   font-weight: 750;
 }
 .today-plan__primary:hover { background: #cfe66e; }
-.today-plan__details { display: flex; flex-wrap: wrap; gap: 0 1.15rem; margin-top: 1.35rem; border-top: 1px solid var(--today-line); }
-.today-plan__household[open] { flex-basis: 100%; }
+.today-plan__details { display: grid; margin-top: 1.35rem; border-top: 1px solid var(--today-line); }
+.today-plan__reminder {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  padding-block: 0.35rem;
+  color: var(--today-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.today-plan__partner-toggle { display: flex; justify-content: space-between; }
+.today-plan__partner-toggle span { overflow-wrap: anywhere; }
+.today-plan__details svg { flex: none; }
 .today-plan__household summary::-webkit-details-marker { display: none; }
 .today-plan__household[open] summary svg { transform: rotate(180deg); }
 .today-plan button:focus-visible,

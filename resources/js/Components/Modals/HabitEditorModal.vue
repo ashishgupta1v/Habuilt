@@ -1,173 +1,123 @@
 <script setup>
-import {
-  ArrowUp,
-  ArrowDown,
-  Trash2,
-  RotateCcw,
-  Archive,
-  Plus,
-  AlertCircle,
-  Check,
-} from 'lucide-vue-next';
+import { onMounted, ref } from 'vue';
+import { ArrowDown, ArrowUp } from 'lucide-vue-next';
 
-const props = defineProps({
+defineProps({
   habitsDraft: { type: Array, default: () => [] },
-  draftHasErrors: { type: Boolean, default: false },
-  habitSaveStatus: { type: String, default: 'idle' },
-  missingDefaultHabits: { type: Array, default: () => [] },
+  saving: Boolean,
+  changed: Boolean,
+  recovering: Boolean,
+  starterHabits: { type: Array, default: () => [] },
+  showStarterOptions: Boolean,
 });
 
-const emit = defineEmits([
-  'move-draft-habit',
-  'remove-draft-habit',
-  'toggle-archive',
-  'add-draft-habit',
-  'restore-defaults',
-  'restore-single-default',
-  'cancel',
-  'save',
-  'habit-swipe-start',
-  'habit-swipe-end',
-]);
+const emit = defineEmits(['move-draft-habit', 'toggle-archive', 'add-starters', 'replace-with-starters', 'cancel', 'save']);
+const heading = ref(null);
+const confirmReplace = ref(false);
+onMounted(() => heading.value?.focus());
 </script>
 
 <template>
-  <div class="habits-editor">
-    <p class="habits-editor__hint">
-      Edit habit names and assign point values. Use arrow buttons to reorder by priority.
-      Changes are saved securely to your account.
-    </p>
+  <section class="manage-list" aria-labelledby="manage-list-heading">
+    <h1 id="manage-list-heading" ref="heading" tabindex="-1">Manage list</h1>
+    <p v-if="recovering">Review your draft against the current list before saving.</p>
+    <p v-else>Reorder or archive habits. Changes apply when you save.</p>
 
-    <div class="habits-editor__list">
-      <div
-        v-for="(habit, index) in habitsDraft"
-        :key="habit.id"
-        class="habits-editor__row"
-        :class="{ 'habits-editor__row--archived': habit.archived }"
-        @touchstart.passive="emit('habit-swipe-start', index, $event)"
-        @touchend.passive="emit('habit-swipe-end', index, $event)"
-      >
-        <span class="habits-editor__num">{{ index + 1 }}</span>
-        <div class="habits-editor__move" aria-label="Reorder habit">
-          <button
-            class="habits-editor__move-btn"
-            :disabled="index === 0"
-            @click="emit('move-draft-habit', index, index - 1)"
-            title="Move up"
-            type="button"
-          >
-            <ArrowUp class="icon-xs" />
+    <ul class="manage-list__rows">
+      <li v-for="(habit, index) in habitsDraft" :key="habit.id" class="manage-list__row">
+        <div class="manage-list__name">
+          <strong>{{ habit.name }}</strong>
+          <small v-if="habit.archived">Archived</small>
+        </div>
+        <div class="manage-list__actions">
+          <button type="button" class="btn btn--ghost" :aria-label="`Move ${habit.name} up`"
+            :disabled="saving || index === 0" @click="emit('move-draft-habit', index, index - 1)">
+            <ArrowUp class="icon-sm" aria-hidden="true" />
           </button>
-          <button
-            class="habits-editor__move-btn"
-            :disabled="index === habitsDraft.length - 1"
-            @click="emit('move-draft-habit', index, index + 1)"
-            title="Move down"
-            type="button"
-          >
-            <ArrowDown class="icon-xs" />
+          <button type="button" class="btn btn--ghost" :aria-label="`Move ${habit.name} down`"
+            :disabled="saving || index === habitsDraft.length - 1" @click="emit('move-draft-habit', index, index + 1)">
+            <ArrowDown class="icon-sm" aria-hidden="true" />
+          </button>
+          <button type="button" class="btn btn--ghost manage-list__archive" :aria-label="`${habit.archived ? 'Restore' : 'Archive'} ${habit.name}`"
+            :disabled="saving" @click="emit('toggle-archive', habit)">
+            {{ habit.archived ? 'Restore' : 'Archive' }}
           </button>
         </div>
+      </li>
+    </ul>
+    <p v-if="habitsDraft.length === 0">Your draft list is empty.</p>
 
-        <input
-          v-model="habit.name"
-          type="text"
-          class="habits-editor__name-input"
-          :class="{ 'habits-editor__input--error': !habit.name.trim() }"
-          placeholder="Habit name (e.g. 05:00 Alarm — Out of Bed)"
-          maxlength="100"
-          :disabled="habit.archived"
-        />
-
-        <div class="habits-editor__row-meta">
-          <label class="habits-editor__pts-label" title="Points earned when completed">
-            <input
-              v-model.number="habit.points"
-              type="number"
-              min="1"
-              max="100"
-              class="habits-editor__pts-input"
-              :disabled="habit.archived"
-            />
-            <span class="habits-editor__pts-unit">pts</span>
-          </label>
-
-          <div class="habits-editor__row-actions">
-            <button
-              class="habits-editor__archive-btn"
-              :class="{ 'habits-editor__archive-btn--active': habit.archived }"
-              @click="emit('toggle-archive', habit)"
-              :title="habit.archived ? 'Restore habit to active checklist' : 'Archive habit (hide from daily checklist)'"
-              type="button"
-            >
-              <RotateCcw v-if="habit.archived" class="icon-xs" />
-              <Archive v-else class="icon-xs" />
+    <details class="manage-list__starters" :open="showStarterOptions || undefined">
+      <summary>Starter habits</summary>
+      <div class="manage-list__actions">
+        <button type="button" class="btn btn--secondary" :disabled="saving || !starterHabits.length" @click="emit('add-starters')">
+          Add starter habits
+        </button>
+        <button v-if="habitsDraft.length && !confirmReplace" type="button" class="btn btn--ghost" :disabled="saving" @click="confirmReplace = true">
+          Replace list
+        </button>
+      </div>
+      <details v-if="starterHabits.length && !confirmReplace" class="manage-list__individual">
+        <summary>Choose individual starter habits</summary>
+        <ul class="manage-list__rows">
+          <li v-for="habit in starterHabits" :key="habit.id">
+            <button type="button" class="btn btn--ghost" :disabled="saving" @click="emit('add-starters', habit.id)">
+              Add {{ habit.name }}
             </button>
-
-            <button
-              class="habits-editor__delete-btn"
-              @click="emit('remove-draft-habit', index)"
-              title="Delete habit"
-              type="button"
-              aria-label="Delete habit"
-            >
-              <Trash2 class="icon-xs" />
-            </button>
-          </div>
+          </li>
+        </ul>
+      </details>
+      <div v-if="confirmReplace">
+        <p>Saving this replacement removes your current habits from the list. Past check-ins and earned points stay in your account.</p>
+        <div class="manage-list__actions">
+          <button type="button" class="btn btn--secondary" :disabled="saving" @click="confirmReplace = false">Keep list</button>
+          <button type="button" class="btn btn--secondary" :disabled="saving"
+            @click="emit('replace-with-starters'); confirmReplace = false">Replace draft with starters</button>
         </div>
       </div>
-    </div>
+    </details>
 
-    <!-- Missing Default Habits restore panel -->
-    <div v-if="missingDefaultHabits.length > 0" class="habits-editor__restore-panel">
-      <span class="habits-editor__restore-label">
-        <RotateCcw class="icon-xs" /> Available Default Habits ({{ missingDefaultHabits.length }} not in your list):
-      </span>
-      <div class="habits-editor__restore-chips">
-        <button
-          v-for="dh in missingDefaultHabits"
-          :key="'restore-' + dh.id"
-          class="habits-editor__restore-chip"
-          @click="emit('restore-single-default', dh)"
-          type="button"
-          :title="`Add '${dh.name}' back (+${dh.points} pts)`"
-        >
-          <Plus class="icon-xs" /> {{ dh.name }}
-        </button>
-      </div>
-    </div>
-
-    <!-- Error message banner -->
-    <div v-if="draftHasErrors" class="habits-editor__error">
-      <AlertCircle class="icon-xs" /> All habits must have a name.
-    </div>
-
-    <!-- Actions toolbar -->
-    <div class="habits-editor__actions">
-      <div class="habits-editor__actions-left">
-        <button id="habit-editor-btn-add" class="btn btn--secondary" @click="emit('add-draft-habit')" type="button">
-          <Plus class="icon-sm" />
-          <span>Add Habit</span>
-        </button>
-        <button id="habit-editor-btn-restore" class="btn btn--secondary" @click="emit('restore-defaults')" type="button">
-          <RotateCcw class="icon-sm" />
-          <span>Restore All Defaults</span>
-        </button>
-      </div>
-
-      <div class="habits-editor__actions-right">
-        <button id="habit-editor-btn-cancel" class="btn btn--secondary" @click="emit('cancel')" type="button">Cancel</button>
-        <button
-          id="habit-editor-btn-save"
-          class="btn btn--primary-action"
-          :disabled="draftHasErrors || habitSaveStatus === 'saving'"
-          @click="emit('save')"
-          type="button"
-        >
-          <Check class="icon-sm" />
-          <span>{{ habitSaveStatus === 'saving' ? 'Saving...' : 'Save Habits' }}</span>
-        </button>
-      </div>
-    </div>
-  </div>
+    <footer class="manage-list__actions manage-list__footer">
+      <button type="button" class="btn btn--secondary" :disabled="saving" @click="emit('cancel')">Cancel</button>
+      <button type="button" class="btn btn--primary-action" :disabled="saving || confirmReplace || (!changed && !recovering)" @click="emit('save')">
+        {{ saving ? 'Saving…' : 'Save list' }}
+      </button>
+    </footer>
+  </section>
 </template>
+
+<style scoped>
+.manage-list { display: grid; gap: 12px; max-width: 46rem; margin: 0 auto; }
+.manage-list h1 {
+  margin: 0;
+  font: 800 clamp(1.85rem, 6vw, 2.65rem)/1.1 var(--font-display, Urbanist, sans-serif);
+  letter-spacing: -.035em;
+}
+.manage-list p { margin: 0; }
+.manage-list p { color: #50594b; }
+.manage-list__rows { padding: 0; margin: 0; list-style: none; }
+.manage-list__row { display: flex; align-items: center; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid #e0e4d7; }
+.manage-list__name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.manage-list__name small { display: block; color: #50594b; }
+.manage-list__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.manage-list__actions .btn { min-width: 44px; min-height: 44px; margin: 0; }
+.manage-list__row .manage-list__actions { flex: none; gap: 2px; }
+.manage-list__actions .manage-list__archive { min-width: 72px; padding-inline: 8px; }
+.manage-list__starters summary { display: list-item; align-content: center; min-height: 44px; cursor: pointer; }
+.manage-list__starters p { margin-block: 8px; }
+.manage-list__individual button { min-height: 44px; text-align: left; }
+.manage-list__footer {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  justify-content: flex-end;
+  padding-block: 8px;
+  border-top: 1px solid #e0e4d7;
+  background: #f6f7ef;
+}
+.manage-list :is(button, summary) { scroll-margin-block-end: 70px; }
+@media (max-width: 767px) {
+  .manage-list__footer { bottom: calc(67px + env(safe-area-inset-bottom, 0px)); }
+  .manage-list :is(button, summary) { scroll-margin-block-end: calc(137px + env(safe-area-inset-bottom, 0px)); }
+}
+</style>

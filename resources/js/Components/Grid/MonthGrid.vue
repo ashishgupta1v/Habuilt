@@ -1,5 +1,5 @@
 <script setup>
-import { Clock } from 'lucide-vue-next';
+import { Clock, Edit2 } from 'lucide-vue-next';
 
 const props = defineProps({
   visibleHabits: { type: Array, default: () => [] },
@@ -22,7 +22,7 @@ const props = defineProps({
   isHabitScheduledForDay: { type: Function, default: () => true },
 });
 
-const emit = defineEmits(['toggle-cell']);
+const emit = defineEmits(['toggle-cell', 'edit-habit']);
 
 import { gsap } from 'gsap';
 
@@ -72,12 +72,16 @@ const onCellClick = (habit, day, e) => {
               'habit-grid__name--up-next': isCurrentMonth && isHabitUpNext(habit)
             }"
           >
-            <span
-              class="habit-grid__name-text"
-              :title="habit.hint ? (habit.name + '\n\n💡 Instructions:\n' + habit.hint) : habit.name"
+            <button
+              type="button"
+              class="habit-grid__edit"
+              :aria-label="'Edit habit: ' + habit.name"
+              :title="habit.hint || 'Edit habit'"
+              @click="emit('edit-habit', habit)"
             >
-              {{ habit.name }}
-            </span>
+              <span class="habit-grid__name-text">{{ habit.name }}</span>
+              <Edit2 class="icon-xs" aria-hidden="true" />
+            </button>
             <span v-if="habit.scheduleLabel" class="habit-grid__schedule-pill">
               {{ habit.scheduleLabel }}
             </span>
@@ -146,3 +150,20 @@ const onCellClick = (habit, day, e) => {
     </table>
   </div>
 </template>
+
+<style scoped>
+.habit-grid__edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 44px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.habit-grid__edit:hover .habit-grid__name-text { text-decoration: underline; }
+</style>

@@ -61,6 +61,39 @@ final class SavedHabitListTest extends TestCase
         )');
     }
 
+    public function test_two_devices_cannot_save_against_the_same_settings_version_in_one_second(): void
+    {
+        $this->freezeTime();
+        $userId = 'two-device-editor';
+        $originalVersion = now()->toDateTimeString();
+        DB::table('user_settings')->insert([
+            'user_id' => $userId,
+            'custom_habits' => '[{"id":"walk","name":"Walk","points":4}]',
+            'weekly_reviews' => '{"listSaved":true}',
+            'updated_at' => $originalVersion,
+        ]);
+        $this->withToken($this->createMockJwt($userId));
+
+        $first = $this->postJson('/api/user-settings', [
+            'custom_habits' => [['id' => 'walk', 'name' => 'Park walk', 'points' => 4]],
+            'expected_updated_at' => $originalVersion,
+        ])->assertOk();
+
+        $second = $this->postJson('/api/user-settings', [
+            'custom_habits' => [['id' => 'walk', 'name' => 'Walk', 'points' => 6]],
+            'expected_updated_at' => $originalVersion,
+        ])->assertConflict();
+        $second->assertJsonPath('custom_habits.0.name', 'Park walk');
+        $this->assertNotSame($originalVersion, $first->json('updated_at'));
+        $this->assertSame($first->json('updated_at'), $second->json('updated_at'));
+
+        $this->postJson('/api/user-settings', [
+            'custom_habits' => [['id' => 'walk', 'name' => 'Park walk', 'points' => 6]],
+            'expected_updated_at' => $second->json('updated_at'),
+        ])->assertOk();
+        $this->getJson('/api/user-settings')->assertJsonPath('custom_habits.0.points', 6);
+    }
+
     public function test_saved_habit_list_and_personal_review_round_trip(): void
     {
         $userId = 'usr_habits_'.uniqid();
