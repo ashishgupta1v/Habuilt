@@ -6,10 +6,25 @@ import {
   droppedRetryMessage,
   listIsSaved,
   personalReview,
+  rebasePersonalReview,
   retryShouldDrop,
+  samePersonalReview,
   settingsColumns,
   unmarkedEmptyList,
 } from '../../resources/js/lib/savedHabitList.js';
+
+test('review comparisons ignore empty defaults and keep independently saved notes when rebasing', () => {
+  const base = personalReview({ reflections: { wins: 'Earlier note', misses: '' } });
+  const latest = personalReview({ reflections: { nextWeekFocus: 'Take a short walk', wins: 'Earlier note' } });
+  const draft = personalReview({ reflections: { wins: '', misses: '' } });
+
+  assert.equal(samePersonalReview(base, { reflections: { wins: 'Earlier note' } }), true);
+  assert.equal(samePersonalReview(base, latest), false);
+  assert.deepEqual(rebasePersonalReview(base, draft, latest).reflections, {
+    nextWeekFocus: 'Take a short walk',
+    wins: '',
+  });
+});
 
 test('settings post keeps the habit definition and drops kept days', () => {
   const body = settingsColumns(

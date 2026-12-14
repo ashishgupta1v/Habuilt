@@ -12,28 +12,108 @@ on:
         required: false
         type: string
 
+permissions:
+  contents: read
+
 jobs:
+  browser:
+    name: JavaScript and browser checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: node --test tests/js/*.test.js tests/js/*.test.mjs
+      - run: npm run build
+      - run: python -m pip install playwright==1.60.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser/today.py
+
+  backend:
+    name: Laravel and PostgreSQL checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: habuilt_ci
+          POSTGRES_USER: habuilt_ci
+          POSTGRES_PASSWORD: habuilt-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U habuilt_ci -d habuilt_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      APP_ENV: testing
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: habuilt_ci
+      DB_USERNAME: habuilt_ci
+      DB_PASSWORD: habuilt-ci-only
+      DB_SSLMODE: disable
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      SUPABASE_JWT_SECRET: habuilt-test-only-jwt-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_pgsql, pdo_sqlite
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: composer audit --locked --no-interaction
+      - run: php vendor/bin/phpunit
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+      - name: Migrate PostgreSQL and check concurrent requests
+        env:
+          DB_CONNECTION: pgsql
+        run: |
+          export APP_KEY="$(php artisan key:generate --show)"
+          php artisan migrate --force --no-interaction
+          python3 tests/postgres_check_in.py
+
   deploy:
     name: Deploy to Hostinger KVM 2 VPS
     runs-on: ubuntu-latest
+    needs: [browser, backend]
+    concurrency:
+      group: habuilt-kvm-production
 
     steps:
       - name: Trigger Remote Deployment via SSH
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          HABUILT_DEPLOY_BRANCH: ${{ github.ref_name }}
+          HABUILT_DEPLOY_SHA: ${{ github.sha }}
+          HABUILT_DEPLOY_SENTRY: ${{ secrets.SENTRY_DSN || inputs.sentry_dsn || '' }}
         with:
           host: ${{ secrets.HOSTINGER_KVM_IP || '187.127.166.15' }}
           username: habuilt-deploy
           key: ${{ secrets.HOSTINGER_KVM_SSH_KEY }}
           port: ${{ secrets.HOSTINGER_KVM_PORT || 22 }}
+          envs: HABUILT_DEPLOY_BRANCH,HABUILT_DEPLOY_SHA,HABUILT_DEPLOY_SENTRY
           script: |
+            set -e
             if [ ! -d /var/www/Habuilt ]; then
-              git clone -b ${{ github.ref_name }} https://github.com/ashishgupta1v/Habuilt.git /var/www/Habuilt
+              git clone -b "$HABUILT_DEPLOY_BRANCH" https://github.com/ashishgupta1v/Habuilt.git /var/www/Habuilt
             fi
             cd /var/www/Habuilt
-            git reset --hard HEAD
-            git clean -fd
-            git fetch origin ${{ github.ref_name }}
-            git checkout -B ${{ github.ref_name }} origin/${{ github.ref_name }}
-            git reset --hard origin/${{ github.ref_name }}
-            chmod +x /var/www/Habuilt/deploy/deploy.sh
-            /var/www/Habuilt/deploy/deploy.sh ${{ github.ref_name }} "${{ secrets.SENTRY_DSN || inputs.sentry_dsn || '' }}"
+            git fetch origin "+refs/heads/$HABUILT_DEPLOY_BRANCH:refs/remotes/origin/$HABUILT_DEPLOY_BRANCH"
+            git merge-base --is-ancestor "$HABUILT_DEPLOY_SHA" "origin/$HABUILT_DEPLOY_BRANCH"
+            git checkout --force --detach "$HABUILT_DEPLOY_SHA"
+            bash deploy/deploy.sh "$HABUILT_DEPLOY_BRANCH" "$HABUILT_DEPLOY_SENTRY" "$HABUILT_DEPLOY_SHA"

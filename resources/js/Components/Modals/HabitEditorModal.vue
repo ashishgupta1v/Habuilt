@@ -117,7 +117,7 @@ onMounted(() => heading.value?.focus());
 }
 .manage-list :is(button, summary) { scroll-margin-block-end: 70px; }
 @media (max-width: 767px) {
-  .manage-list__footer { bottom: calc(67px + env(safe-area-inset-bottom, 0px)); }
-  .manage-list :is(button, summary) { scroll-margin-block-end: calc(137px + env(safe-area-inset-bottom, 0px)); }
+  .manage-list__footer { bottom: calc(var(--calm-tab-offset) - 5px); }
+  .manage-list :is(button, summary) { scroll-margin-block-end: calc(65px + var(--calm-tab-offset)); }
 }
 </style>

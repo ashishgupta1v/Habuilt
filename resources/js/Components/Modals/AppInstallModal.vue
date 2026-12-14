@@ -1,468 +1,183 @@
 <script setup>
-import { ref, onMounted } from 'vue';
-import {
-  Monitor,
-  Smartphone,
-  Download,
-  Bell,
-  BellRing,
-  QrCode,
-  Sparkles,
-  Zap,
-  CheckCircle2,
-  ExternalLink,
-  Copy,
-  Check,
-  X,
-  Layers,
-  MousePointerClick,
-  Share2,
-  PlusSquare,
-  Globe,
-} from 'lucide-vue-next';
-import { APK_DOWNLOAD_URL, APP_CONFIG } from '@/config/appConfig';
+import { computed, onMounted, ref, useId, watch } from 'vue';
+import { Bell, Check, Copy, Download, Monitor, QrCode, Share2, Smartphone, X } from 'lucide-vue-next';
+import { APK_DOWNLOAD_URL } from '@/config/appConfig';
+import { useDialogFocus } from '@/Composables/useDialogFocus';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
-  notificationsSupported: { type: Boolean, default: false },
+  focusReturnTarget: { type: Object, default: null },
+  notificationsSupported: { type: Boolean, default: null },
   notificationsEnabled: { type: Boolean, default: false },
   permissionState: { type: String, default: 'prompt' },
   canInstallPwa: { type: Boolean, default: false },
 });
+const emit = defineEmits(['close', 'toast', 'trigger-install-pwa', 'toggle-notifications', 'test-notification']);
 
-const emit = defineEmits([
-  'close',
-  'toast',
-  'trigger-install-pwa',
-  'toggle-notifications',
-  'test-notification',
-]);
+const platforms = [
+  { id: 'desktop', label: 'Windows / Mac Desktop', icon: Monitor },
+  { id: 'android', label: 'Android (App / PWA)', icon: Smartphone },
+  { id: 'ios', label: 'iPhone / iPad (iOS)', icon: Share2 },
+];
+const activePlatform = ref('desktop');
+const titleId = useId();
+const browserInstallButton = ref(null);
+const reminderActions = ref(null);
+const { dialog, initialFocus, keepTabInside } = useDialogFocus(() => props.isOpen, () => props.focusReturnTarget);
 
-const activeTab = ref('windows'); // 'windows' | 'android' | 'ios'
+const canChangeReminders = computed(() => props.notificationsSupported === true && props.permissionState !== 'denied');
+const remindersOn = computed(() => props.notificationsEnabled && props.permissionState === 'granted');
+const reminderStatus = computed(() => {
+  if (props.notificationsSupported === null) return 'Open Account → Settings in Habuilt to set up reminders.';
+  if (!props.notificationsSupported) return 'Reminders aren’t available in this browser.';
+  if (props.permissionState === 'denied') return 'Allow notifications in your device or browser settings, then return to Habuilt.';
+  if (remindersOn.value) return 'Reminders are on for this device.';
+  if (props.permissionState === 'granted') return 'Reminders are off for this device.';
+  return 'Enable reminders and allow notifications when your device asks.';
+});
+
+watch(() => props.canInstallPwa, (available) => {
+  if (!available && browserInstallButton.value === document.activeElement) {
+    initialFocus.value?.focus({ preventScroll: true });
+  }
+});
+watch(canChangeReminders, (available) => {
+  if (!available && reminderActions.value?.contains(document.activeElement)) {
+    initialFocus.value?.focus({ preventScroll: true });
+  }
+});
 
 onMounted(() => {
-  if (typeof navigator !== 'undefined') {
-    const ua = navigator.userAgent || '';
-    if (/iPad|iPhone|iPod/.test(ua) && !window.MSStream) {
-      activeTab.value = 'ios';
-    } else if (/Android/.test(ua)) {
-      activeTab.value = 'android';
-    } else {
-      activeTab.value = 'windows';
-    }
+  const { userAgent, maxTouchPoints } = navigator;
+  if (/iPad|iPhone|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)) {
+    activePlatform.value = 'ios';
+  } else if (/Android/.test(userAgent)) {
+    activePlatform.value = 'android';
   }
 });
 
 const apkDownloadUrl = APK_DOWNLOAD_URL;
-const githubReleaseUrl = `${APP_CONFIG.repositoryUrl}/releases/tag/latest-build`;
 const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=8&data=${encodeURIComponent(apkDownloadUrl)}`;
-
 const isCopied = ref(false);
-
 const copyLink = async () => {
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(apkDownloadUrl);
-      isCopied.value = true;
-      emit('toast', '📋 Android APK link copied to clipboard!');
-      setTimeout(() => { isCopied.value = false; }, 2500);
-    }
-  } catch (err) {
-    emit('toast', '⚠️ Failed to copy link');
+    await navigator.clipboard.writeText(apkDownloadUrl);
+    isCopied.value = true;
+    setTimeout(() => { isCopied.value = false; }, 2500);
+  } catch {
+    emit('toast', 'Couldn’t copy the download link.');
   }
 };
 </script>
 
 <template>
   <div v-if="isOpen" class="modal-overlay" @click.self="emit('close')">
-    <div class="modal-card modal-card--app-hub" role="dialog" aria-modal="true">
-      <!-- Modal Header -->
+    <div
+      ref="dialog"
+      class="modal-card modal-card--app-hub"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      @keydown.stop
+      @keydown.tab="keepTabInside"
+      @keydown.escape.prevent="emit('close')"
+    >
       <div class="modal-head">
-        <div class="modal-head__title-group">
-          <div class="modal-head__icon-badge">
-            <Sparkles class="icon-md icon-gold" />
-          </div>
-          <div>
-            <h3 class="modal-title">Install Habuilt &amp; Live Alerts</h3>
-            <p class="modal-subtitle">Track seamlessly on iOS, Android, Windows, or Mac</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          class="modal-close-btn"
-          @click="emit('close')"
-          aria-label="Close modal"
-        >
-          <X class="icon-sm" />
+        <h3 :id="titleId" class="modal-title">Install Habuilt</h3>
+        <button ref="initialFocus" type="button" class="modal-close-btn" aria-label="Close modal" @click="emit('close')">
+          <X class="icon-sm" aria-hidden="true" />
         </button>
       </div>
 
-      <!-- Platform Switcher Tabs -->
-      <div class="app-hub-tabs">
-        <button
-          type="button"
-          class="app-hub-tab"
-          :class="{ 'app-hub-tab--active': activeTab === 'windows' }"
-          @click="activeTab = 'windows'"
-        >
-          <Monitor class="icon-xs" />
-          <span>Windows / Mac Desktop</span>
-        </button>
-        <button
-          type="button"
-          class="app-hub-tab"
-          :class="{ 'app-hub-tab--active': activeTab === 'android' }"
-          @click="activeTab = 'android'"
-        >
-          <Smartphone class="icon-xs" />
-          <span>Android (App / PWA)</span>
-        </button>
-        <button
-          type="button"
-          class="app-hub-tab"
-          :class="{ 'app-hub-tab--active': activeTab === 'ios' }"
-          @click="activeTab = 'ios'"
-        >
-          <Share2 class="icon-xs" />
-          <span>iPhone / iPad (iOS)</span>
+      <div class="app-hub-tabs" role="group" aria-label="Choose a device">
+        <button v-for="platform in platforms" :key="platform.id" type="button"
+          class="app-hub-tab" :class="{ 'app-hub-tab--active': activePlatform === platform.id }"
+          :aria-pressed="activePlatform === platform.id" @click="activePlatform = platform.id">
+          <component :is="platform.icon" class="icon-xs" aria-hidden="true" />
+          {{ platform.label }}
         </button>
       </div>
 
-      <!-- Modal Body -->
       <div class="modal-body app-hub-body">
-        <!-- ══════════════════════════════════════════════════════════════════ -->
-        <!-- TAB 1: WINDOWS LAPTOP & BROWSER PWA -->
-        <!-- ══════════════════════════════════════════════════════════════════ -->
-        <div v-if="activeTab === 'windows'" class="windows-pwa-view">
-          <!-- Windows Features Callout -->
-          <div class="app-features-grid">
-            <div class="app-feature-card">
-              <div class="app-feature-card__icon"><BellRing class="icon-sm icon-gold" /></div>
-              <div class="app-feature-card__content">
-                <strong>Desktop Toast Alerts</strong>
-                <p>Native action-center banners pop up exactly when habits are due.</p>
-              </div>
-            </div>
-            <div class="app-feature-card">
-              <div class="app-feature-card__icon"><CheckCircle2 class="icon-sm icon-emerald" /></div>
-              <div class="app-feature-card__content">
-                <strong>1-Tap Background Tracking</strong>
-                <p>Click <code>[✅ Mark Done]</code> right on the toast without opening the browser.</p>
-              </div>
-            </div>
-            <div class="app-feature-card">
-              <div class="app-feature-card__icon"><Monitor class="icon-sm icon-indigo" /></div>
-              <div class="app-feature-card__content">
-                <strong>Standalone App Window</strong>
-                <p>Pin to Taskbar &amp; Start Menu. Zero browser tabs or distractions.</p>
-              </div>
-            </div>
-          </div>
-
-          <!-- Windows App Primary Actions -->
-          <div class="windows-action-box">
-            <div class="windows-action-box__left">
-              <div class="app-badge-tag">
-                <span class="app-badge-dot"></span>
-                <span>Desktop PWA • Edge, Chrome &amp; Brave</span>
-              </div>
-              <h4 class="windows-box-title">Install Habuilt on Desktop</h4>
-              <p class="windows-box-desc">
-                Install as a native standalone desktop app. It will appear in your <strong>Start Menu</strong>, <strong>Taskbar</strong>, and <strong>Alt+Tab</strong> app switcher.
-              </p>
-
-              <div class="windows-btn-group">
-                <button
-                  v-if="canInstallPwa"
-                  type="button"
-                  class="btn btn--primary-action btn--pwa-install"
-                  @click="emit('trigger-install-pwa')"
-                >
-                  <Download class="icon-sm" />
-                  <span>1-Click Install to Desktop</span>
-                </button>
-                <div v-else class="browser-install-hint">
-                  <MousePointerClick class="icon-xs icon-gold" />
-                  <span>Click the <strong>Install App icon (⊕)</strong> in your browser address bar (Edge / Chrome).</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- Notification Control & Test Card -->
-            <div class="windows-notif-card">
-              <div class="windows-notif-header">
-                <div class="windows-notif-title">
-                  <Bell class="icon-xs icon-gold" />
-                  <span>Desktop Notifications</span>
-                </div>
-                <button
-                  type="button"
-                  class="btn-notif-toggle"
-                  :class="{ 'btn-notif-toggle--on': notificationsEnabled }"
-                  @click="emit('toggle-notifications')"
-                >
-                  {{ notificationsEnabled ? 'Enabled' : 'Enable' }}
-                </button>
-              </div>
-              <p class="windows-notif-desc">
-                Receive time-block alerts with interactive <strong>[✅ Mark Done]</strong> buttons.
-              </p>
-              <button
-                type="button"
-                class="btn btn--secondary btn--test-notif"
-                @click="emit('test-notification')"
-              >
-                <Sparkles class="icon-xs" />
-                <span>Send Test Toast Notification</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- 3-Step Windows Guide -->
-          <div class="app-steps-card">
-            <h5 class="app-steps-title">
-              <Sparkles class="icon-xs icon-gold" />
-              <span>How to Track Without Visiting the Website</span>
-            </h5>
-
-            <div class="app-steps-list">
-              <div class="app-step-item">
-                <div class="app-step-num">1</div>
-                <div class="app-step-content">
-                  <strong>Install to Taskbar</strong>
-                  <p>In Chrome or Edge, click the <strong>Install</strong> icon in the address bar (or Menu <code>...</code> → <em>"Install Habuilt"</em>). Pin it to your Taskbar.</p>
-                </div>
-              </div>
-
-              <div class="app-step-item">
-                <div class="app-step-num">2</div>
-                <div class="app-step-content">
-                  <strong>Allow Desktop Notifications</strong>
-                  <p>When prompted by the browser/Windows, click <strong>"Allow"</strong>. Ensure <em>Focus Assist</em> / <em>Do Not Disturb</em> is not blocking alerts.</p>
-                </div>
-              </div>
-
-              <div class="app-step-item">
-                <div class="app-step-num">3</div>
-                <div class="app-step-content">
-                  <strong>1-Tap Background Tracking</strong>
-                  <p>When a habit is due, a Toast appears at bottom-right. Click <strong>[✅ Mark Done]</strong> directly on the toast — the task logs instantly in the background!</p>
-                </div>
-              </div>
-            </div>
-          </div>
+        <div v-if="activePlatform === 'desktop'" class="windows-action-box">
+          <h4 class="windows-box-title">Install on desktop</h4>
+          <button v-if="canInstallPwa" ref="browserInstallButton" type="button"
+            class="btn btn--primary-action btn--pwa-install" @click="emit('trigger-install-pwa')">
+            <Download class="icon-sm" aria-hidden="true" />
+            1-Click Install to Desktop
+          </button>
+          <p v-else class="windows-box-desc">In Chrome or Edge, choose Install in the address bar or browser menu.</p>
         </div>
 
-        <!-- ══════════════════════════════════════════════════════════════════ -->
-        <!-- TAB 2: ANDROID APP & WIDGET -->
-        <!-- ══════════════════════════════════════════════════════════════════ -->
-        <div v-else-if="activeTab === 'android'" class="android-view">
-          <div class="app-features-grid">
-            <div class="app-feature-card">
-              <div class="app-feature-card__icon"><Zap class="icon-sm icon-gold" /></div>
-              <div class="app-feature-card__content">
-                <strong>Due Now Widget</strong>
-                <p>4x2 &amp; 4x1 home screen widget displaying active habit &amp; timer.</p>
-              </div>
-            </div>
-            <div class="app-feature-card">
-              <div class="app-feature-card__icon"><CheckCircle2 class="icon-sm icon-emerald" /></div>
-              <div class="app-feature-card__content">
-                <strong>1-Tap Lockscreen Log</strong>
-                <p>Mark habits done with haptic feedback without opening app.</p>
-              </div>
-            </div>
-            <div class="app-feature-card">
-              <div class="app-feature-card__icon"><Layers class="icon-sm icon-indigo" /></div>
-              <div class="app-feature-card__content">
-                <strong>Real-Time Cloud Sync</strong>
-                <p>Instant background persistence with 0ms local speed.</p>
-              </div>
-            </div>
-          </div>
-
-          <!-- Download & QR Code Section -->
+        <template v-else-if="activePlatform === 'android'">
           <div class="apk-download-section">
             <div class="apk-download-left">
-              <div class="app-badge-tag">
-                <span class="app-badge-dot"></span>
-                <span>Latest Release • Auto-Updated Build</span>
-              </div>
-
-              <h4 class="apk-action-title">Install on your Android Device</h4>
-              <p class="apk-action-desc">
-                Download the APK directly on your phone, scan the QR code, or install as a PWA via Chrome.
-              </p>
-
-              <div class="apk-actions-row">
-                <button
-                  v-if="canInstallPwa"
-                  type="button"
-                  class="btn btn--primary-action btn--apk-download"
-                  @click="emit('trigger-install-pwa')"
-                >
-                  <Download class="icon-sm" />
-                  <span>1-Tap PWA Install (Chrome)</span>
+              <h4 class="apk-action-title">Install on Android</h4>
+              <p class="apk-action-desc">Open Habuilt in Chrome and choose Install app or Add to Home screen from the browser menu.</p>
+              <div v-if="canInstallPwa || apkDownloadUrl" class="apk-actions-row">
+                <button v-if="canInstallPwa" ref="browserInstallButton" type="button"
+                  class="btn btn--primary-action btn--apk-download" @click="emit('trigger-install-pwa')">
+                  <Download class="icon-sm" aria-hidden="true" />
+                  1-Tap PWA Install (Chrome)
                 </button>
-                <a
-                  v-else
-                  :href="apkDownloadUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn btn--primary-action btn--apk-download"
-                >
-                  <Download class="icon-sm" />
-                  <span>Download APK (habuilt.apk)</span>
+                <a v-if="apkDownloadUrl" :href="apkDownloadUrl" target="_blank" rel="noopener noreferrer" class="btn btn--secondary">
+                  Download APK
                 </a>
-
-                <button
-                  type="button"
-                  class="btn btn--secondary btn--apk-copy"
-                  @click="copyLink"
-                  :title="isCopied ? 'Copied' : 'Copy direct APK download link'"
-                >
-                  <Check v-if="isCopied" class="icon-xs icon-emerald" />
-                  <Copy v-else class="icon-xs" />
-                  <span>{{ isCopied ? 'Link Copied' : 'Copy Link' }}</span>
+                <button v-if="apkDownloadUrl" type="button" class="btn btn--secondary btn--apk-copy" @click="copyLink">
+                  <Check v-if="isCopied" class="icon-xs" aria-hidden="true" />
+                  <Copy v-else class="icon-xs" aria-hidden="true" />
+                  {{ isCopied ? 'Link copied' : 'Copy APK link' }}
                 </button>
-              </div>
-
-              <div class="apk-gh-link-wrap">
-                <a
-                  :href="githubReleaseUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="apk-gh-link"
-                >
-                  <span>View Release Notes on GitHub</span>
-                  <ExternalLink class="icon-xs" />
-                </a>
               </div>
             </div>
-
-            <div class="apk-download-right">
+            <div v-if="apkDownloadUrl" class="apk-download-right">
               <div class="apk-qr-card">
-                <div class="apk-qr-image-wrap">
-                  <img
-                    :src="qrCodeUrl"
-                    alt="Scan QR code with phone camera to download APK"
-                    class="apk-qr-image"
-                    loading="lazy"
-                  />
-                </div>
-                <span class="apk-qr-hint">
-                  <QrCode class="icon-xs" />
-                  <span>Scan with phone camera to download</span>
-                </span>
+                <img :src="qrCodeUrl" alt="Scan to download the Android APK" class="apk-qr-image" loading="lazy" />
+                <span class="apk-qr-hint"><QrCode class="icon-xs" aria-hidden="true" /> Scan to download</span>
               </div>
             </div>
           </div>
+          <details v-if="apkDownloadUrl" class="app-steps-card">
+            <summary>APK and widget setup</summary>
+            <ol>
+              <li>Open the downloaded APK and follow the Android install prompt.</li>
+              <li>On your home screen, touch and hold an empty space, then choose Widgets and Habuilt.</li>
+            </ol>
+          </details>
+        </template>
 
-          <!-- 3-Step Android Guide -->
-          <div class="app-steps-card">
-            <h5 class="app-steps-title">
-              <Sparkles class="icon-xs icon-gold" />
-              <span>3-Step Installation &amp; Widget Guide</span>
-            </h5>
-
-            <div class="app-steps-list">
-              <div class="app-step-item">
-                <div class="app-step-num">1</div>
-                <div class="app-step-content">
-                  <strong>Download &amp; Open</strong>
-                  <p>Tap download on your phone or scan the QR code. Open the downloaded <code>habuilt.apk</code> file.</p>
-                </div>
-              </div>
-
-              <div class="app-step-item">
-                <div class="app-step-num">2</div>
-                <div class="app-step-content">
-                  <strong>Install / Update Directly</strong>
-                  <p>Tap <em>Install</em> (or <em>Update</em>). If prompted by Android, enable <em>"Allow from this source"</em>. All your previous habit data is preserved.</p>
-                </div>
-              </div>
-
-              <div class="app-step-item">
-                <div class="app-step-num">3</div>
-                <div class="app-step-content">
-                  <strong>Add Due Now Widget</strong>
-                  <p>Long-press any empty space on your phone wallpaper → tap <strong>Widgets</strong> → select <strong>Habuilt</strong> → place the <strong>Due Now Widget</strong>!</p>
-                </div>
-              </div>
-            </div>
-          </div>
+        <div v-else class="app-steps-card">
+          <h4 class="windows-box-title">Install on iPhone or iPad</h4>
+          <ol class="install-ios-steps">
+            <li>Open in Safari</li>
+            <li>Tap Share, then Add to Home Screen.</li>
+            <li>Tap Add and open Habuilt from your Home Screen.</li>
+          </ol>
         </div>
 
-        <!-- ══════════════════════════════════════════════════════════════════ -->
-        <!-- TAB 3: IPHONE & IPAD (IOS SAFARI PWA) -->
-        <!-- ══════════════════════════════════════════════════════════════════ -->
-        <div v-else class="ios-view">
-          <div class="app-features-grid">
-            <div class="app-feature-card">
-              <div class="app-feature-card__icon"><Smartphone class="icon-sm icon-gold" /></div>
-              <div class="app-feature-card__content">
-                <strong>Full-Screen iOS Experience</strong>
-                <p>Runs cleanly without Safari URL bars or bottom navigation clutter.</p>
-              </div>
-            </div>
-            <div class="app-feature-card">
-              <div class="app-feature-card__icon"><CheckCircle2 class="icon-sm icon-emerald" /></div>
-              <div class="app-feature-card__content">
-                <strong>1-Tap Home Screen Launch</strong>
-                <p>Instant access right from your iPhone home screen or App Library.</p>
-              </div>
-            </div>
-            <div class="app-feature-card">
-              <div class="app-feature-card__icon"><Layers class="icon-sm icon-indigo" /></div>
-              <div class="app-feature-card__content">
-                <strong>Works 100% Offline</strong>
-                <p>Track habits on flights or in low-connectivity areas without lag.</p>
-              </div>
-            </div>
+        <section class="windows-notif-card" aria-label="Reminders">
+          <h4 class="windows-notif-title"><Bell class="icon-xs" aria-hidden="true" /> Reminders</h4>
+          <p class="windows-notif-desc" role="status">{{ reminderStatus }}</p>
+          <p v-if="notificationsSupported !== false" class="windows-notif-desc">
+            Background delivery depends on your browser and device settings. Keep Habuilt open for the most reliable browser reminders.
+          </p>
+          <div v-if="canChangeReminders" ref="reminderActions" class="install-reminders__actions">
+            <button type="button" class="btn btn--secondary btn--sm" @click="emit('toggle-notifications')">
+              {{ remindersOn ? 'Pause reminders' : 'Enable reminders' }}
+            </button>
+            <button v-if="remindersOn" type="button" class="btn btn--secondary btn--sm" @click="emit('test-notification')">
+              Send test reminder
+            </button>
           </div>
-
-          <!-- iOS Visual 3-Step Card -->
-          <div class="app-steps-card ios-steps-card">
-            <h5 class="app-steps-title">
-              <Sparkles class="icon-xs icon-gold" />
-              <span>How to Install on iPhone / iPad (20 Seconds)</span>
-            </h5>
-
-            <div class="app-steps-list">
-              <div class="app-step-item">
-                <div class="app-step-num">1</div>
-                <div class="app-step-content">
-                  <strong>Open in Safari</strong>
-                  <p>Make sure you are viewing Habuilt inside the native <strong>Safari</strong> browser on iOS.</p>
-                </div>
-              </div>
-
-              <div class="app-step-item">
-                <div class="app-step-num">2</div>
-                <div class="app-step-content">
-                  <div class="ios-step-headline">
-                    <span>Tap the <strong>Share</strong> Button</span>
-                    <Share2 class="icon-xs icon-gold" />
-                  </div>
-                  <p>Tap the <strong>Share icon</strong> (the square with an arrow pointing up) at the bottom toolbar of Safari.</p>
-                </div>
-              </div>
-
-              <div class="app-step-item">
-                <div class="app-step-num">3</div>
-                <div class="app-step-content">
-                  <div class="ios-step-headline">
-                    <span>Select <strong>"Add to Home Screen"</strong></span>
-                    <PlusSquare class="icon-xs icon-gold" />
-                  </div>
-                  <p>Scroll down the action sheet and tap <strong>"Add to Home Screen"</strong>, then tap <strong>Add</strong> in the top-right corner.</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
+        </section>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.windows-action-box { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+.windows-notif-title, .install-ios-steps { margin: 0; }
+.install-ios-steps { padding-inline-start: 1.25rem; }
+.install-reminders__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+</style>

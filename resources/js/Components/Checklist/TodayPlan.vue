@@ -11,6 +11,7 @@ const props = defineProps({
   nextIsDue: Boolean,
   reminder: { type: String, default: '' },
   partnerStatus: { type: String, default: '' },
+  partnerDate: { type: String, default: '' },
   habitStart: { type: Function, required: true },
 });
 
@@ -21,6 +22,9 @@ const householdOpen = ref(false);
 const dateLabel = computed(() => new Intl.DateTimeFormat(undefined, {
   weekday: 'long', month: 'short', day: 'numeric',
 }).format(props.date));
+const partnerDateLabel = computed(() => props.partnerDate
+  ? new Date(`${props.partnerDate}T00:00:00Z`).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
+  : '');
 
 const total = computed(() => props.checklist.remaining.length + props.checklist.kept.length);
 const groups = computed(() => [
@@ -141,6 +145,9 @@ watch(groups, async () => {
           <span>Partner · {{ partnerStatus }}</span>
           <ChevronDown :size="16" aria-hidden="true" />
         </summary>
+        <p v-if="householdOpen && partnerDate" class="today-plan__partner-date">
+          Partner’s local day · <time :datetime="partnerDate">{{ partnerDateLabel }}</time>
+        </p>
         <slot v-if="householdOpen" name="partner" />
       </details>
     </footer>
@@ -305,6 +312,7 @@ watch(groups, async () => {
 .today-plan__details svg { flex: none; }
 .today-plan__household summary::-webkit-details-marker { display: none; }
 .today-plan__household[open] summary svg { transform: rotate(180deg); }
+.today-plan__partner-date { margin: 0 0 .75rem; color: var(--today-muted); }
 .today-plan button:focus-visible,
 .today-plan summary:focus-visible { outline: 2px solid #435a1e; outline-offset: 3px; }
 

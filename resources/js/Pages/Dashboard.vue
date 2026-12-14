@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { router, usePage } from '@inertiajs/vue3';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
@@ -24,7 +24,7 @@ import {
 } from '@/lib/supabase';
 import { getMemoryUser } from '@/lib/browserSession';
 import { editDefinitions, rebaseHabitEdits, sameEditDefinitions } from '@/lib/habitEditing';
-import { useHabitEditSave } from '@/Composables/useHabitEditSave';
+import { useAccountEditSave } from '@/Composables/useAccountEditSave';
 import {
   applyPersonalReview,
   decideSyncAction,
@@ -34,7 +34,12 @@ import {
   listIsSaved,
   dayTotalFromStoredPoints,
   overlayCheckIns,
+  personalReview,
+  rebasePersonalReview,
+  samePersonalReview,
+  sameUpdatedAt,
   settingsColumns,
+  unmarkedEmptyList,
 } from '@/lib/savedHabitList';
 import { isHabitScheduledForDayNumber } from '@/lib/habitSchedule';
 import { summarizeSundayReview, checkInsFromHabits } from '@/lib/sundayReview';
@@ -62,9 +67,7 @@ import TopCommandBar from '@/Components/Navigation/TopCommandBar.vue';
 import MobileCompactBar from '@/Components/Navigation/MobileCompactBar.vue';
 import TodayChecklist from '@/Components/Checklist/TodayChecklist.vue';
 import TodayPlan from '@/Components/Checklist/TodayPlan.vue';
-import DeepWorkStation from '@/Components/Focus/DeepWorkStation.vue';
 import MonthGrid from '@/Components/Grid/MonthGrid.vue';
-import PerformanceAnalytics from '@/Components/Analytics/PerformanceAnalytics.vue';
 import RewardShop from '@/Components/Rewards/RewardShop.vue';
 import SundayReview from '@/Components/Review/SundayReview.vue';
 import HouseholdDayCard from '@/Components/Household/HouseholdDayCard.vue';
@@ -74,14 +77,17 @@ import ShareScorecardModal from '@/Components/Modals/ShareScorecardModal.vue';
 import AppInstallModal from '@/Components/Modals/AppInstallModal.vue';
 import SpotlightCommandModal from '@/Components/Modals/SpotlightCommandModal.vue';
 import WarriorIntelligenceCockpit from '@/Components/Intelligence/WarriorIntelligenceCockpit.vue';
-import ZoetiCoachAdherenceHud from '@/Components/Intelligence/ZoetiCoachAdherenceHud.vue';
 import DataBackupModal from '@/Components/Modals/DataBackupModal.vue';
 import CalendarSyncModal from '@/Components/Modals/CalendarSyncModal.vue';
 import PartnerSyncModal from '@/Components/Modals/PartnerSyncModal.vue';
 import ProtocolWizardModal from '@/Components/Modals/ProtocolWizardModal.vue';
-import ProtocolSettingsModal from '@/Components/Modals/ProtocolSettingsModal.vue';
 import UniversalPartnerPairModal from '@/Components/Modals/UniversalPartnerPairModal.vue';
 import { useHabitScheduler } from '@/Composables/useHabitScheduler';
+
+const DeepWorkStation = defineAsyncComponent(() => import('@/Components/Focus/DeepWorkStation.vue'));
+const PerformanceAnalytics = defineAsyncComponent(() => import('@/Components/Analytics/PerformanceAnalytics.vue'));
+const ProtocolSettingsModal = defineAsyncComponent(() => import('@/Components/Modals/ProtocolSettingsModal.vue'));
+const ZoetiCoachAdherenceHud = defineAsyncComponent(() => import('@/Components/Intelligence/ZoetiCoachAdherenceHud.vue'));
 
 // Composables & Data
 import { useDynamicProtocols } from '@/Composables/useDynamicProtocols';
@@ -171,7 +177,6 @@ import {
   MessageSquare,
   Smile,
   Battery,
-  Activity,
   Share2,
   Users,
   BookOpen,
@@ -256,6 +261,10 @@ const pendingCells = ref({});
 // ── Dynamic Multi-Tenant Protocols & Universal Partner Pairing ──
 const isProtocolWizardOpen = ref(false);
 const isProtocolSettingsOpen = ref(false);
+const settingsRequested = ref(false);
+watch(isProtocolSettingsOpen, (open) => {
+  if (open) settingsRequested.value = true;
+});
 const isUniversalPartnerPairModalOpen = ref(false);
 const activePartnerConnection = ref(null);
 
@@ -389,6 +398,8 @@ let realtimePartnerChannel = null;
 // ── MOBILE PWA SPA 4-TAB ROUTING & DAY NAV ──
 const activeMobileTab = ref('today'); // 'today' | 'focus' | 'stats' | 'rewards'
 const shellTab = ref('today');
+const habitsView = ref('list');
+const habitListPanel = ref(null);
 const primaryTabs = [
   { id: 'today', label: 'Today', icon: CalendarCheck },
   { id: 'habits', label: 'Habits', icon: ListChecks },
@@ -396,6 +407,8 @@ const primaryTabs = [
   { id: 'review', label: 'Review', icon: BookOpen },
 ];
 const shellFlow = ref(null);
+const calmTabs = ref(null);
+let calmTabsResize;
 const accountMenuOpen = ref(false);
 const calmAccountBtnRef = ref(null);
 const calmAccountDialogRef = ref(null);
@@ -477,7 +490,9 @@ const mobileNextDay = () => {
 };
 
 const mobileGoToday = () => {
-  mobileSelectedDay.value = props.currentDay || new Date().getDate();
+  const now = new Date();
+  if (!props.isCurrentMonth) emit('navigate-month', { month: now.getMonth() + 1, year: now.getFullYear() });
+  mobileSelectedDay.value = now.getDate();
   if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15);
 };
 
@@ -507,6 +522,13 @@ const setMobileDay = (day) => {
   const d = Math.max(1, Math.min(Number(day), props.monthDays));
   mobileSelectedDay.value = d;
 };
+
+function showHabitDay(day) {
+  setMobileDay(day);
+  habitsView.value = 'list';
+  shellTab.value = 'habits';
+  nextTick(() => habitListPanel.value?.focus({ preventScroll: true }));
+}
 
 // ── SWIPE GESTURE ENGINE (Day Switching) ──
 let touchStartX = 0;
@@ -803,17 +825,19 @@ const habitsDraft = ref([]);
 
 const rewardsEditing = ref(false);
 const rewardsDraft = ref([]);
+const rewardsSaving = ref(false);
+const rewardSaveError = ref('');
 
 const defaultRewards = [
-  { id: 'rew-daily-social', type: 'Daily', item: '1 Hour+ social media', cost: 8 },
-  { id: 'rew-weekly-gadget', type: 'Weekly', item: 'New gadget/supplement under 500', cost: 12 },
-  { id: 'rew-weekly-cheat', type: 'Weekly', item: 'Cheat Meal', cost: 15 },
-  { id: 'rew-weekly-meetup', type: 'Weekly', item: 'Social Meetup/Night Out/Movie', cost: 20 },
-  { id: 'rew-month-tech', type: 'Month', item: 'New Tech/Clothing', cost: 30 },
-  { id: 'rew-month-sub', type: 'Month', item: 'Purchase 1 Useful Subscription/Plan', cost: 40 },
-  { id: 'rew-quarter-major', type: 'Quarter', item: 'Major Purchase', cost: 100 },
-  { id: 'rew-halfyr-vacation', type: 'Half-Yr', item: 'Vacation', cost: 500 },
-  { id: 'rew-yr-intl-vacation', type: 'Yearly', item: 'International Vacation', cost: 2000 },
+  { id: 'rew-daily-social', item: '1 Hour+ social media', cost: 8 },
+  { id: 'rew-weekly-gadget', item: 'New gadget/supplement under 500', cost: 12 },
+  { id: 'rew-weekly-cheat', item: 'Cheat Meal', cost: 15 },
+  { id: 'rew-weekly-meetup', item: 'Social Meetup/Night Out/Movie', cost: 20 },
+  { id: 'rew-month-tech', item: 'New Tech/Clothing', cost: 30 },
+  { id: 'rew-month-sub', item: 'Purchase 1 Useful Subscription/Plan', cost: 40 },
+  { id: 'rew-quarter-major', item: 'Major Purchase', cost: 100 },
+  { id: 'rew-halfyr-vacation', item: 'Vacation', cost: 500 },
+  { id: 'rew-yr-intl-vacation', item: 'International Vacation', cost: 2000 },
 ];
 const rewards = ref(defaultRewards.map(r => ({ ...r })));
 
@@ -1468,24 +1492,7 @@ const hasCompletedDay = (habit, day) => {
 
   return false;
 };
-const isPending = (habitId, day) => !!pendingCells.value[keyFor(habitId, day)];
 const isFutureDay = (day) => props.isFutureMonth || (props.isCurrentMonth && day > props.currentDay);
-const isWeekendDay = (day) => {
-  try {
-    const d = new Date(props.year, props.month - 1, day);
-    return d.getDay() === 0 || d.getDay() === 6;
-  } catch {
-    return false;
-  }
-};
-const cellTooltip = (habit, day) => {
-  const state = hasCompletedDay(habit, day) ? 'Completed' : 'Pending';
-  return `${habit.name} - Day ${day}: ${state}`;
-};
-const cellAriaLabel = (habit, day) => {
-  const status = hasCompletedDay(habit, day) ? 'completed' : 'incomplete';
-  return `${habit.name}, day ${day}, ${status}`;
-};
 
 const storedCheckInRows = ref([]);
 const storedPointsReady = ref(false);
@@ -1692,13 +1699,14 @@ const applyRewardPayload = (data) => {
       id: reward.id,
       item: reward.name,
       cost: Number(reward.cost_points) || 0,
-      type: 'Weekly',
     }));
   }
   if (Array.isArray(data.redemptions)) {
+    const catalogNames = new Map(rewards.value.map(({ id, item }) => [id, item]));
     rewardLedger.value = data.redemptions.map((entry) => ({
       id: entry.id,
       reward_id: entry.reward_id,
+      item: entry.reward_name || catalogNames.get(entry.reward_id),
       cost: Number(entry.cost_points) || 0,
       claimed_at: entry.redeemed_at,
     }));
@@ -1786,7 +1794,8 @@ function ensureTodayMonth() {
 
 watch([shellTab, () => props.today], ensureTodayMonth);
 
-watch(shellTab, async () => {
+watch(shellTab, async (tab) => {
+  if (tab !== 'insights') showAdherence.value = false;
   await nextTick();
   animateShell(shellFlow.value);
 });
@@ -2313,7 +2322,6 @@ const {
   isSupported: notificationsSupported,
   permissionState: notificationPermission,
   notificationsEnabled: dueNowNotificationsEnabled,
-  requestPermission: requestDueNowNotifications,
   armSavedSchedule,
   toggleNotifications: toggleDueNowNotifications,
   sendTestNotification,
@@ -2336,6 +2344,8 @@ const handleToggleDueNowNotifications = async () => {
   const enabled = await toggleDueNowNotifications();
   if (enabled) {
     showToast('Reminders are on.');
+  } else if (notificationPermission.value === 'denied') {
+    showToast('Allow notifications in your browser or device settings.');
   } else {
     showToast('Reminders are paused.');
   }
@@ -3317,14 +3327,137 @@ const {
   message: habitEditMessage,
   submit: submitHabitEdit,
   discard: discardHabitEdit,
-} = useHabitEditSave({
+} = useAccountEditSave({
   userId: () => effectiveUserId.value,
+  storageKey: 'habuilt_habit_edit',
+  normalize: editDefinitions,
+  equals: sameEditDefinitions,
+  isSnapshot: Array.isArray,
+  messages: {
+    conflict: 'Your list changed on another device. Review your draft.',
+    failed: 'Couldn’t save your habit changes. Your draft is available below.',
+    queued: 'Habit changes are waiting to sync.',
+    temporary: 'Habit changes are waiting. Keep Habuilt open to finish saving.',
+  },
   write: writeHabitEdit,
   applyLocal(habits) {
     applyEditedHabits(habits);
     showToast('Habit changes saved on this device.');
   },
 });
+
+const reviewDraft = ref(personalReview(weeklyReview.value));
+let reviewBase = personalReview(weeklyReview.value);
+const reviewConfirmation = ref('');
+
+function writeReviewEdit({ owner, base, next }) {
+  const result = persistChain.then(async () => {
+    const options = {
+      returnError: true,
+      expectedUserId: owner,
+      signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(12000) : undefined,
+    };
+    const fresh = await callLocalApi('/api/user-settings', 'GET', null, options);
+    if (owner !== effectiveUserId.value || getMemoryUser()?.id !== owner) return 'failed';
+    if (fresh?.status >= 400 && fresh.status < 500 && ![408, 425, 429].includes(fresh.status)) return 'failed';
+    if (fresh?.error || fresh?.offline || fresh?.status >= 400) return 'queued';
+    if (unmarkedEmptyList(fresh?.custom_habits, fresh?.weekly_reviews) && localHabits.value.length) return 'queued';
+
+    const remoteReview = listIsSaved(fresh?.weekly_reviews)
+      ? personalReview({ ...fresh.weekly_reviews, checks: fresh.weekly_reviews.checks ?? base.checks })
+      : base;
+    let revision = fresh?.updated_at ?? null;
+    if (!samePersonalReview(remoteReview, next)) {
+      if (!samePersonalReview(remoteReview, base)) {
+        installEditorAccountList(fresh);
+        return 'conflict';
+      }
+      const response = await callLocalApi('/api/user-settings', 'POST', {
+        weekly_reviews: next,
+        expected_updated_at: revision,
+      }, options);
+      if (owner !== effectiveUserId.value || getMemoryUser()?.id !== owner) return 'failed';
+      if (response?.status === 409 || response?.conflict) {
+        installEditorAccountList(response);
+        return 'conflict';
+      }
+      if (response?.status >= 400 && response.status < 500 && ![408, 425, 429].includes(response.status)) return 'failed';
+      if (!response?.success || response.guest) return 'queued';
+      revision = response.updated_at ?? revision;
+    }
+    if (!sameUpdatedAt(rememberedUpdatedAt, fresh?.updated_at) && Array.isArray(fresh?.custom_habits)) {
+      installEditorAccountList({ ...fresh, weekly_reviews: next, updated_at: revision });
+    } else {
+      rememberedUpdatedAt = revision;
+      revisionReady = true;
+      editorWriteVersion += 1;
+      weeklyReview.value = applyPersonalReview(weeklyReview.value, next);
+      writeLocalDashboardCache();
+    }
+    reviewConfirmation.value = 'Notes saved to your account.';
+    return 'saved';
+  });
+  persistChain = result.catch(() => {});
+  return result;
+}
+
+const {
+  record: reviewEditRecord,
+  saving: reviewSaving,
+  message: reviewEditMessage,
+  submit: submitReviewEdit,
+} = useAccountEditSave({
+  userId: () => effectiveUserId.value,
+  storageKey: 'habuilt_review_edit',
+  normalize: personalReview,
+  equals: samePersonalReview,
+  isSnapshot: value => Boolean(value && Array.isArray(value.checks) && value.reflections),
+  messages: {
+    conflict: 'Your account changed on another device. Save again to apply your edits to the latest notes.',
+    failed: 'Couldn’t save notes. Your draft is still here.',
+    queued: 'Notes are waiting to sync.',
+    temporary: 'Notes are waiting. Keep Habuilt open to finish saving.',
+  },
+  write: writeReviewEdit,
+  applyLocal(next) {
+    weeklyReview.value = applyPersonalReview(weeklyReview.value, next);
+    resetReviewDraft(weeklyReview.value);
+    writeLocalDashboardCache();
+    reviewConfirmation.value = 'Notes saved on this device.';
+  },
+});
+
+function resetReviewDraft(saved) {
+  reviewBase = personalReview(saved);
+  reviewDraft.value = personalReview(saved);
+}
+
+watch(weeklyReview, saved => {
+  if (!reviewEditRecord.value && samePersonalReview(reviewBase, reviewDraft.value)) resetReviewDraft(saved);
+});
+watch(reviewEditRecord, record => {
+  if (record) {
+    reviewBase = personalReview(record.base);
+    reviewDraft.value = personalReview(record.next);
+  } else {
+    resetReviewDraft(weeklyReview.value);
+  }
+});
+
+const reviewSaveMessage = computed(() => {
+  if (reviewSaving.value) return 'Saving notes…';
+  if (reviewEditMessage.value) return reviewEditMessage.value;
+  return samePersonalReview(reviewBase, reviewDraft.value) ? reviewConfirmation.value : '';
+});
+
+function saveReviewDraft() {
+  const previous = reviewEditRecord.value;
+  const base = previous?.status === 'conflict' ? personalReview(weeklyReview.value) : reviewBase;
+  const next = previous?.status === 'conflict'
+    ? rebasePersonalReview(reviewBase, reviewDraft.value, base)
+    : reviewDraft.value;
+  return submitReviewEdit({ base, next, recovering: Boolean(previous) });
+}
 
 function showHabitEditNotice() {
   shellTab.value = 'habits';
@@ -3464,55 +3597,63 @@ const startEditingRewards = () => {
   const source = Array.isArray(rewards.value) ? rewards.value : [];
   rewardsDraft.value = source.map((r, idx) => ({
     id: r.id || `reward-${Date.now()}-${idx}`,
-    type: r.type || 'Weekly',
     item: r.item || '',
     cost: Number(r.cost) !== undefined && !isNaN(Number(r.cost)) ? Number(r.cost) : 10,
   }));
   rewardsEditing.value = true;
+  rewardSaveError.value = '';
 };
 
 const cancelEditingRewards = () => {
+  if (rewardsSaving.value) return;
   rewardsEditing.value = false;
+  rewardsDraft.value = [];
+  rewardSaveError.value = '';
 };
 
 const saveRewardsCatalog = async () => {
+  if (rewardsSaving.value) return;
+  rewardSaveError.value = '';
   const sanitized = (rewardsDraft.value || [])
     .filter(r => r.item && r.item.trim().length > 0)
     .map(r => ({
       id: r.id || `reward-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-      type: r.type ? r.type.trim() : 'Weekly',
       item: r.item.trim(),
       cost: Math.max(1, Number(r.cost) || 10),
     }));
 
-  rewards.value = sanitized;
-  if (!isGuestActive.value) {
-    const saved = await saveRewardCatalogToServer(sanitized);
+  if (isGuestActive.value) {
+    rewards.value = sanitized;
+  } else {
+    rewardsSaving.value = true;
+    let saved;
+    try {
+      saved = await saveRewardCatalogToServer(sanitized);
+    } catch {
+      saved = null;
+    } finally {
+      rewardsSaving.value = false;
+    }
     if (!saved) {
-      showToast('The reward list could not be saved.');
+      rewardSaveError.value = 'The reward list could not be saved. Your draft is still here.';
       return;
     }
   }
 
-  rewardsEditing.value = false;
+  cancelEditingRewards();
   saveState();
   showToast('Reward list saved.');
 };
 
 const restoreDefaultRewards = () => {
-  rewards.value = defaultRewards.map((r, i) => ({
-    id: `default-reward-${i}`,
-    ...r,
-  }));
-  rewardsEditing.value = false;
-  saveState();
-  showToast('Reward list restored.');
+  if (rewardsSaving.value) return;
+  rewardsDraft.value = defaultRewards.map(reward => ({ ...reward }));
+  rewardSaveError.value = '';
 };
 
 const addDraftReward = () => {
   rewardsDraft.value.push({
     id: `reward-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-    type: 'Weekly',
     item: '',
     cost: 10,
   });
@@ -3520,14 +3661,6 @@ const addDraftReward = () => {
 
 const removeDraftReward = (index) => {
   rewardsDraft.value.splice(index, 1);
-};
-
-const isRewardClaimedThisMonth = (rewardId) => {
-  if (!rewardId) return false;
-  const targetReward = (rewards.value || []).find(r => r.id === rewardId);
-  const isOneTimeType = targetReward && ['Month', 'Monthly', 'Quarter', 'Quarterly', 'Half-Yr', 'Half-Year', 'Yearly'].includes(targetReward.type);
-  if (!isOneTimeType) return false; // Daily and Weekly rewards are repeatable
-  return (rewardLedger.value || []).some(entry => entry.reward_id === rewardId || (targetReward && entry.item === targetReward.item));
 };
 
 const isRedeemingReward = ref(false);
@@ -3691,6 +3824,19 @@ const handleVisibilityChange = () => {
 
 onMounted(() => {
   document.body.classList.add('has-calm-tabs');
+  const tabs = calmTabs.value;
+  if (tabs && typeof ResizeObserver !== 'undefined') {
+    const measureTabs = () => {
+      if (getComputedStyle(tabs).position === 'fixed') {
+        document.body.style.setProperty('--calm-tab-offset', `${tabs.offsetHeight + 5}px`);
+      } else {
+        document.body.style.removeProperty('--calm-tab-offset');
+      }
+    };
+    calmTabsResize = new ResizeObserver(measureTabs);
+    calmTabsResize.observe(tabs);
+    measureTabs();
+  }
   try {
     if (sessionStorage.getItem('habuilt_open_add_habit') === '1') {
       sessionStorage.removeItem('habuilt_open_add_habit');
@@ -3811,7 +3957,7 @@ onMounted(() => {
           return;
         }
         if (rewardsEditing.value) {
-          rewardsEditing.value = false;
+          cancelEditingRewards();
           return;
         }
         if (isAppInstallModalOpen.value) {
@@ -3871,6 +4017,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearSavedListRetryTimer();
+  calmTabsResize?.disconnect();
+  document.body.style.removeProperty('--calm-tab-offset');
   document.body.classList.remove('has-calm-tabs');
   if (nativeBackButtonHandle) {
     try { nativeBackButtonHandle.remove(); } catch {}
@@ -4018,7 +4166,7 @@ onBeforeUnmount(() => {
     <div class="dashboard-flow" ref="shellFlow" :class="{ 'dashboard-flow--zen': zenMode }">
       <header class="calm-chrome">
         <HabuiltLogo with-text :show-badge="false" size="sm" />
-        <nav class="calm-tabs" aria-label="Habuilt">
+        <nav ref="calmTabs" class="calm-tabs" aria-label="Habuilt">
           <button
             v-for="tab in primaryTabs"
             :key="tab.id"
@@ -4062,6 +4210,7 @@ onBeforeUnmount(() => {
         :next-is-due="todayNextIsDue"
         :reminder="todayReminder"
         :partner-status="todayPartnerStatus"
+        :partner-date="partnerDay?.date"
         :habit-start="(habit) => getScheduleForHabit(habit)?.start || ''"
         @toggle="toggleTodayHabit"
         @add="openAddHabitModal('morning')"
@@ -4094,7 +4243,6 @@ onBeforeUnmount(() => {
             <div class="calm-account__group">
               <button type="button" @click="closeAccountMenu(false); shellTab = 'focus'"><Timer :size="18" aria-hidden="true" /> Focus <ChevronRight :size="16" aria-hidden="true" /></button>
               <button type="button" @click="closeAccountMenu(false); shellTab = 'insights'"><BarChart3 :size="18" aria-hidden="true" /> Insights <ChevronRight :size="16" aria-hidden="true" /></button>
-              <button type="button" @click="closeAccountMenu(false); showAdherence = true"><Activity :size="18" aria-hidden="true" /> Adherence <ChevronRight :size="16" aria-hidden="true" /></button>
             </div>
             <div class="calm-account__group">
               <button type="button" @click="closeAccountMenu(false); isProtocolSettingsOpen = true"><Settings :size="18" aria-hidden="true" /> Settings <ChevronRight :size="16" aria-hidden="true" /></button>
@@ -4105,22 +4253,6 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </Teleport>
-
-      <!-- ── SECTION: ZOETICOACH LIVE ADHERENCE & AI INSIGHTS HUD ── -->
-      <ZoetiCoachAdherenceHud
-        v-if="showAdherence"
-        :is-ashish="isAshish"
-        :is-jyoti="isJyoti"
-        :user-id="effectiveUserId"
-        :display-name="displayName"
-        :current-day="props.currentDay"
-        :consistency-score="consistencyScore"
-        :system-streak="systemStreak"
-        :today-completed-count="todayCompletedCount"
-        :today-scheduled-count="todayScheduledCount"
-        :today-habits="todayScheduledHabits"
-        @toast="p => showToast(typeof p === 'string' ? p : p.message)"
-      />
 
 
 
@@ -4161,7 +4293,7 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <!-- ── SECTION: HABIT CHECKLIST (Today Tab on Mobile & Main Grid on Desktop) ── -->
+      <!-- Habits list and calendar -->
       <section
         data-calm-panel
         class="mobile-tab-section calm-page"
@@ -4213,86 +4345,79 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <!-- Mobile Daily Checklist View -->
-        <TodayChecklist
-          v-if="!habitsEditing"
-          :mobile-day="mobileDay"
-          :mobile-day-label="mobileDayLabel"
-          :mobile-day-is-today="mobileDayIsToday"
-          :mobile-day-is-future="mobileDayIsFuture"
-          :is-weekend="isMobileDayWeekend"
-          :month-days="props.monthDays"
+        <div v-if="!habitsEditing" class="habits-views" role="group" aria-label="Habits view">
+          <button type="button" :aria-pressed="habitsView === 'list'" @click="habitsView = 'list'">List</button>
+          <button type="button" :aria-pressed="habitsView === 'calendar'" @click="habitsView = 'calendar'">Calendar</button>
+        </div>
+
+        <div v-if="!habitsEditing && habitsView === 'list'" ref="habitListPanel" role="region" aria-label="Habit list" tabindex="-1">
+          <TodayChecklist
+            :mobile-day="mobileDay"
+            :mobile-day-label="mobileDayLabel"
+            :mobile-day-is-today="mobileDayIsToday"
+            :mobile-day-is-future="mobileDayIsFuture"
+            :is-weekend="isMobileDayWeekend"
+            :month-days="props.monthDays"
+            :month="props.month"
+            :year="props.year"
+            :is-current-month="props.isCurrentMonth"
+            :active-time-filter="activeTimeFilter"
+            :time-slot-counts="timeSlotCounts"
+            :time-slot-completed="timeSlotCompleted"
+            :time-slot-definitions="dynamicTimeSlotDefinitions"
+            :get-current-time-block="getCurrentTimeBlock"
+            :visible-habits="visibleHabits"
+            :missing-default-habits="missingDefaultHabits"
+            :timeline-grouped-habits="timelineGroupedHabits"
+            :schedule-filter-mode="scheduleFilterMode"
+            :scheduled-habits-count="scheduledHabitsCount"
+            :total-master-habits-count="totalHabits"
+            :is-slot-collapsed="isSlotCollapsed"
+            :is-habit-up-next="isHabitUpNext"
+            :up-next-habit-info="upNextHabitInfo"
+            :has-completed-day="hasCompletedDay"
+            :pending-cells="pendingCells"
+            :key-for="keyFor"
+            :get-habit-tier="getHabitTier"
+            :get-tier-descriptions="getTierDescriptions"
+            :tier-color-class="tierColorClass"
+            :get-habit-category="getHabitCategory"
+            :tier-detail-habit-id="tierDetailHabitId"
+            :habit-notes-open="habitNotesOpen"
+            :get-habit-note="getHabitNote"
+            :on-touch-start="onTouchStart"
+            :on-touch-end="onTouchEnd"
+            :current-day="props.currentDay"
+            @prev-day="mobilePrevDay"
+            @next-day="mobileNextDay"
+            @set-day="setMobileDay"
+            @go-today="mobileGoToday"
+            @update:active-time-filter="val => activeTimeFilter = val"
+            @toggle-schedule-filter="scheduleFilterMode = (scheduleFilterMode === 'scheduled' ? 'all' : 'scheduled')"
+            @toggle-travel="toggleTravelMode"
+            @restore-defaults="startEditingHabits(true)"
+            @toggle-slot-collapse="toggleSlotCollapse"
+            @toggle-habit="toggleHabitForDay"
+            @toggle-tier-detail="toggleTierDetail"
+            @set-tier="setHabitTier"
+            @toggle-note="toggleHabitNote"
+            @set-note="setHabitNote"
+            @edit-habit="openEditHabitModal"
+            @batch-complete-slot="handleBatchCompleteSlot"
+            @open-protocol-wizard="isProtocolWizardOpen = true"
+          />
+        </div>
+        <MonthGrid
+          v-else-if="!habitsEditing"
+          :days="heatmapData"
           :month="props.month"
           :year="props.year"
-          :is-current-month="props.isCurrentMonth"
-          :active-time-filter="activeTimeFilter"
-          :time-slot-counts="timeSlotCounts"
-          :time-slot-completed="timeSlotCompleted"
-          :time-slot-definitions="dynamicTimeSlotDefinitions"
-          :get-current-time-block="getCurrentTimeBlock"
-          :visible-habits="visibleHabits"
-          :missing-default-habits="missingDefaultHabits"
-          :timeline-grouped-habits="timelineGroupedHabits"
-          :schedule-filter-mode="scheduleFilterMode"
-          :scheduled-habits-count="scheduledHabitsCount"
-          :total-master-habits-count="totalHabits"
-          :is-slot-collapsed="isSlotCollapsed"
-          :is-habit-up-next="isHabitUpNext"
-          :up-next-habit-info="upNextHabitInfo"
-          :has-completed-day="hasCompletedDay"
-          :pending-cells="pendingCells"
-          :key-for="keyFor"
-          :get-habit-tier="getHabitTier"
-          :get-tier-descriptions="getTierDescriptions"
-          :tier-color-class="tierColorClass"
-          :get-habit-category="getHabitCategory"
-          :tier-detail-habit-id="tierDetailHabitId"
-          :habit-notes-open="habitNotesOpen"
-          :get-habit-note="getHabitNote"
-          :on-touch-start="onTouchStart"
-          :on-touch-end="onTouchEnd"
-          :current-day="props.currentDay"
-          @prev-day="mobilePrevDay"
-          @next-day="mobileNextDay"
-          @set-day="setMobileDay"
-          @go-today="mobileGoToday"
-          @update:active-time-filter="val => activeTimeFilter = val"
-          @toggle-schedule-filter="scheduleFilterMode = (scheduleFilterMode === 'scheduled' ? 'all' : 'scheduled')"
-          @toggle-travel="toggleTravelMode"
-          @restore-defaults="startEditingHabits(true)"
-          @toggle-slot-collapse="toggleSlotCollapse"
-          @toggle-habit="toggleHabitForDay"
-          @toggle-tier-detail="toggleTierDetail"
-          @set-tier="setHabitTier"
-          @toggle-note="toggleHabitNote"
-          @set-note="setHabitNote"
-          @edit-habit="openEditHabitModal"
-          @batch-complete-slot="handleBatchCompleteSlot"
-          @open-protocol-wizard="isProtocolWizardOpen = true"
-        />
-
-        <!-- Desktop Month Grid Table -->
-        <MonthGrid
-          v-if="!habitsEditing"
-          :visible-habits="visibleHabits"
-          :days="days"
-          :current-day="props.currentDay"
-          :is-current-month="props.isCurrentMonth"
-          :is-weekend-day="isWeekendDay"
-          :is-habit-scheduled-for-day="isHabitScheduledForDay"
-          :is-habit-up-next="isHabitUpNext"
-          :up-next-habit-info="upNextHabitInfo"
-          :get-habit-tier="getHabitTier"
-          :get-tier-descriptions="getTierDescriptions"
-          :tier-color-class="tierColorClass"
-          :has-completed-day="hasCompletedDay"
-          :is-future-day="isFutureDay"
-          :is-pending="isPending"
-          :cell-aria-label="cellAriaLabel"
-          :cell-tooltip="cellTooltip"
-          :get-day-total="getDayTotal"
-          @toggle-cell="toggleHabitForDay"
-          @edit-habit="openEditHabitModal"
+          :selected-day="mobileDay"
+          :can-go-back="props.canNavigatePrevMonth"
+          :can-go-forward="props.canNavigateNextMonth && !props.isCurrentMonth && !props.isFutureMonth"
+          @previous-month="emit('navigate-month', props.previousMonth)"
+          @next-month="emit('navigate-month', props.nextMonth)"
+          @select-day="showHabitDay"
         />
       </section>
 
@@ -4307,6 +4432,7 @@ onBeforeUnmount(() => {
           <div><h1>Insights</h1><p>Check-ins for {{ monthLabel }} {{ props.year }}.</p></div>
         </div>
         <PerformanceAnalytics
+          v-if="shellTab === 'insights'"
           :heatmap-data="heatmapData"
           :hovered-heatmap-day="hoveredHeatmapDay"
           :hovered-heatmap-cell="hoveredHeatmapCell"
@@ -4320,10 +4446,27 @@ onBeforeUnmount(() => {
           :habits="localHabits"
           :display-name="displayName"
           @update:hovered-heatmap-day="val => hoveredHeatmapDay = val"
-          @select-heatmap-day="day => { mobileSelectedDay = day; shellTab = 'habits'; }"
+          @select-heatmap-day="showHabitDay"
           @toast="msg => showToast(msg)"
         />
       </section>
+
+      <details v-if="shellTab === 'insights'" class="calm-page calm-advanced" @toggle="showAdherence = $event.currentTarget.open">
+        <summary>Check-in consistency</summary>
+        <ZoetiCoachAdherenceHud
+          v-if="showAdherence"
+          :is-ashish="isAshish"
+          :is-jyoti="isJyoti"
+          :user-id="effectiveUserId"
+          :display-name="displayName"
+          :current-day="props.currentDay"
+          :consistency-score="consistencyScore"
+          :system-streak="systemStreak"
+          :today-completed-count="todayCompletedCount"
+          :today-scheduled-count="todayScheduledCount"
+          :today-habits="todayScheduledHabits"
+        />
+      </details>
 
       <details v-if="shellTab === 'insights'" class="calm-page calm-advanced">
         <summary>Tools and saved observations</summary>
@@ -4371,10 +4514,11 @@ onBeforeUnmount(() => {
           :monthly-total-earned="monthlyTotalEarned"
           :rewards-editing="rewardsEditing"
           :rewards-draft="rewardsDraft"
+          :rewards-saving="rewardsSaving"
+          :reward-save-error="rewardSaveError"
           :active-rewards="rewards"
           :reward-ledger="rewardLedger"
           :is-redeeming="isRedeemingReward"
-          :is-claimed-this-month="isRewardClaimedThisMonth"
           :can-afford-reward="r => availableWallet >= r.cost"
           @start-editing="startEditingRewards"
           @cancel-editing="cancelEditingRewards"
@@ -4395,13 +4539,16 @@ onBeforeUnmount(() => {
       >
         <div class="calm-page__head"><div><h1>Review</h1><p>Look back on the week and decide what to keep doing.</p></div></div>
         <SundayReview
-          :weekly-review="weeklyReview"
+          :weekly-review="reviewDraft"
+          :save-message="reviewSaveMessage"
+          :save-error="['failed', 'conflict'].includes(reviewEditRecord?.status)"
+          :save-disabled="reviewSaving || reviewEditRecord?.status === 'queued'"
           :title="sundaySummary.title"
           :share-text="sundayShareText"
           :completed-slots="sundaySummary.completed_slots"
           :missed-slots="sundaySummary.missed_slots"
           :streak-days="sundaySummary.streak"
-          @save-review="saveState"
+          @save-review="saveReviewDraft"
           @toast="msg => showToast(msg)"
         />
       </section>
@@ -4629,7 +4776,12 @@ onBeforeUnmount(() => {
 
       <!-- Protocol Settings & Dynamic Scoring Tiers Modal -->
       <ProtocolSettingsModal
+        v-if="settingsRequested"
         :is-open="isProtocolSettingsOpen"
+        :focus-return-target="calmAccountBtnRef"
+        :notifications-supported="notificationsSupported"
+        :notifications-enabled="dueNowNotificationsEnabled"
+        :notification-permission="notificationPermission"
         :progressive-settings="progressiveSettings"
         :tier-thresholds="tierThresholds"
         :today-possible-daily-points="todayPossibleDailyPoints"
@@ -4652,12 +4804,14 @@ onBeforeUnmount(() => {
         @delete-protocol="handleDeleteProtocol"
         @import-protocol="handleImportProtocol"
         @open-wizard="isProtocolWizardOpen = true"
+        @toggle-notifications="handleToggleDueNowNotifications"
         @toast="msg => showToast(msg)"
       />
 
-      <!-- Universal Partner Pairing Modal (Invite Code, Link, QR & Peer Link) -->
+      <!-- Partner invitations -->
       <UniversalPartnerPairModal
         :is-open="isUniversalPartnerPairModalOpen"
+        :focus-return-target="calmAccountBtnRef"
         :user-id="effectiveUserId"
         :display-name="displayName"
         :is-ashish="isAshish"
@@ -4768,6 +4922,29 @@ onBeforeUnmount(() => {
   padding: 0;
   box-shadow: none;
 }
+.dashboard-flow > #habits { max-width: 45rem; }
+.habits-views {
+  display: flex;
+  width: fit-content;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 16px;
+  background: #fff;
+  border: 1px solid #dce1d3;
+  border-radius: 12px;
+}
+.habits-views button {
+  min-height: 44px;
+  padding-inline: 16px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-weight: 650;
+}
+.habits-views [aria-pressed='true'] { background: #d9f27a; }
+.habits-views button:focus-visible,
+#habits [aria-label='Habit list']:focus-visible { outline: 2px solid #435a1e; outline-offset: 2px; }
 .calm-page__head {
   display: flex;
   flex-wrap: wrap;
@@ -4940,6 +5117,7 @@ onBeforeUnmount(() => {
   .dashboard-flow {
     width: min(1080px, calc(100% - clamp(28px, 4vw, 80px)));
     margin-top: 28px;
+    container: dashboard / inline-size;
   }
   .calm-sheet {
     align-items: center;
@@ -4951,6 +5129,15 @@ onBeforeUnmount(() => {
     padding: 20px;
   }
 }
+@container dashboard (max-width: 32rem) {
+  .calm-chrome { grid-template-columns: minmax(0, 1fr) auto; }
+  .calm-tabs {
+    grid-area: 2 / 1 / 3 / -1;
+    justify-self: center;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+}
 @media (max-width: 767px) {
   .dashboard-flow {
     width: min(100% - 28px, 720px);
@@ -4959,12 +5146,14 @@ onBeforeUnmount(() => {
   .calm-chrome { grid-template-columns: minmax(0, 1fr) auto; }
   .calm-tabs {
     position: fixed;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.5em), 1fr));
+    font-size: .75rem;
     z-index: 70;
     left: 0;
     right: 0;
     bottom: 0;
     width: auto;
-    justify-content: space-between;
     padding: 5px max(10px, env(safe-area-inset-right, 0px)) calc(5px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
     border: 0;
     border-top: 1px solid #e0e4d7;
@@ -4972,12 +5161,15 @@ onBeforeUnmount(() => {
     background: #fbfcf8;
   }
   .calm-tabs button {
-    flex: 1 1 0;
     flex-direction: column;
+    min-width: 0;
     min-height: 56px;
     gap: 3px;
     padding: 2px 4px;
-    font-size: .75rem;
+    font-size: inherit;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
   }
   .calm-tabs button[aria-current='page'] { background: transparent; }
   .calm-tab-icon { width: 48px; min-height: 27px; border-radius: 99px; }

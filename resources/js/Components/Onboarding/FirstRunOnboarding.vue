@@ -24,7 +24,9 @@ import { PROTOCOL_ARCHETYPES } from '@/Composables/useDynamicProtocols';
 const props = defineProps({
   initialName: { type: String, default: '' },
   userEmail: { type: String, default: '' },
-  userId: { type: String, default: 'guest' }
+  userId: { type: String, default: 'guest' },
+  saving: Boolean,
+  saveError: { type: String, default: '' },
 });
 
 const emit = defineEmits(['complete', 'skip']);
@@ -105,11 +107,13 @@ const commercialArchetypes = [
     name: 'Family time',
     icon: Heart,
     colorClass: 'text-pink-400 border-pink-500/40 bg-pink-500/10',
-    description: 'Make space for family time and a few habits of your own.'
+    description: 'A starter routine for early parenting and family time.'
   }
 ];
 
 const archetypeOptions = computed(() => commercialArchetypes);
+const chosenArchetype = computed(() => archetypeOptions.value.find(option => option.id === selectedArchetypeId.value));
+const startingHabits = computed(() => PROTOCOL_ARCHETYPES[chosenArchetype.value.key].habits);
 
 // Step 3: Circadian Rhythm Tuning
 const wakeTime = ref('05:30');
@@ -136,16 +140,14 @@ const handleBack = () => {
   }
 };
 
-const handleFinish = () => {
-  const options = archetypeOptions.value || [];
-  const chosenArchetype = options.find(a => a.id === selectedArchetypeId.value) || options[0] || {};
-  
+const handleFinish = (startBlank = false) => {
+  if (props.saving) return;
   emit('complete', {
     displayName: displayName.value.trim() || 'Guest',
     goal: selectedGoal.value,
     archetypeId: selectedArchetypeId.value,
-    archetypeKey: chosenArchetype.key || 'founder',
-    circadian: {
+    startingHabits: startBlank ? [] : startingHabits.value,
+    circadian: startBlank ? null : {
       wakeTime: wakeTime.value,
       workStart: workStart.value,
       workEnd: workEnd.value,
@@ -178,6 +180,7 @@ const handleSkip = () => {
             id="onboarding-skip-btn"
             class="onb-skip"
             @click="handleSkip"
+            :disabled="saving"
           >
             Skip
           </button>
@@ -255,6 +258,7 @@ const handleSkip = () => {
               v-for="arch in archetypeOptions"
               :key="arch.id"
               type="button"
+              :disabled="saving"
               :id="`onboarding-archetype-${arch.key}`"
               class="onb-arch onboarding-archetype-card"
               :class="{ 'is-selected': selectedArchetypeId === arch.id }"
@@ -275,6 +279,13 @@ const handleSkip = () => {
               </span>
             </button>
           </div>
+          <details class="onb-starter-preview">
+            <summary>Preview starter habits · {{ startingHabits.length }}</summary>
+            <ul>
+              <li v-for="habit in startingHabits" :key="habit.id">{{ habit.name }}</li>
+            </ul>
+          </details>
+          <button type="button" class="onb-back" :disabled="saving" @click="handleFinish(true)">Start with one habit</button>
         </div>
 
         <!-- ══ STEP 3: CIRCADIAN SCHEDULE & LAUNCH ══ -->
@@ -293,6 +304,7 @@ const handleSkip = () => {
               <label for="onboarding-wake-time">Wake time</label>
               <input
                 type="time"
+                :disabled="saving"
                 v-model="wakeTime"
                 id="onboarding-wake-time"
               />
@@ -309,6 +321,7 @@ const handleSkip = () => {
               <label for="onboarding-sleep-time">Bedtime</label>
               <input
                 type="time"
+                :disabled="saving"
                 v-model="sleepTime"
                 id="onboarding-sleep-time"
               />
@@ -325,9 +338,9 @@ const handleSkip = () => {
             </span>
             <span class="onb-card__copy">
               <span class="onb-card__title">
-                {{ displayName }}’s list · {{ archetypeOptions.find(a => a.id === selectedArchetypeId)?.name }}
+                {{ displayName }}’s list · {{ chosenArchetype.name }}
               </span>
-              <span class="onb-card__sub">Your list is saved on this device and can sync when you are signed in.</span>
+              <span class="onb-card__sub">{{ startingHabits.length }} starter habits</span>
             </span>
           </div>
         </div>
@@ -335,10 +348,12 @@ const handleSkip = () => {
       </div>
 
       <div class="onb-footer">
+        <p v-if="saveError" class="onb-save-error" role="alert">{{ saveError }}</p>
         <button
           v-if="currentStep > 1"
           type="button"
           class="onb-back"
+          :disabled="saving"
           @click="handleBack"
         >
           Back
@@ -349,9 +364,10 @@ const handleSkip = () => {
           type="button"
           id="onboarding-next-btn"
           class="onb-next"
+          :disabled="saving"
           @click="handleNext"
         >
-          <span>{{ currentStep === 3 ? 'Open the list' : 'Continue' }}</span>
+          <span>{{ saving ? 'Saving list…' : currentStep === 3 ? 'Open the list' : 'Continue' }}</span>
         </button>
       </div>
 
@@ -395,6 +411,22 @@ const handleSkip = () => {
 
 .onb-top,
 .onb-body,
+.onb-starter-preview summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+
+.onb-starter-preview li {
+  margin-block: .4rem;
+  overflow-wrap: anywhere;
+}
+
+.onb-save-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .onb-footer {
   box-sizing: border-box;
   min-width: 0;

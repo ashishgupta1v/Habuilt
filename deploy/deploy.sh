@@ -9,6 +9,7 @@ set -e
 APP_DIR="/var/www/Habuilt"
 BRANCH="${1:-HB-AG-01}"
 SENTRY_ARG="${2:-}"
+VERIFIED_SHA="${3:?Expected the Git commit verified by CI}"
 
 as_root() {
   if [ "$(id -u)" -eq 0 ]; then
@@ -25,12 +26,11 @@ echo "=========================================================="
 
 cd "${APP_DIR}"
 
-# 1. Update Git Repository
-echo "--> Fetching and checking out branch: ${BRANCH}..."
-git fetch origin "${BRANCH}"
-git checkout -B "${BRANCH}" "origin/${BRANCH}" || git checkout "${BRANCH}"
-git reset --hard "origin/${BRANCH}"
-git pull origin "${BRANCH}"
+# 1. Confirm the checkout passed the CI release checks.
+if [ "$(git rev-parse HEAD)" != "${VERIFIED_SHA}" ]; then
+    echo "Deploy checkout differs from the verified commit."
+    exit 1
+fi
 
 # 2. Environment Verification
 if [ ! -f .env ]; then
@@ -142,6 +142,7 @@ fi
 echo "--> Running local smoke checks on port 8005..."
 sleep 2
 LANDING_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8005/ || echo "000")
+READY_STATUS=$(curl -s --max-time 8 -o /dev/null -w "%{http_code}" http://127.0.0.1:8005/api/ready) || READY_STATUS=000
 EXPORT_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8005/api/account-export || echo "000")
 MISSING_FILE=$(mktemp)
 MISSING_STATUS=$(curl -s -o "${MISSING_FILE}" -w "%{http_code}" http://127.0.0.1:8005/missing-habuilt-page || echo "000")
@@ -153,8 +154,8 @@ fi
 rm -f "${MISSING_FILE}"
 
 echo "=========================================================="
-echo " smoke landing=${LANDING_STATUS} export=${EXPORT_STATUS} missing=${MISSING_STATUS}"
-if [ "$LANDING_STATUS" != "200" ] || [ "$EXPORT_STATUS" != "401" ]; then
+echo " smoke landing=${LANDING_STATUS} ready=${READY_STATUS} export=${EXPORT_STATUS} missing=${MISSING_STATUS}"
+if [ "$LANDING_STATUS" != "200" ] || [ "$READY_STATUS" != "200" ] || [ "$EXPORT_STATUS" != "401" ]; then
     echo " Smoke check failed"
     exit 1
 fi

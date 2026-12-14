@@ -1,13 +1,12 @@
 import { createApp, h } from 'vue';
-import { createInertiaApp } from '@inertiajs/vue3';
 
 import '../css/app.css';
 import '../css/landing.css';
 import '../css/design-system/framer-bento.css';
-import MainSPA from './Pages/Main.vue';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Capacitor } from '@capacitor/core';
 import { telemetry } from './lib/telemetry.js';
+import { PASSWORD_RESET_PATH } from './lib/authFlow.js';
 
 // Early initialization of global error & telemetry listeners
 telemetry.init();
@@ -23,18 +22,27 @@ if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
 }
 
 const rootElement = document.getElementById('app');
-const mountMainSPA = () => {
-  if (rootElement) {
-    const app = createApp(MainSPA);
-    telemetry.init(app);
-    app.mount(rootElement);
-  }
+const pages = import.meta.glob('./Pages/**/*.vue');
+
+const resolvePage = async (name) => {
+  const loadPage = pages['./Pages/' + name + '.vue'];
+  if (!loadPage) throw new Error('Inertia page not found: ' + name);
+  return (await loadPage()).default;
+};
+
+const mountMainSPA = async () => {
+  if (!rootElement) return;
+  const page = await resolvePage(window.location.pathname === PASSWORD_RESET_PATH ? 'PasswordReset' : 'Main');
+  const app = createApp(page);
+  telemetry.init(app);
+  app.mount(rootElement);
 };
 
 let initialPage = null;
 
 try {
-  const raw = rootElement?.dataset?.page;
+  const raw = document.querySelector('script[type="application/json"][data-page="app"]')?.textContent
+    ?? rootElement?.dataset?.page;
   initialPage = raw ? JSON.parse(raw) : null;
 } catch {
   initialPage = null;
@@ -49,18 +57,9 @@ const canBootInertia = !!(
 );
 
 if (canBootInertia) {
-  createInertiaApp({
+  import('@inertiajs/vue3').then(({ createInertiaApp }) => createInertiaApp({
     page: initialPage,
-    resolve: (name) => {
-      const pages = import.meta.glob('./Pages/**/*.vue', { eager: true });
-      const page = pages[`./Pages/${name}.vue`];
-
-      if (!page) {
-        throw new Error(`Inertia page not found: ${name}`);
-      }
-
-      return page;
-    },
+    resolve: resolvePage,
     setup({ el, App, props, plugin }) {
       const app = createApp({ render: () => h(App, props) });
       telemetry.init(app);
@@ -69,9 +68,7 @@ if (canBootInertia) {
     progress: {
       color: '#111827',
     },
-  }).catch(() => {
-    mountMainSPA();
-  });
+  })).catch(mountMainSPA);
 } else {
   // Pure SPA fallback for Vercel static deployment
   mountMainSPA();

@@ -55,7 +55,7 @@ class HabuiltWidgetPlugin : Plugin() {
             }
 
             // The habits snapshot is only for the home-screen display. Completions go to Laravel.
-            Thread { LaravelCheckInClient.flush(context) }.start()
+            Thread { LaravelCheckInClient.flushAfterWidgetUpdate(context) }.start()
             HabuiltDueNowWidget.updateAllWidgets(context)
             HabitReminderScheduler.scheduleNext(context)
 

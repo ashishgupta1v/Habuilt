@@ -74,26 +74,10 @@ function keepTabInDialog(event) {
   (event.shiftKey ? controls.at(-1) : controls[0]).focus();
 }
 
-// Smart Suggestions
 const habitPresets = [
-  { name: 'Spinal Mobility — In Bed', slot: 'morning', cat: 'fitness', pts: 1, time: { start: '05:00', end: '05:15' }, hint: 'Cat-cow, thoracic extensions, gentle hamstring stretch' },
-  { name: '500ml Warm Water + Lemon', slot: 'morning', cat: 'nutrition', pts: 1, time: { start: '05:15', end: '05:20' }, hint: 'With 1 pinch pink Himalayan salt + B12/ALA' },
-  { name: 'Padma Sadhana & Surya Namaskar', slot: 'morning', cat: 'fitness', pts: 2, time: { start: '05:20', end: '05:40' }, hint: 'Synchronize breath with movement' },
-  { name: 'Sudarshan Kriya & Pranayama', slot: 'morning', cat: 'rest', pts: 2, time: { start: '05:40', end: '05:55' }, hint: '3 stages pranayama followed by Kriya' },
-  { name: 'Meditation & Deep Silence', slot: 'morning', cat: 'rest', pts: 1, time: { start: '05:55', end: '06:05' }, hint: 'Witness mode, zero effort' },
-  { name: 'Deep Architecture Focus Block 1', slot: 'work', cat: 'work', pts: 3, time: { start: '08:45', end: '10:15' }, hint: 'No Slack, phone in airplane mode, high-leverage coding' },
-  { name: 'High-Leverage Work Block 2', slot: 'work', cat: 'work', pts: 2, time: { start: '11:00', end: '12:30' }, hint: 'Core product milestones & pipeline execution' },
-  { name: 'Balanced Protein Lunch', slot: 'work', cat: 'nutrition', pts: 1, time: { start: '13:00', end: '13:45' }, hint: 'Whole foods + cooked vegetables + D3/Omega-3' },
-  { name: 'Post-Lunch 15m Walk', slot: 'work', cat: 'fitness', pts: 1, time: { start: '13:45', end: '14:00' }, hint: 'Gentle digestion stroll, natural sunlight' },
-  { name: 'Workday Shutdown Ritual', slot: 'evening', cat: 'work', pts: 1, time: { start: '18:30', end: '18:35' }, hint: 'Close tabs, clean workspace, set top 3 for tomorrow' },
-  { name: 'Family Stroller Walk', slot: 'evening', cat: 'family', pts: 2, time: { start: '18:35', end: '19:05' }, hint: '100% presence with family, zero screen check' },
-  { name: 'Shared Family Dinner', slot: 'evening', cat: 'family', pts: 1, time: { start: '19:25', end: '20:15' }, hint: 'Warm cooked meal, mindful conversations' },
-  { name: 'Day Journaling & 3 Wins Log', slot: 'evening', cat: 'rest', pts: 1, time: { start: '21:00', end: '21:05' }, hint: 'Record what went well and key learnings' },
-  { name: 'Night Supplement — Magnesium', slot: 'evening', cat: 'nutrition', pts: 1, time: { start: '21:15', end: '21:20' }, hint: 'Magnesium glycinate with warm water/milk' },
-  { name: 'Lights Out & Deep Recovery Sleep', slot: 'evening', cat: 'rest', pts: 2, time: { start: '21:30', end: '05:00' }, hint: 'Pitch black, cool bedroom, 7-8 hours target' },
-  { name: 'Drink 3.5L Daily Water Protocol', slot: 'anytime', cat: 'nutrition', pts: 1, timed: false, hint: 'Track 2 mineral bottles throughout the day' },
-  { name: 'No Refined Sugar / Clean Whole Foods', slot: 'anytime', cat: 'nutrition', pts: 2, timed: false, hint: 'Zero processed sugar, zero junk food' },
-  { name: 'Movement Break Every 45 Minutes', slot: 'anytime', cat: 'fitness', pts: 1, timed: false, hint: 'Stand up, decompress spine, drink water' },
+  { name: 'Walk outside', category: 'fitness' },
+  { name: 'Read a few pages', category: 'rest' },
+  { name: 'Write a note', category: 'rest' },
 ];
 
 const { categories: categoryOptions, reloadCategories: reloadTaxonomyCategories } = useCategoryTaxonomy(
@@ -145,20 +129,12 @@ const computedSlot = computed(() => {
   return 'evening';
 });
 
-// Apply a preset
-const applyPreset = (preset) => {
-  name.value = preset.name;
-  category.value = preset.cat;
-  points.value = preset.pts;
-  hint.value = preset.hint || '';
-  if (preset.timed === false) {
-    isTimed.value = false;
-    timeSlot.value = preset.slot;
-  } else if (preset.time) {
-    isTimed.value = true;
-    startTime.value = preset.time.start;
-    endTime.value = preset.time.end;
-  }
+const applyPreset = ({ name: title, category: selectedCategory }) => {
+  name.value = title;
+  category.value = selectedCategory;
+  isTimed.value = false;
+  timeSlot.value = 'anytime';
+  clearError();
 };
 
 // Toggle custom day selection
@@ -310,23 +286,6 @@ function confirmHabitAction() {
         </button>
       </div>
 
-      <!-- Quick Template Suggestions (Add mode only) -->
-      <div v-if="!habit" class="habit-modal__presets">
-        <span class="habit-modal__presets-label">Suggestions</span>
-        <div class="habit-modal__presets-scroll">
-          <button
-            v-for="(p, idx) in habitPresets.slice(0, 8)"
-            :key="'preset-' + idx"
-            type="button"
-            class="habit-preset-chip"
-            :disabled="saving"
-            @click="applyPreset(p)"
-          >
-            + {{ p.name.length > 22 ? p.name.slice(0, 22) + '…' : p.name }}
-          </button>
-        </div>
-      </div>
-
       <!-- Modal Body Form -->
       <div class="habit-modal__body">
         <fieldset class="habit-modal__fields" :disabled="saving" @input="clearError">
@@ -353,6 +312,14 @@ function confirmHabitAction() {
             :aria-invalid="invalidField === 'name'"
             :aria-describedby="invalidField === 'name' ? 'habit-form-error' : undefined"
           />
+        </div>
+
+        <div v-if="!habit" class="habit-modal__presets" role="group" aria-label="Habit suggestions">
+          <span class="habit-modal__presets-label">Or try a suggestion</span>
+          <div class="habit-modal__preset-options">
+            <button v-for="preset in habitPresets" :key="preset.name" type="button"
+              class="habit-preset-chip" @click="applyPreset(preset)">{{ preset.name }}</button>
+          </div>
         </div>
 
         <!-- 2. Timing Mode Switch & Pickers -->
@@ -648,49 +615,20 @@ function confirmHabitAction() {
   color: #0C110D;
 }
 
-.habit-modal__presets {
-  padding: 0.65rem 1.5rem;
-  background: #f8fafc;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  overflow: hidden;
-}
-
-.habit-modal__presets-label {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #475569;
-  white-space: nowrap;
-}
-
-.habit-modal__presets-scroll {
-  display: flex;
-  gap: 0.4rem;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 2px;
-}
-
-.habit-modal__presets-scroll::-webkit-scrollbar {
-  display: none;
-}
-
+.habit-modal__presets { display: grid; gap: 6px; margin-block: 4px 12px; }
+.habit-modal__presets-label { font-size: 0.8rem; font-weight: 650; color: #475569; }
+.habit-modal__preset-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .habit-preset-chip {
-  background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.12);
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid #b7c1ac;
+  border-radius: 10px;
+  background: #fff;
   color: #1e293b;
-  font-size: 0.74rem;
+  font: inherit;
+  font-size: 0.82rem;
   font-weight: 600;
-  padding: 0.3rem 0.65rem;
-  border-radius: 2rem;
-  white-space: nowrap;
   cursor: pointer;
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .habit-preset-chip:hover {

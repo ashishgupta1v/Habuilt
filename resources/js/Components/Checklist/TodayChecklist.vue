@@ -317,7 +317,7 @@ const availableTimeSlots = computed(() => {
 </template>
 
 <style scoped>
-.mobile-daily { gap: 10px; }
+.mobile-daily { display: block; }
 .mobile-daily .mobile-week-strip {
   border: 1px solid #dce1d3; background: #fff; box-shadow: none; border-radius: 13px;
 }

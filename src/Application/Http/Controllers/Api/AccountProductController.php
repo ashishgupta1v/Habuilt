@@ -10,6 +10,7 @@ use App\Services\Review\SundayWeekSummary;
 use App\Support\CurrentUserResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -231,6 +232,7 @@ final class AccountProductController
                 'id' => (string) Str::uuid(),
                 'user_id' => $userId,
                 'reward_id' => (string) $locked->id,
+                'reward_name' => (string) $locked->name,
                 'cost_points' => $cost,
                 'redeemed_at' => now(),
                 'created_at' => now(),
@@ -441,7 +443,7 @@ final class AccountProductController
     }
 
     /**
-     * @return array{balance: int, earned: int, spent: int, rewards: array<int, array{id: string, name: string, cost_points: int}>, redemptions: array<int, array{id: string, reward_id: string, cost_points: int, redeemed_at: string|null}>}
+     * @return array{balance: int, earned: int, spent: int, rewards: array<int, array{id: string, name: string, cost_points: int}>, redemptions: array<int, array{id: string, reward_id: string, reward_name: string|null, cost_points: int, redeemed_at: string|null}>}
      */
     private function rewardPayload(string $userId): array
     {
@@ -457,6 +459,7 @@ final class AccountProductController
                 'cost_points' => (int) $row->cost_points,
             ])
             ->all();
+        $catalogNames = array_column($rewards, 'name', 'id');
         $redemptions = DB::table('user_reward_redemptions')
             ->where('user_id', $userId)
             ->orderByDesc('redeemed_at')
@@ -464,8 +467,9 @@ final class AccountProductController
             ->map(static fn (object $row): array => [
                 'id' => (string) $row->id,
                 'reward_id' => (string) $row->reward_id,
+                'reward_name' => $row->reward_name ?? $catalogNames[$row->reward_id] ?? null,
                 'cost_points' => (int) $row->cost_points,
-                'redeemed_at' => $row->redeemed_at === null ? null : (string) $row->redeemed_at,
+                'redeemed_at' => $row->redeemed_at === null ? null : Carbon::parse($row->redeemed_at, 'UTC')->toIso8601ZuluString(),
             ])
             ->all();
 

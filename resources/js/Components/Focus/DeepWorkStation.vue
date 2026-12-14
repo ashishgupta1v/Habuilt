@@ -17,6 +17,7 @@ import {
   Waves,
   Headphones,
   CloudRain,
+  ChevronDown,
   Radio,
 } from 'lucide-vue-next';
 
@@ -111,6 +112,7 @@ onUnmounted(() => {
         </div>
       </div>
       <button
+        v-if="timerState"
         id="focus-btn-sound"
         type="button"
         class="focus-station-sound-toggle"
@@ -252,146 +254,6 @@ onUnmounted(() => {
 
     <!-- Launcher Setup View -->
     <div v-else class="focus-station-launcher">
-      <!-- Duration Selection -->
-      <div class="focus-station-section">
-        <label class="focus-station-section-label">
-          <Clock class="icon-xs" />
-          <span>Duration</span>
-        </label>
-        <div class="focus-station-presets-grid">
-          <button
-            v-for="min in [15, 25, 50, 90, 120]"
-            :key="'focus-dur-' + min"
-            :id="'focus-dur-btn-' + min"
-            type="button"
-            class="focus-preset-chip"
-            :aria-pressed="timerLauncherDuration === min && !customTimerMin"
-            :class="{ 'focus-preset-chip--active': timerLauncherDuration === min && !customTimerMin }"
-            @click="emit('update:timerLauncherDuration', min); emit('update:customTimerMin', null)"
-          >
-            <span class="focus-preset-num">{{ min }}</span>
-            <span class="focus-preset-label">min</span>
-          </button>
-          <div class="focus-custom-chip" :class="{ 'focus-custom-chip--active': !!customTimerMin }">
-            <input
-              id="focus-custom-input"
-              :value="customTimerMin"
-              @input="emit('update:customTimerMin', $event.target.value ? Number($event.target.value) : null)"
-              type="number"
-              min="1"
-              max="300"
-              placeholder="Custom"
-              aria-label="Custom duration in minutes"
-              class="focus-custom-input"
-            />
-            <span class="focus-custom-unit">min</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Ambient Focus Soundscape Selection -->
-      <div class="focus-station-section">
-        <div class="focus-station-soundscape-header">
-          <label class="focus-station-section-label">
-            <Headphones class="icon-xs" />
-            <span>Background sound</span>
-          </label>
-          <div v-if="soundscapeType !== 'off'" class="focus-soundscape-vol-inline">
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              :value="soundscapeVolume"
-              @input="emit('update-soundscape-volume', $event.target.value)"
-              class="focus-soundscape-slider"
-              aria-label="Background sound volume"
-            />
-            <span class="focus-soundscape-vol-val mono-num">{{ Math.round(soundscapeVolume * 100) }}%</span>
-            <button
-              type="button"
-              class="focus-soundscape-preview-btn"
-              :class="{ 'focus-soundscape-preview-btn--active': isSoundscapePlaying }"
-              @click="emit('toggle-soundscape-manual')"
-            >
-              {{ isSoundscapePlaying ? 'Stop' : 'Test' }}
-            </button>
-          </div>
-        </div>
-        <div class="focus-soundscape-grid">
-          <button
-            type="button"
-            class="focus-soundscape-card"
-            :class="{ 'focus-soundscape-card--active': soundscapeType === 'off' }"
-            @click="emit('set-soundscape-type', 'off')"
-          >
-            <Radio class="icon-xs" />
-            <div class="focus-soundscape-card-text">
-              <span class="focus-soundscape-card-name">Silent</span>
-              <span class="focus-soundscape-card-desc">Standard timer</span>
-            </div>
-          </button>
-          <button
-            type="button"
-            class="focus-soundscape-card"
-            :class="{ 'focus-soundscape-card--active': soundscapeType === 'binaural_40hz' }"
-            @click="emit('set-soundscape-type', 'binaural_40hz')"
-          >
-            <Headphones class="icon-xs" />
-            <div class="focus-soundscape-card-text">
-              <span class="focus-soundscape-card-name">40Hz Binaural</span>
-              <span class="focus-soundscape-card-desc">Gamma sync beats</span>
-            </div>
-          </button>
-          <button
-            type="button"
-            class="focus-soundscape-card"
-            :class="{ 'focus-soundscape-card--active': soundscapeType === 'brown_noise' }"
-            @click="emit('set-soundscape-type', 'brown_noise')"
-          >
-            <Waves class="icon-xs" />
-            <div class="focus-soundscape-card-text">
-              <span class="focus-soundscape-card-name">Brown Noise</span>
-              <span class="focus-soundscape-card-desc">Deep waterfall mask</span>
-            </div>
-          </button>
-          <button
-            type="button"
-            class="focus-soundscape-card"
-            :class="{ 'focus-soundscape-card--active': soundscapeType === 'rain' }"
-            @click="emit('set-soundscape-type', 'rain')"
-          >
-            <CloudRain class="icon-xs" />
-            <div class="focus-soundscape-card-text">
-              <span class="focus-soundscape-card-name">Gentle Rain</span>
-              <span class="focus-soundscape-card-desc">Organic showers</span>
-            </div>
-          </button>
-        </div>
-      </div>
-
-      <!-- Linked Habit Selector -->
-      <div class="focus-station-section">
-        <label class="focus-station-section-label">
-          <Sparkles class="icon-xs" />
-          <span>Link Habit (Auto-Completes Upon Finish)</span>
-        </label>
-        <div class="focus-station-select-wrap">
-          <select
-            id="focus-select-habit"
-            :value="timerLauncherHabitId"
-            @change="emit('update:timerLauncherHabitId', $event.target.value)"
-            class="focus-station-select"
-          >
-            <option value="">— General Focus Session (No habit linked) —</option>
-            <option v-for="h in timerHabitOptions" :key="'focus-opt-' + h.id" :value="h.id">
-              {{ hasCompletedDay(h, currentDay) ? '✓ ' : '○ ' }}{{ h.name }} (+{{ h.points }} pt{{ h.points !== 1 ? 's' : '' }})
-            </option>
-          </select>
-          <ChevronDown class="icon-sm focus-station-select-arrow" />
-        </div>
-      </div>
-
       <!-- Launch Action Button -->
       <button
         id="focus-btn-start"
@@ -400,8 +262,162 @@ onUnmounted(() => {
         @click="emit('start-timer', customTimerMin || timerLauncherDuration, timerLauncherHabitId || null)"
       >
         <Play class="icon-sm" />
-        <span>Start {{ customTimerMin || timerLauncherDuration }}-Minute Focus Session</span>
+        <span>Start {{ customTimerMin || timerLauncherDuration }}-minute focus</span>
       </button>
+
+      <details class="focus-station-options">
+        <summary>Timer options</summary>
+        <button type="button" class="focus-station-sound-toggle" :aria-pressed="timerSoundEnabled"
+          aria-label="Timer chime" @click="emit('update:timerSoundEnabled', !timerSoundEnabled)">
+          <Volume2 v-if="timerSoundEnabled" class="icon-xs" aria-hidden="true" />
+          <VolumeX v-else class="icon-xs" aria-hidden="true" />
+          {{ timerSoundEnabled ? 'Chime on' : 'Chime off' }}
+        </button>
+        <!-- Duration Selection -->
+        <div class="focus-station-section">
+          <label class="focus-station-section-label">
+            <Clock class="icon-xs" />
+            <span>Duration</span>
+          </label>
+          <div class="focus-station-presets-grid">
+            <button
+              v-for="min in [15, 25, 50, 90, 120]"
+              :key="'focus-dur-' + min"
+              :id="'focus-dur-btn-' + min"
+              type="button"
+              class="focus-preset-chip"
+              :aria-pressed="timerLauncherDuration === min && !customTimerMin"
+              :class="{ 'focus-preset-chip--active': timerLauncherDuration === min && !customTimerMin }"
+              @click="emit('update:timerLauncherDuration', min); emit('update:customTimerMin', null)"
+            >
+              <span class="focus-preset-num">{{ min }}</span>
+              <span class="focus-preset-label">min</span>
+            </button>
+            <div class="focus-custom-chip" :class="{ 'focus-custom-chip--active': !!customTimerMin }">
+              <input
+                id="focus-custom-input"
+                :value="customTimerMin"
+                @input="emit('update:customTimerMin', $event.target.value ? Number($event.target.value) : null)"
+                type="number"
+                min="1"
+                max="300"
+                placeholder="Custom"
+                aria-label="Custom duration in minutes"
+                class="focus-custom-input"
+              />
+              <span class="focus-custom-unit">min</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Ambient Focus Soundscape Selection -->
+        <div class="focus-station-section">
+          <div class="focus-station-soundscape-header">
+            <label class="focus-station-section-label">
+              <Headphones class="icon-xs" />
+              <span>Background sound</span>
+            </label>
+            <div v-if="soundscapeType !== 'off'" class="focus-soundscape-vol-inline">
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                :value="soundscapeVolume"
+                @input="emit('update-soundscape-volume', $event.target.value)"
+                class="focus-soundscape-slider"
+                aria-label="Background sound volume"
+              />
+              <span class="focus-soundscape-vol-val mono-num">{{ Math.round(soundscapeVolume * 100) }}%</span>
+              <button
+                type="button"
+                class="focus-soundscape-preview-btn"
+                :class="{ 'focus-soundscape-preview-btn--active': isSoundscapePlaying }"
+                @click="emit('toggle-soundscape-manual')"
+              >
+                {{ isSoundscapePlaying ? 'Stop' : 'Test' }}
+              </button>
+            </div>
+          </div>
+          <div class="focus-soundscape-grid">
+            <button
+              type="button"
+              class="focus-soundscape-card"
+              :class="{ 'focus-soundscape-card--active': soundscapeType === 'off' }"
+              @click="emit('set-soundscape-type', 'off')"
+            >
+              <Radio class="icon-xs" />
+              <div class="focus-soundscape-card-text">
+                <span class="focus-soundscape-card-name">Silent</span>
+                <span class="focus-soundscape-card-desc">Standard timer</span>
+              </div>
+            </button>
+            <button
+              type="button"
+              class="focus-soundscape-card"
+              :class="{ 'focus-soundscape-card--active': soundscapeType === 'binaural_40hz' }"
+              @click="emit('set-soundscape-type', 'binaural_40hz')"
+            >
+              <Headphones class="icon-xs" />
+              <div class="focus-soundscape-card-text">
+                <span class="focus-soundscape-card-name">40Hz Binaural</span>
+                <span class="focus-soundscape-card-desc">Gamma sync beats</span>
+              </div>
+            </button>
+            <button
+              type="button"
+              class="focus-soundscape-card"
+              :class="{ 'focus-soundscape-card--active': soundscapeType === 'brown_noise' }"
+              @click="emit('set-soundscape-type', 'brown_noise')"
+            >
+              <Waves class="icon-xs" />
+              <div class="focus-soundscape-card-text">
+                <span class="focus-soundscape-card-name">Brown Noise</span>
+                <span class="focus-soundscape-card-desc">Deep waterfall mask</span>
+              </div>
+            </button>
+            <button
+              type="button"
+              class="focus-soundscape-card"
+              :class="{ 'focus-soundscape-card--active': soundscapeType === 'rain' }"
+              @click="emit('set-soundscape-type', 'rain')"
+            >
+              <CloudRain class="icon-xs" />
+              <div class="focus-soundscape-card-text">
+                <span class="focus-soundscape-card-name">Gentle Rain</span>
+                <span class="focus-soundscape-card-desc">Organic showers</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Linked Habit Selector -->
+        <div class="focus-station-section">
+          <label for="focus-select-habit" class="focus-station-section-label">
+            <Sparkles class="icon-xs" />
+            <span>Link Habit (Auto-Completes Upon Finish)</span>
+          </label>
+          <div class="focus-station-select-wrap">
+            <select
+              id="focus-select-habit"
+              :value="timerLauncherHabitId"
+              @change="emit('update:timerLauncherHabitId', $event.target.value)"
+              class="focus-station-select"
+            >
+              <option value="">— General Focus Session (No habit linked) —</option>
+              <option v-for="h in timerHabitOptions" :key="'focus-opt-' + h.id" :value="h.id">
+                {{ hasCompletedDay(h, currentDay) ? '✓ ' : '○ ' }}{{ h.name }} (+{{ h.points }} pt{{ h.points !== 1 ? 's' : '' }})
+              </option>
+            </select>
+            <ChevronDown class="icon-sm focus-station-select-arrow" />
+          </div>
+        </div>
+      </details>
     </div>
   </section>
 </template>
+
+<style scoped>
+.focus-station-options summary { min-height: 44px; padding: 10px 0; font-weight: 650; cursor: pointer; }
+.focus-station-options .focus-station-section { margin-block-start: 12px; }
+</style>

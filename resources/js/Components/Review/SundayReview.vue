@@ -4,6 +4,9 @@ import { Copy, MessageSquare } from 'lucide-vue-next';
 
 const props = defineProps({
   weeklyReview: { type: Object, required: true },
+  saveMessage: { type: String, default: '' },
+  saveError: Boolean,
+  saveDisabled: Boolean,
   title: { type: String, default: '' },
   shareText: { type: String, default: '' },
   completedSlots: { type: Number, default: 0 },
@@ -16,16 +19,7 @@ const emit = defineEmits([
   'toast',
 ]);
 
-const saveFeedback = ref(false);
 const copiedDebrief = ref(false);
-
-const handleSave = () => {
-  emit('save-review');
-  saveFeedback.value = true;
-  setTimeout(() => {
-    saveFeedback.value = false;
-  }, 2000);
-};
 
 const reviewTitle = computed(() => (props.title && props.title.trim()) || 'This week');
 
@@ -95,25 +89,24 @@ const copyWhatsAppDebrief = async () => {
       <h2 id="week-notes-title">Private notes</h2>
       <p class="week-review__muted">Use what you noticed to plan next week.</p>
       <div class="week-review__notes">
-        <label><span>What went well?</span><textarea v-model="weeklyReview.reflections.wins" rows="3" @blur="handleSave"></textarea></label>
-        <label><span>What got in the way?</span><textarea v-model="weeklyReview.reflections.misses" rows="3" @blur="handleSave"></textarea></label>
-        <label><span>How did the week feel?</span><textarea v-model="weeklyReview.reflections.healthCheck" rows="3" @blur="handleSave"></textarea></label>
-        <label><span>What will you try next week?</span><textarea v-model="weeklyReview.reflections.nextWeekFocus" rows="3" @blur="handleSave"></textarea></label>
+        <label><span>What went well?</span><textarea v-model="weeklyReview.reflections.wins" rows="3" :readonly="saveDisabled"></textarea></label>
+        <label><span>What got in the way?</span><textarea v-model="weeklyReview.reflections.misses" rows="3" :readonly="saveDisabled"></textarea></label>
+        <label><span>How did the week feel?</span><textarea v-model="weeklyReview.reflections.healthCheck" rows="3" :readonly="saveDisabled"></textarea></label>
+        <label><span>What will you try next week?</span><textarea v-model="weeklyReview.reflections.nextWeekFocus" rows="3" :readonly="saveDisabled"></textarea></label>
       </div>
+      <details v-if="weeklyReview.checks?.length" class="week-review__disclosure">
+        <summary>Reflection checklist</summary>
+        <ul class="week-review__checklist">
+          <li v-for="(check, index) in weeklyReview.checks" :key="index">
+            <label><input v-model="check.done" type="checkbox" :disabled="saveDisabled"> {{ check.text }}</label>
+          </li>
+        </ul>
+      </details>
       <div class="week-review__actions">
-        <button type="button" class="week-review__button week-review__button--primary" @click="handleSave">Save notes</button>
-        <span v-if="saveFeedback" role="status" class="week-review__muted">Notes saved on this device</span>
+        <button type="button" class="week-review__button week-review__button--primary" :disabled="saveDisabled" @click="emit('save-review')">Save notes</button>
+        <span v-if="saveMessage" :role="saveError ? 'alert' : 'status'" class="week-review__muted">{{ saveMessage }}</span>
       </div>
     </section>
-
-    <details v-if="weeklyReview.checks?.length" class="week-review__disclosure">
-      <summary>Reflection checklist</summary>
-      <ul class="week-review__checklist">
-        <li v-for="(check, index) in weeklyReview.checks" :key="index">
-          <label><input v-model="check.done" type="checkbox" @change="handleSave"> {{ check.text }}</label>
-        </li>
-      </ul>
-    </details>
 
     <details class="week-review__disclosure">
       <summary>Share weekly summary</summary>

@@ -7,6 +7,7 @@ use App\Http\Controllers\HabitCheckInController;
 use App\Http\Controllers\HabitCheckInDeleteController;
 use App\Http\Controllers\HabitProgressResetController;
 use App\Http\Middleware\VerifyApiAuthorization;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
@@ -16,6 +17,13 @@ Route::get('/auth', static fn () => Inertia::render('Auth'))->name('auth');
 Route::get('/login', static fn () => Inertia::render('Auth'))->name('login');
 Route::get('/landing', static fn () => Inertia::render('Auth'))->name('landing');
 Route::get('/auth/callback', DashboardController::class)->name('auth.callback');
+Route::get('/auth/reset-password', static function (Request $request) {
+    $response = Inertia::render('PasswordReset')->toResponse($request);
+    $response->headers->set('Cache-Control', 'no-store');
+    $response->headers->set('Referrer-Policy', 'no-referrer');
+
+    return $response;
+})->name('auth.password-reset');
 
 // Legal & Compliance Routes (GDPR, CCPA & App Store Review Compliance)
 Route::get('/privacy', static fn () => Inertia::render('Privacy'))->name('privacy');

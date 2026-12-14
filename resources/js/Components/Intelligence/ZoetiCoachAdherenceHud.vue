@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, useId, watch } from 'vue';
 import {
   Activity,
   Flame,
@@ -7,10 +7,7 @@ import {
   TrendingUp,
   ShieldCheck,
   CheckCircle2,
-  RefreshCw,
   ExternalLink,
-  ChevronDown,
-  ChevronUp,
   Heart,
   Clock,
   Sparkles,
@@ -26,8 +23,9 @@ import {
 } from 'lucide-vue-next';
 import {
   fetchZoetiCoachAdherence,
+  getZoetiCoachConnection,
   getZoetiCoachQueueCount,
-  flushZoetiCoachQueue,
+  saveZoetiCoachConnection,
 } from '@/lib/zoetiCoachBridge';
 
 const props = defineProps({
@@ -43,21 +41,42 @@ const props = defineProps({
   todayHabits: { type: Array, default: () => [] },
 });
 
-const emit = defineEmits(['toast']);
-
 // ── State ──
 const rawTelemetry = ref(null);
 const coachConnected = ref(false);
-const isLoading = ref(false);
-const isRefreshing = ref(false);
-const isExpanded = ref(true);
 const lastSyncedAt = ref(null);
-const activeTab = ref('overview'); // 'overview' | 'clinical' | 'milestones'
+const tabs = [
+  { id: 'overview', label: 'Today', icon: Activity },
+  { id: 'clinical', label: 'Your check-ins', icon: Brain },
+  { id: 'milestones', label: 'Milestones', icon: Award },
+];
+const activeTab = ref(tabs[0].id);
+const tabGroupId = useId();
+
+function navigateTabs(event) {
+  const buttons = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'));
+  const index = buttons.indexOf(event.target);
+  if (index < 0) return;
+  let next;
+  if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+  else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
+  else if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = tabs.length - 1;
+  else return;
+  event.preventDefault();
+  activeTab.value = tabs[next].id;
+  buttons[next].focus();
+}
 const currentTime = ref(new Date());
 const pendingQueueCount = ref(getZoetiCoachQueueCount());
-const isFlushing = ref(false);
+const sharing = ref(null);
+const sharingBusy = ref(false);
+const sharingError = ref('');
+let sharingRequest = 0;
 
 let clockTimer = null;
+let isRefreshing = false;
+let refreshQueued = false;
 
 // ── Participant ID Resolution ──
 const participantId = computed(() => {
@@ -232,23 +251,22 @@ const immediateCoachNudge = computed(() => {
 });
 
 // ── Sync Logic ──
-const syncAdherence = async (notify = false) => {
-  if (isRefreshing.value) return;
-  isRefreshing.value = true;
-  isLoading.value = true;
+const syncAdherence = async () => {
+  if (isRefreshing) {
+    refreshQueued = true;
+    return;
+  }
+  isRefreshing = true;
+  const owner = participantId.value;
+  const request = sharingRequest;
 
   try {
-    const data = await fetchZoetiCoachAdherence(participantId.value, 30);
+    const data = await fetchZoetiCoachAdherence(owner, 30);
+    if (owner !== participantId.value || request !== sharingRequest) return;
     if (data && data.skipped !== true) {
       coachConnected.value = true;
       rawTelemetry.value = data;
       lastSyncedAt.value = new Date();
-      if (notify) {
-        emit('toast', {
-          message: 'Coach forwarder connected.',
-          type: 'success',
-        });
-      }
     } else {
       coachConnected.value = false;
       rawTelemetry.value = {
@@ -265,19 +283,55 @@ const syncAdherence = async (notify = false) => {
         regulatory_notice: 'Counted from your check-ins on this device.',
         isFallback: true,
       };
-      lastSyncedAt.value = new Date();
-      if (notify) {
-        emit('toast', {
-          message: `Counted from your check-ins (${props.consistencyScore}%).`,
-          type: 'info',
-        });
-      }
+      lastSyncedAt.value = null;
     }
   } catch (err) {
     console.debug('[ZoetiCoach HUD] Telemetry sync note:', err);
   } finally {
-    isLoading.value = false;
-    isRefreshing.value = false;
+    isRefreshing = false;
+    if (refreshQueued) {
+      refreshQueued = false;
+      void syncAdherence();
+    }
+  }
+};
+
+const loadSharing = async () => {
+  const owner = participantId.value;
+  if (!owner || sharingBusy.value) return;
+  sharingBusy.value = true;
+  sharingError.value = '';
+  try {
+    const result = await getZoetiCoachConnection(owner);
+    if (owner === participantId.value) sharing.value = result;
+  } catch {
+    if (owner === participantId.value) sharingError.value = 'Couldn’t check sharing. Try again.';
+  } finally {
+    if (owner === participantId.value) sharingBusy.value = false;
+  }
+};
+
+const updateSharing = async () => {
+  const owner = participantId.value;
+  if (!owner || !sharing.value || sharingBusy.value) return;
+  sharingBusy.value = true;
+  sharingError.value = '';
+  try {
+    const result = await saveZoetiCoachConnection(owner, !sharing.value.enabled);
+    if (owner !== participantId.value) return;
+    sharingRequest++;
+    sharing.value = result;
+    pendingQueueCount.value = getZoetiCoachQueueCount();
+    if (!result.enabled) {
+      rawTelemetry.value = null;
+      coachConnected.value = false;
+      lastSyncedAt.value = null;
+    }
+    void syncAdherence();
+  } catch {
+    if (owner === participantId.value) sharingError.value = 'Couldn’t update sharing. Try again.';
+  } finally {
+    if (owner === participantId.value) sharingBusy.value = false;
   }
 };
 
@@ -286,8 +340,7 @@ const openZoetiCoachPortal = () => {
 };
 
 const formatRelativeTime = (date) => {
-  if (!date) return 'Syncing...';
-  const diffSec = Math.floor((new Date() - date) / 1000);
+  const diffSec = Math.floor((currentTime.value - date) / 1000);
   if (diffSec < 15) return 'Just now';
   if (diffSec < 60) return `${diffSec}s ago`;
   const diffMin = Math.floor(diffSec / 60);
@@ -296,62 +349,21 @@ const formatRelativeTime = (date) => {
 };
 
 // ── Event Listeners & Watchers ──
-const handleEventSynced = (event) => {
-  // When an event is dispatched from Habuilt to ZoetiCoach, immediately refresh
-  syncAdherence(false);
-};
-
 const handleQueueChange = (event) => {
   pendingQueueCount.value = event?.detail?.queueCount ?? event?.detail?.pendingCount ?? getZoetiCoachQueueCount();
 };
 
-const triggerManualFlush = async () => {
-  if (isFlushing.value) return;
-  isFlushing.value = true;
-  try {
-    const result = await flushZoetiCoachQueue();
-    pendingQueueCount.value = result?.pending ?? getZoetiCoachQueueCount();
-    if (result.flushed > 0) {
-      emit('toast', {
-        message: `Sent ${result.flushed} queued check-in${result.flushed > 1 ? 's' : ''} to the coach forwarder.`,
-        type: 'success',
-      });
-      syncAdherence(false);
-    } else if ((result.pending || 0) > 0) {
-      emit('toast', {
-        message: 'Coach forwarder is off. Queued check-ins stay on this device.',
-        type: 'info',
-      });
-    } else {
-      emit('toast', {
-        message: 'No queued check-ins.',
-        type: 'info',
-      });
-    }
-  } catch (err) {
-    emit('toast', {
-      message: 'Queue flush retry scheduled.',
-      type: 'warning',
-    });
-  } finally {
-    isFlushing.value = false;
-  }
-};
-
-watch(
-  () => participantId.value,
-  () => {
-    syncAdherence(false);
-  }
-);
-
-watch(
-  () => props.todayCompletedCount,
-  () => {
-    // Light debounce refresh when habits are toggled
-    syncAdherence(false);
-  }
-);
+watch([participantId, () => props.todayCompletedCount], syncAdherence);
+watch(participantId, () => {
+  sharingRequest++;
+  sharing.value = null;
+  sharingBusy.value = false;
+  sharingError.value = '';
+  rawTelemetry.value = null;
+  coachConnected.value = false;
+  lastSyncedAt.value = null;
+  pendingQueueCount.value = getZoetiCoachQueueCount();
+});
 
 onMounted(() => {
   clockTimer = setInterval(() => {
@@ -359,18 +371,21 @@ onMounted(() => {
   }, 60000);
 
   if (typeof window !== 'undefined') {
-    window.addEventListener('zoeticoach:event-synced', handleEventSynced);
+    window.addEventListener('online', syncAdherence);
+    window.addEventListener('zoeticoach:event-synced', syncAdherence);
     window.addEventListener('zoeticoach:event-queued', handleQueueChange);
     window.addEventListener('zoeticoach:queue-flushed', handleQueueChange);
   }
 
-  syncAdherence(false);
+  syncAdherence();
 });
 
 onUnmounted(() => {
+  refreshQueued = false;
   if (clockTimer) clearInterval(clockTimer);
   if (typeof window !== 'undefined') {
-    window.removeEventListener('zoeticoach:event-synced', handleEventSynced);
+    window.removeEventListener('online', syncAdherence);
+    window.removeEventListener('zoeticoach:event-synced', syncAdherence);
     window.removeEventListener('zoeticoach:event-queued', handleQueueChange);
     window.removeEventListener('zoeticoach:queue-flushed', handleQueueChange);
   }
@@ -379,134 +394,30 @@ onUnmounted(() => {
 
 <template>
   <section class="zoeticoach-hud" aria-label="Your check-ins">
-    <!-- ── HUD Header Bar ── -->
     <header class="hud-header">
-      <div class="hud-brand-group">
-        <div class="hud-beacon" :class="{ 'hud-beacon--live': isLiveConnected, 'hud-beacon--standby': !isLiveConnected }">
-          <span class="beacon-dot"></span>
-          <span class="beacon-ring"></span>
-        </div>
-        <div class="hud-title-col">
-          <div class="hud-headline-row">
-            <h2 class="hud-title">Your check-ins</h2>
-            <span class="hud-badge hud-badge--channel" :title="`Channel: ${activeChannel}`">
-              <Radio class="w-3 h-3 text-emerald-400" />
-              <span>{{ isLiveConnected ? 'Forwarder on' : 'Forwarder off' }}</span>
-            </span>
-          </div>
-          <div class="hud-submeta">
-            <span class="hud-participant mono-num">{{ participantName }}</span>
-            <span class="hud-sep">•</span>
-            <span class="hud-time">Last synced {{ formatRelativeTime(lastSyncedAt) }}</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="hud-actions-group">
-        <button
-          v-if="pendingQueueCount > 0"
-          type="button"
-          class="hud-btn hud-btn--queue"
-          :class="{ 'hud-btn--loading': isFlushing }"
-          :disabled="isFlushing"
-          title="Send queued check-ins"
-          @click="triggerManualFlush"
-        >
-          <span class="queue-pulse-dot" :class="{ 'animate-spin': isFlushing }"></span>
-          <span class="hud-btn-text">⏳ {{ pendingQueueCount }} queued • Flush Now</span>
-        </button>
-
-        <button
-          type="button"
-          class="hud-btn hud-btn--sync"
-          :class="{ 'hud-btn--loading': isRefreshing }"
-          :disabled="isRefreshing"
-          title="Refresh coach forwarder status"
-          @click="syncAdherence(true)"
-        >
-          <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isRefreshing }" />
-          <span class="hud-btn-text">Sync Live</span>
-        </button>
-
-        <a
-          href="https://zoeticoach.com/join/vikas"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="hud-btn zc-btn-wa"
-          title="Open a coach chat"
-        >
-          <MessageSquare class="w-3.5 h-3.5" />
-          <span class="hud-btn-text">Ask Coach</span>
-        </a>
-
-        <button
-          type="button"
-          class="hud-btn hud-btn--portal"
-          title="Open ZoetiCoach Coach Portal (zoeticoach.com)"
-          @click="openZoetiCoachPortal"
-        >
-          <ExternalLink class="w-3.5 h-3.5 text-amber-400" />
-          <span class="hud-btn-text">ZoetiCoach Hub</span>
-        </button>
-
-        <button
-          type="button"
-          class="hud-btn hud-btn--toggle"
-          :title="isExpanded ? 'Collapse Telemetry Deck' : 'Expand Telemetry Deck'"
-          @click="isExpanded = !isExpanded"
-        >
-          <ChevronUp v-if="isExpanded" class="w-4 h-4 text-slate-400" />
-          <ChevronDown v-else class="w-4 h-4 text-slate-400" />
-        </button>
-      </div>
+      <h2 class="hud-title">Your check-ins</h2>
     </header>
 
     <!-- ── HUD Body ── -->
-    <div v-show="isExpanded" class="hud-content">
+    <div class="hud-content">
       <!-- ── Subnav Tabs ── -->
-      <nav class="hud-tabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          class="hud-tab"
-          :class="{ 'hud-tab--active': activeTab === 'overview' }"
-          :aria-selected="activeTab === 'overview'"
-          @click="activeTab = 'overview'"
-        >
-          <Activity class="w-3.5 h-3.5" />
-          <span>Today</span>
-          <span class="hud-tab-pill mono-num">{{ adherenceRate }}%</span>
+      <div class="hud-tabs" role="tablist" aria-label="Check-in views" @keydown="navigateTabs">
+        <button v-for="tab in tabs" :id="tabGroupId + '-tab-' + tab.id" :key="tab.id"
+          type="button" role="tab" class="hud-tab"
+          :class="{ 'hud-tab--active': activeTab === tab.id }"
+          :aria-label="tab.label" :aria-controls="tabGroupId + '-panel-' + tab.id"
+          :aria-selected="activeTab === tab.id" :tabindex="activeTab === tab.id ? 0 : -1"
+          @click="activeTab = tab.id">
+          <component :is="tab.icon" class="w-3.5 h-3.5" aria-hidden="true" />
+          <span>{{ tab.label }}</span>
+          <span v-if="tab.id === 'overview'" class="hud-tab-pill mono-num" aria-hidden="true">{{ adherenceRate }}%</span>
+          <span v-else-if="tab.id === 'milestones'" class="hud-tab-pill mono-num" aria-hidden="true">{{ milestones.filter(m => m.unlocked).length }}/{{ milestones.length }}</span>
         </button>
-
-        <button
-          type="button"
-          role="tab"
-          class="hud-tab"
-          :class="{ 'hud-tab--active': activeTab === 'clinical' }"
-          :aria-selected="activeTab === 'clinical'"
-          @click="activeTab = 'clinical'"
-        >
-          <Brain class="w-3.5 h-3.5 text-violet-400" />
-          <span>Your check-ins</span>
-          <span class="hud-tab-badge">Active</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          class="hud-tab"
-          :class="{ 'hud-tab--active': activeTab === 'milestones' }"
-          :aria-selected="activeTab === 'milestones'"
-          @click="activeTab = 'milestones'"
-        >
-          <Award class="w-3.5 h-3.5 text-amber-400" />
-          <span>Milestones</span>
-          <span class="hud-tab-pill mono-num">{{ milestones.filter(m => m.unlocked).length }}/{{ milestones.length }}</span>
-        </button>
-      </nav>
+      </div>
 
       <!-- ── TAB 1: Today ── -->
-      <div v-if="activeTab === 'overview'" class="hud-pane hud-pane--overview">
+      <div v-show="activeTab === 'overview'" class="hud-pane hud-pane--overview" role="tabpanel"
+        :id="tabGroupId + '-panel-overview'" :aria-labelledby="tabGroupId + '-tab-overview'" tabindex="0">
         <div class="hud-metric-grid">
           <!-- Card 1: 30-Day Adherence Rate -->
           <div class="metric-card metric-card--adherence">
@@ -584,37 +495,6 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Card 4: Channel & Sync Status -->
-          <div class="metric-card metric-card--sync">
-            <div class="metric-header">
-              <span class="metric-label">Integration Gateway</span>
-              <Wifi v-if="isLiveConnected" class="w-4 h-4 text-emerald-400" />
-              <WifiOff v-else class="w-4 h-4 text-slate-400" />
-            </div>
-            <div class="metric-body">
-              <div class="sync-status-row">
-                <span class="status-indicator" :class="{ 'status-indicator--live': isLiveConnected }"></span>
-                <span class="status-text mono-num">{{ isLiveConnected ? 'Coach forwarder connected' : 'Coach forwarder off' }}</span>
-              </div>
-              <div class="sync-details">
-                <div class="sync-row">
-                  <span class="sync-row-key">Channel:</span>
-                  <span class="sync-row-val mono-num">{{ activeChannel }}</span>
-                </div>
-                <div class="sync-row">
-                  <span class="sync-row-key">Participant:</span>
-                  <span class="sync-row-val mono-num">@{{ participantId }}</span>
-                </div>
-                <div v-if="pendingQueueCount > 0" class="sync-row">
-                  <span class="sync-row-key">Offline Queue:</span>
-                  <span class="sync-row-val text-amber-400 font-bold mono-num">{{ pendingQueueCount }} pending</span>
-                </div>
-              </div>
-              <p class="metric-subtext mt-1">
-                ZoetiCoach is an optional coach forwarder. A connected state appears only when that forwarder is not skipped.
-              </p>
-            </div>
-          </div>
         </div>
 
         <!-- ── Real-time Immediate Coach Nudge Banner ── -->
@@ -634,7 +514,8 @@ onUnmounted(() => {
       </div>
 
       <!-- ── TAB 2: Today's check-ins ── -->
-      <div v-else-if="activeTab === 'clinical'" class="hud-pane hud-pane--clinical">
+      <div v-show="activeTab === 'clinical'" class="hud-pane hud-pane--clinical" role="tabpanel"
+        :id="tabGroupId + '-panel-clinical'" :aria-labelledby="tabGroupId + '-tab-clinical'" tabindex="0">
         <div class="clinical-intro">
           <div class="clinical-intro-title">
             <CheckCircle2 class="w-4 h-4 text-emerald-400" />
@@ -664,7 +545,8 @@ onUnmounted(() => {
       </div>
 
       <!-- ── TAB 3: Milestones & Badges ── -->
-      <div v-else-if="activeTab === 'milestones'" class="hud-pane hud-pane--milestones">
+      <div v-show="activeTab === 'milestones'" class="hud-pane hud-pane--milestones" role="tabpanel"
+        :id="tabGroupId + '-panel-milestones'" :aria-labelledby="tabGroupId + '-tab-milestones'" tabindex="0">
         <div class="milestones-grid">
           <article
             v-for="milestone in milestones"
@@ -697,11 +579,71 @@ onUnmounted(() => {
           <span class="regulatory-text">{{ regulatoryNotice }}</span>
         </div>
       </footer>
+
+      <details :key="participantId" class="hud-coach-details" @toggle="$event.target.open && loadSharing()">
+        <summary>Coach connection</summary>
+        <div v-if="participantId" class="hud-sharing">
+          <p role="status">
+            {{ sharingBusy ? 'Checking sharing…' : sharing?.enabled ? 'Sharing with ZoetiCoach is on.' : sharing?.available ? 'Sharing with ZoetiCoach is off.' : sharing ? 'ZoetiCoach sharing is unavailable.' : '' }}
+          </p>
+          <p v-if="sharing?.available || sharing?.enabled">
+            When you connect, ZoetiCoach receives your account ID, habit name and ID, check-in or undo, check-in date, app source, and points when included. Disconnecting stops future sharing. ZoetiCoach may retain information already sent.
+          </p>
+          <button
+            v-if="sharing?.available || sharing?.enabled"
+            type="button"
+            class="hud-btn"
+            :aria-disabled="sharingBusy"
+            @click="updateSharing"
+          >
+            {{ sharing.enabled ? 'Disconnect ZoetiCoach' : 'Connect ZoetiCoach' }}
+          </button>
+          <p v-if="sharingError" role="alert">{{ sharingError }}</p>
+          <button v-if="sharingError && !sharing" type="button" class="hud-btn" @click="loadSharing">Retry</button>
+        </div>
+        <p v-if="lastSyncedAt">Last updated {{ formatRelativeTime(lastSyncedAt) }}</p>
+          <div class="hud-actions-group">
+            <a
+              href="https://zoeticoach.com/join/vikas"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="hud-btn zc-btn-wa"
+              title="Open a coach chat"
+            >
+              <MessageSquare class="w-3.5 h-3.5" />
+              <span class="hud-btn-text">Ask Coach</span>
+            </a>
+
+            <button
+              type="button"
+              class="hud-btn hud-btn--portal"
+              title="Open ZoetiCoach Coach Portal (zoeticoach.com)"
+              @click="openZoetiCoachPortal"
+            >
+              <ExternalLink class="w-3.5 h-3.5 text-amber-400" />
+              <span class="hud-btn-text">ZoetiCoach Hub</span>
+            </button>
+          </div>
+
+        <details class="hud-coach-details">
+          <summary>Connection details</summary>
+          <dl class="sync-details">
+            <div class="sync-row"><dt>Channel</dt><dd class="sync-row-val mono-num">{{ activeChannel }}</dd></div>
+            <div class="sync-row"><dt>Participant</dt><dd class="sync-row-val mono-num">@{{ participantId }}</dd></div>
+            <div v-if="pendingQueueCount > 0" class="sync-row"><dt>Waiting to send</dt><dd class="sync-row-val mono-num">{{ pendingQueueCount }}</dd></div>
+          </dl>
+        </details>
+      </details>
     </div>
   </section>
 </template>
 
 <style scoped>
+.hud-coach-details { margin-top: 16px; }
+.hud-coach-details > summary { min-height: 44px; padding: 10px 0; font-weight: 650; cursor: pointer; }
+.hud-coach-details :is(p, dd) { margin: 0; }
+.hud-coach-details dd { overflow-wrap: anywhere; }
+.hud-sharing { display: grid; justify-items: start; gap: 8px; margin-bottom: 12px; }
 /* ── Container (Pure Light Theme) ── */
 .zoeticoach-hud {
   margin-top: 0.65rem;
@@ -839,6 +781,7 @@ onUnmounted(() => {
 
 .hud-actions-group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
@@ -865,41 +808,10 @@ onUnmounted(() => {
   border-color: #94a3b8;
 }
 
-.hud-btn--sync:hover {
-  border-color: #0C110D;
-  color: #0C110D;
-  background: rgba(217, 242, 122, 0.08);
-}
-
 .hud-btn--portal:hover {
   border-color: #FBEA86;
   color: #ea580c;
   background: rgba(255, 107, 53, 0.08);
-}
-
-.hud-btn--queue {
-  background: rgba(255, 107, 53, 0.1);
-  border-color: rgba(255, 107, 53, 0.35);
-  color: #ea580c;
-}
-
-.hud-btn--queue:hover {
-  background: rgba(255, 107, 53, 0.18);
-  border-color: rgba(255, 107, 53, 0.5);
-  color: #c2410c;
-}
-
-.queue-pulse-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #FBEA86;
-  display: inline-block;
-  box-shadow: 0 0 8px rgba(255, 107, 53, 0.6);
-}
-
-.hud-btn--toggle {
-  padding: 0.4rem 0.55rem;
 }
 
 /* ── Content & Tabs ── */

@@ -2263,16 +2263,12 @@
   border: 1px solid #262E27 !important;
   box-shadow: 0 18px 36px -10px rgba(12, 17, 13, 0.35), 0 4px 12px rgba(12, 17, 13, 0.16) !important;
   padding: 10px 12px 12px 14px !important;
-  border-radius: 9999px !important;
+  border-radius: 16px !important;
   display: flex !important;
   align-items: center !important;
   gap: 10px !important;
   max-width: min(92vw, 480px) !important;
   overflow: hidden !important;
-  position: fixed !important;
-  bottom: calc(75px + env(safe-area-inset-bottom, 0px)) !important;
-  left: 50% !important;
-  transform: translateX(-50%) !important;
   z-index: 3000 !important;
 }
 
@@ -2292,9 +2288,7 @@
   font-size: 0.875rem;
   font-weight: 500;
   color: #F7F8F2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
 }
 
 .habuilt-floating-toast__msg strong {

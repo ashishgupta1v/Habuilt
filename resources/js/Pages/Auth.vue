@@ -1,19 +1,21 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import { bindLandingMotion } from '@/lib/calmMotion';
 import { supabase } from '@/lib/supabase';
-import { authFormError } from '@/lib/authFlow';
-import { handoffRefreshToken } from '@/lib/browserSession';
+import { authFormError, FORGOT_PASSWORD_HASH, PASSWORD_RESET_PATH } from '@/lib/authFlow';
+import { handoffRefreshToken, NATIVE_API_ORIGIN } from '@/lib/browserSession';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Check, ArrowUpRight } from 'lucide-vue-next';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 import AppInstallModal from '@/Components/Modals/AppInstallModal.vue';
+import CookieConsentBanner from '@/Components/Legal/CookieConsentBanner.vue';
 
 const emit = defineEmits(['login-success']);
 
 const email = ref('');
+const emailInput = ref(null);
 const password = ref('');
 const mode = ref('login');
 const loading = ref(false);
@@ -26,6 +28,7 @@ const onAuthError = (event) => {
 };
 
 const isAppInstallModalOpen = ref(false);
+const installTrigger = ref(null);
 const deferredInstallPrompt = ref(null);
 const canInstallPwa = ref(false);
 
@@ -88,6 +91,9 @@ onMounted(() => {
     }
 
     landingMotion = bindLandingMotion(landingRoot.value);
+    if (window.location.hash === FORGOT_PASSWORD_HASH && !Capacitor.isNativePlatform()) {
+      setAuthMode('recovery');
+    }
 
     if (Capacitor.isNativePlatform()) {
       try {
@@ -137,15 +143,30 @@ const finishSignIn = async (session) => {
     console.warn('Dropped guest import');
   }
   emit('login-success', user);
+  if (!Capacitor.isNativePlatform() && ['/auth', '/login', '/landing'].includes(window.location.pathname)) {
+    window.location.assign('/');
+  }
 };
 
 const handleAuth = async () => {
+  if (loading.value) return;
   loading.value = true;
   error.value = '';
   successMessage.value = '';
   const cleanEmail = (email.value || '').trim();
   const cleanPassword = password.value;
   try {
+    if (mode.value === 'recovery') {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: new URL(PASSWORD_RESET_PATH, window.location.origin).href,
+      });
+      if (resetError && resetError.code !== 'user_not_found' && resetError.status !== 429) {
+        error.value = 'We couldn’t request a reset link. Try again in a moment.';
+        return;
+      }
+      successMessage.value = 'If that email is registered, you’ll receive a reset link. Check your inbox and spam folder.';
+      return;
+    }
     if (mode.value === 'signup' && cleanPassword.length < 6) {
       error.value = 'Use at least 6 characters.';
       return;
@@ -173,9 +194,31 @@ const handleAuth = async () => {
       }
     }
   } catch (e) {
-    error.value = authFormError(e);
+    error.value = mode.value === 'recovery' ? 'We couldn’t request a reset link. Try again in a moment.' : authFormError(e);
   } finally {
     loading.value = false;
+  }
+};
+
+const setAuthMode = async (nextMode) => {
+  mode.value = nextMode;
+  password.value = '';
+  error.value = '';
+  successMessage.value = '';
+  await nextTick();
+  emailInput.value?.focus();
+};
+
+const openPasswordRecovery = async () => {
+  if (!Capacitor.isNativePlatform()) {
+    await setAuthMode('recovery');
+    return;
+  }
+  try {
+    const { Browser } = await import('@capacitor/browser');
+    await Browser.open({ url: new URL('/auth' + FORGOT_PASSWORD_HASH, NATIVE_API_ORIGIN).href });
+  } catch {
+    error.value = 'Open Habuilt on the web to reset your password.';
   }
 };
 
@@ -279,6 +322,8 @@ const startWithHabit = () => {
         </div>
       </section>
 
+      <CookieConsentBanner />
+
       <section id="how-it-works" class="calm-landing__facts" data-calm-section aria-label="What Habuilt keeps">
         <article class="calm-fact calm-fact--accent">
           <div class="calm-fact__head">
@@ -321,10 +366,10 @@ const startWithHabit = () => {
       <section id="auth-station" class="calm-auth" data-calm-section>
         <div class="calm-auth__intro">
           <h2>
-            {{ mode === 'signup' ? 'Create an account' : 'Sign in' }}
+            {{ mode === 'recovery' ? 'Reset your password' : mode === 'signup' ? 'Create an account' : 'Sign in' }}
           </h2>
           <p class="calm-auth__sub">
-            Open your saved habit list on this device.
+            {{ mode === 'recovery' ? 'Enter your email to receive a password reset link.' : 'Open your saved habit list on this device.' }}
           </p>
         </div>
 
@@ -335,21 +380,25 @@ const startWithHabit = () => {
           <form @submit.prevent="handleAuth">
             <label class="calm-auth__field">
               <span>Email</span>
-              <input v-model="email" type="email" autocomplete="email" required />
+              <input ref="emailInput" v-model="email" type="email" autocomplete="email" required />
             </label>
-            <label class="calm-auth__field">
+            <label v-if="mode !== 'recovery'" class="calm-auth__field">
               <span>Password</span>
               <input v-model="password" type="password" :autocomplete="mode === 'signup' ? 'new-password' : 'current-password'" :minlength="mode === 'signup' ? 6 : undefined" :aria-describedby="mode === 'signup' ? 'signup-password-hint' : undefined" required />
             </label>
             <p v-if="mode === 'signup'" id="signup-password-hint" class="calm-auth__hint">Use at least 6 characters.</p>
             <button class="calm-btn calm-auth__submit" type="submit" :disabled="loading">
-              {{ loading ? 'Working…' : 'Continue' }}
+              {{ loading ? 'Working…' : mode === 'recovery' ? 'Send reset link' : 'Continue' }}
             </button>
           </form>
 
-          <div class="calm-auth__alts">
-            <button type="button" @click="handleGoogle">Continue with Google</button>
-            <button type="button" @click="mode = mode === 'signup' ? 'login' : 'signup'">
+          <div v-if="mode === 'recovery'" class="calm-auth__alts">
+            <button type="button" :disabled="loading" @click="setAuthMode('login')">Back to sign in</button>
+          </div>
+          <div v-else class="calm-auth__alts">
+            <button v-if="mode === 'login'" type="button" :disabled="loading" @click="openPasswordRecovery">Forgot password?</button>
+            <button type="button" :disabled="loading" @click="handleGoogle">Continue with Google</button>
+            <button type="button" :disabled="loading" @click="setAuthMode(mode === 'signup' ? 'login' : 'signup')">
               {{ mode === 'signup' ? 'Have an account? Sign in' : 'Create an account' }}
             </button>
           </div>
@@ -361,14 +410,15 @@ const startWithHabit = () => {
       <a href="/privacy">Privacy</a>
       <a href="/terms">Terms</a>
       <a href="/disclaimer">Disclaimer</a>
-      <button type="button" @click="isAppInstallModalOpen = true">Install</button>
+      <button ref="installTrigger" type="button" aria-haspopup="dialog" @click="isAppInstallModalOpen = true">Install</button>
     </footer>
 
     <AppInstallModal
       :is-open="isAppInstallModalOpen"
-      :can-install-native="canInstallPwa"
+      :focus-return-target="installTrigger"
+      :can-install-pwa="canInstallPwa"
       @close="isAppInstallModalOpen = false"
-      @trigger-install="handleTriggerInstallPwa"
+      @trigger-install-pwa="handleTriggerInstallPwa"
     />
   </div>
 </template>

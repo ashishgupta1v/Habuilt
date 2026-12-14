@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, nextTick, watch, onMounted } from 'vue';
 import {
   X,
   Sliders,
@@ -56,6 +56,7 @@ import {
 import { callLocalApi, purgeUserAccount, supabase } from '@/lib/supabase';
 import { clearBrowserSession } from '@/lib/browserSession';
 import { clearNativeWidgetSession } from '@/Composables/useNativeWidget';
+import { useDialogFocus } from '@/Composables/useDialogFocus';
 import {
   telemetry,
   exportDiagnostics,
@@ -82,6 +83,10 @@ import { useCircadianAtmosphere, SOLAR_CITY_PRESETS } from '@/Composables/useCir
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
+  focusReturnTarget: { type: Object, default: null },
+  notificationsSupported: { type: Boolean, default: false },
+  notificationsEnabled: { type: Boolean, default: false },
+  notificationPermission: { type: String, default: 'prompt' },
   progressiveSettings: { type: Object, default: () => ({}) },
   tierThresholds: { type: Object, default: () => ({ floor: 4, half: 8, full: 15, target: 15 }) },
   todayPossibleDailyPoints: { type: Number, default: 15 },
@@ -108,9 +113,29 @@ const emit = defineEmits([
   'clone-protocol',
   'delete-protocol',
   'import-protocol',
+  'toggle-notifications',
 ]);
 
-const activeTab = ref('scoring'); // 'scoring' | 'slots' | 'presets' | 'audio' | 'security' | 'taxonomy'
+const activeTab = ref('reminders');
+const advancedTab = ref('scoring');
+const showingAdvanced = computed(() => activeTab.value === 'advanced');
+const currentSection = computed(() => showingAdvanced.value ? advancedTab.value : activeTab.value);
+const settingsSections = [
+  { id: 'reminders', label: 'Reminders', icon: Bell },
+  { id: 'audio', label: 'Sound', icon: Volume2 },
+  { id: 'security', label: 'Account', icon: Shield },
+  { id: 'advanced', label: 'Advanced', icon: Sliders },
+];
+const advancedSections = [
+  { id: 'scoring', label: 'Tiers', icon: Trophy },
+  { id: 'slots', label: 'Times', icon: Clock },
+  { id: 'solar', label: 'Solar timing', icon: Sun },
+  { id: 'presets', label: 'Lists', icon: Layers },
+  { id: 'taxonomy', label: 'Categories & Order', icon: Tag },
+];
+const reminderBlocked = computed(() => props.notificationPermission === 'denied');
+const remindersOn = computed(() => props.notificationsEnabled && props.notificationPermission === 'granted');
+const { dialog, initialFocus, keepTabInside } = useDialogFocus(() => props.isOpen, () => props.focusReturnTarget);
 
 // ── PROCEDURAL AUDIO & HAPTICS STATE ──
 const soundEnabled = ref(true);
@@ -496,6 +521,8 @@ watch(
   () => props.isOpen,
   (open) => {
     if (open) {
+      activeTab.value = 'reminders';
+      advancedTab.value = 'scoring';
       const custom = props.progressiveSettings?.customTiers || {};
       if (custom.isFixed) {
         scoringMode.value = 'fixed';
@@ -704,6 +731,15 @@ const handleToggleSolarMode = (mode) => {
 // ── ACCOUNT & DATA MANAGEMENT (Apple 5.1.1(v) & GDPR) ──
 const isDeleteConfirmOpen = ref(false);
 const deleteConfirmText = ref('');
+const deleteTrigger = ref(null);
+const deleteInput = ref(null);
+
+async function setDeleteConfirmation(open) {
+  isDeleteConfirmOpen.value = open;
+  deleteConfirmText.value = '';
+  await nextTick();
+  (open ? deleteInput.value : deleteTrigger.value)?.focus();
+}
 const isDeletingAccount = ref(false);
 
 const handleExportAllUserData = async () => {
@@ -824,7 +860,9 @@ const handlePurgeTelemetryBuffer = () => {
 
 <template>
   <div v-if="isOpen" class="modal-backdrop" @click.self="emit('close')">
-    <div class="modal-card modal-card--lg proto-settings-modal modal-card--protocol-settings" role="dialog" aria-modal="true">
+    <div ref="dialog" class="modal-card modal-card--lg proto-settings-modal modal-card--protocol-settings"
+      role="dialog" aria-modal="true" aria-labelledby="habuilt-settings-title"
+      @keydown.stop @keydown.tab="keepTabInside" @keydown.escape.prevent="emit('close')">
       <!-- Modal Header -->
       <div class="modal-header">
         <div class="modal-title-wrap">
@@ -832,80 +870,51 @@ const handlePurgeTelemetryBuffer = () => {
             <Sliders class="icon-md icon-gold" />
           </div>
           <div>
-            <h3 class="modal-title">Settings</h3>
-            <p class="modal-subtitle">List, sound, and account</p>
+            <h3 id="habuilt-settings-title" class="modal-title">Settings</h3>
           </div>
         </div>
-        <button type="button" class="modal-close-btn" @click="emit('close')" aria-label="Close">
+        <button ref="initialFocus" type="button" class="modal-close-btn" @click="emit('close')" aria-label="Close">
           <X class="icon-sm" />
         </button>
       </div>
 
-      <!-- Navigation Tabs -->
-      <div class="proto-settings-tabs">
-        <button
-          type="button"
-          class="proto-settings-tab"
-          :class="{ 'proto-settings-tab--active': activeTab === 'scoring' }"
-          @click="activeTab = 'scoring'"
-        >
-          <Trophy class="icon-xs" />
-          <span>Tiers</span>
+      <div class="proto-settings-tabs" role="group" aria-label="Settings sections">
+        <button v-for="section in settingsSections" :key="section.id" type="button"
+          class="proto-settings-tab" :class="{ 'proto-settings-tab--active': activeTab === section.id }"
+          :aria-pressed="activeTab === section.id" @click="activeTab = section.id">
+          <component :is="section.icon" class="icon-xs" aria-hidden="true" />
+          <span>{{ section.label }}</span>
         </button>
-        <button
-          type="button"
-          class="proto-settings-tab"
-          :class="{ 'proto-settings-tab--active': activeTab === 'slots' }"
-          @click="activeTab = 'slots'"
-        >
-          <Clock class="icon-xs" />
-          <span>Times</span>
-        </button>
-        <button
-          type="button"
-          class="proto-settings-tab"
-          :class="{ 'proto-settings-tab--active': activeTab === 'presets' }"
-          @click="activeTab = 'presets'"
-          id="proto-tab-presets"
-        >
-          <Layers class="icon-xs" />
-          <span>Lists</span>
-        </button>
-        <button
-          type="button"
-          class="proto-settings-tab proto-settings-tab--audio"
-          :class="{ 'proto-settings-tab--active': activeTab === 'audio' }"
-          @click="activeTab = 'audio'"
-        >
-          <Volume2 class="icon-xs" />
-          <span>Sound</span>
-        </button>
-        <button
-          type="button"
-          class="proto-settings-tab proto-settings-tab--security"
-          :class="{ 'proto-settings-tab--active': activeTab === 'security' }"
-          @click="activeTab = 'security'"
-          id="proto-tab-security"
-        >
-          <Shield class="icon-xs proto-ink" />
-          <span>Account</span>
-        </button>
-        <button
-          type="button"
-          class="proto-settings-tab proto-settings-tab--taxonomy"
-          :class="{ 'proto-settings-tab--active': activeTab === 'taxonomy' }"
-          @click="activeTab = 'taxonomy'"
-          id="proto-tab-taxonomy"
-        >
-          <Tag class="icon-xs proto-ink" />
-          <span>Categories &amp; Order</span>
+      </div>
+      <div v-if="showingAdvanced" class="proto-settings-tabs proto-settings-tabs--advanced" role="group" aria-label="Advanced settings sections">
+        <button v-for="section in advancedSections" :key="section.id" type="button"
+          class="proto-settings-tab" :class="{ 'proto-settings-tab--active': advancedTab === section.id }"
+          :aria-pressed="advancedTab === section.id" @click="advancedTab = section.id">
+          <component :is="section.icon" class="icon-xs" aria-hidden="true" />
+          <span>{{ section.label }}</span>
         </button>
       </div>
 
       <!-- Modal Body -->
       <div class="modal-body proto-settings-body">
         <!-- ── TAB 1: MILESTONE SCORING TIERS ── -->
-        <div v-if="activeTab === 'scoring'" class="proto-section">
+        <section v-if="currentSection === 'reminders'" class="proto-section" aria-labelledby="habuilt-reminders-title">
+          <div class="proto-card proto-reminders">
+            <h4 id="habuilt-reminders-title">Habit reminders</h4>
+            <p class="proto-muted">Get a notification on this device when a scheduled habit starts.</p>
+            <div aria-live="polite">
+              <p v-if="!notificationsSupported">Notifications are unavailable on this device.</p>
+              <template v-else-if="reminderBlocked">
+                <p>Notifications are blocked</p>
+                <p class="proto-muted">Allow notifications for Habuilt in your browser or device settings, then return here.</p>
+              </template>
+              <p v-else>{{ remindersOn ? 'Reminders are on' : 'Reminders are paused' }}</p>
+            </div>
+            <button v-if="notificationsSupported && !reminderBlocked" type="button" class="btn btn--secondary"
+              @click="emit('toggle-notifications')">{{ remindersOn ? 'Pause reminders' : 'Enable reminders' }}</button>
+          </div>
+        </section>
+        <div v-else-if="currentSection === 'scoring'" class="proto-section">
           <div class="proto-info-banner">
             <Sparkles class="icon-sm icon-gold" />
             <p>
@@ -1060,7 +1069,7 @@ const handlePurgeTelemetryBuffer = () => {
         </div>
 
         <!-- ── TAB 2: TIME SLOT WINDOWS ── -->
-        <div v-else-if="activeTab === 'slots'" class="proto-section">
+        <div v-else-if="currentSection === 'slots'" class="proto-section">
           <div class="proto-info-banner">
             <Clock class="icon-sm icon-gold" />
             <p>
@@ -1117,7 +1126,7 @@ const handlePurgeTelemetryBuffer = () => {
         </div>
 
         <!-- ── TAB 3: PROTOCOL STUDIO & ARCHETYPES ── -->
-        <div v-else-if="activeTab === 'presets'" class="proto-section proto-section--studio animate-fadeIn">
+        <div v-else-if="currentSection === 'presets'" class="proto-section proto-section--studio animate-fadeIn">
           <div class="proto-studio-header flex items-center justify-between mb-3 pb-3 border-b border-slate-200">
             <div>
               <h3 class="proto-strong flex items-center gap-2">
@@ -1544,7 +1553,7 @@ const handlePurgeTelemetryBuffer = () => {
         </div>
 
         <!-- ── TAB 4: PROCEDURAL AUDIO & HAPTICS ── -->
-        <div v-else-if="activeTab === 'audio'" class="proto-section">
+        <div v-else-if="currentSection === 'audio'" class="proto-section">
           <div class="proto-info-banner">
             <Volume2 class="icon-sm icon-gold" />
             <p>
@@ -1683,14 +1692,13 @@ const handlePurgeTelemetryBuffer = () => {
           </div>
         </div>
 
-        <!-- ── TAB 5: VAULT & SOLAR EPHEMERIS ── -->
-        <div v-if="activeTab === 'security'" class="proto-section">
+        <div v-if="currentSection === 'solar'" class="proto-section">
           <!-- Information Banner -->
           <div class="proto-info-banner">
             <Shield class="icon-sm proto-ink" />
             <p>
               <strong>Solar timing on this device.</strong>
-              Calculate solar dawn and dusk on this device. Your account stays behind the Habuilt sign-in, and the phone lock covers the device.
+              Use local dawn and dusk or set fixed times.
             </p>
           </div>
 
@@ -1794,6 +1802,7 @@ const handlePurgeTelemetryBuffer = () => {
                     step="0.0001"
                     min="-90"
                     max="90"
+                    aria-label="Latitude"
                     v-model.number="localLat"
                     class="proto-text-input mono-num"
                     placeholder="e.g. 30.7333"
@@ -1806,6 +1815,7 @@ const handlePurgeTelemetryBuffer = () => {
                     step="0.0001"
                     min="-180"
                     max="180"
+                    aria-label="Longitude"
                     v-model.number="localLon"
                     class="proto-text-input mono-num"
                     placeholder="e.g. 76.7794"
@@ -1833,25 +1843,14 @@ const handlePurgeTelemetryBuffer = () => {
             </div>
           </div>
 
-          <div class="proto-card mt-3">
-            <div class="proto-card__header">
-              <div class="proto-card__title">
-                <Shield class="icon-xs proto-ink" />
-                <span>Account session</span>
-              </div>
-            </div>
-            <p class="proto-muted mt-2 leading-relaxed">Habuilt keeps this account behind your sign-in. The device lock covers the phone. This screen does not keep a separate vault.</p>
-          </div>
+        </div>
 
-                    <!-- SECTION 3: ACCOUNT & DATA MANAGEMENT (Apple Guideline 5.1.1(v) & GDPR Compliance) -->
-          <div class="proto-card proto-card--danger mt-3" id="proto-account-management-card">
+        <div v-if="currentSection === 'security'" class="proto-section">
+          <div class="proto-card" id="proto-account-management-card">
             <div class="proto-card__header">
               <div class="proto-card__title">
                 <AlertTriangle class="icon-xs proto-ink" />
-                <span>Account &amp; Data Sovereignty (GDPR &amp; App Store)</span>
-              </div>
-              <div class="proto-badge-status proto-badge--danger">
-                User Sovereignty
+                <span>Account data</span>
               </div>
             </div>
 
@@ -1880,15 +1879,16 @@ const handlePurgeTelemetryBuffer = () => {
               <div class="proto-account-action-card proto-panel p-3 rounded-xl">
                 <div class="text-xs proto-strong proto-ink flex items-center gap-1.5">
                   <Trash2 class="icon-xs proto-ink" />
-                  <span>Delete Account &amp; Purge Data</span>
+                  <span>Delete your account</span>
                 </div>
                 <p class="proto-muted mt-1 leading-snug">
-                  Removes your check-ins, settings, protocols, biomarkers, and monthly state on both databases, plus partner rows where you are a party. Your login is deleted when the server has the service-role key. Browser storage and the phone widget snapshot are not encrypted.
+                  Request permanent deletion of your habit data and remove your partner connections.
                 </p>
                 <button
                   type="button"
                   class="btn btn--danger btn--sm mt-3 w-full"
-                  @click="isDeleteConfirmOpen = true"
+                  ref="deleteTrigger"
+                  @click="setDeleteConfirmation(true)"
                   id="proto-delete-account-btn"
                 >
                   <Trash2 class="icon-xs" />
@@ -1904,13 +1904,15 @@ const handlePurgeTelemetryBuffer = () => {
                 <span>Confirm Irreversible Account Deletion</span>
               </div>
               <p class="proto-ink mt-1 leading-relaxed">
-                Type <strong class="proto-strong font-mono proto-chip px-1 py-0.5 rounded">DELETE</strong> to remove your check-ins, settings, protocols, biomarkers, and monthly state, plus partner rows where you are a party. Points are not cash. The login is deleted when the server has the service-role key.
+                Type <strong class="proto-strong font-mono proto-chip px-1 py-0.5 rounded">DELETE</strong> to remove your habit data and partner connections. Habuilt will tell you if it could not remove your sign-in.
               </p>
               <div class="flex items-center gap-2 mt-2.5">
                 <input
+                  ref="deleteInput"
                   type="text"
                   v-model="deleteConfirmText"
                   placeholder="Type DELETE"
+                  aria-label="Type DELETE to confirm"
                   id="proto-delete-confirm-input"
                   class="proto-text-input mono-num text-xs uppercase flex-1"
                 />
@@ -1926,12 +1928,22 @@ const handlePurgeTelemetryBuffer = () => {
                 <button
                   type="button"
                   class="btn btn--secondary btn--sm shrink-0"
-                  @click="isDeleteConfirmOpen = false; deleteConfirmText = '';"
+                  @click="setDeleteConfirmation(false)"
                 >
-                  <span>Cancel</span>
+                  <span>Keep my account</span>
                 </button>
               </div>
             </div>
+          </div>
+
+          <div class="proto-card mt-3">
+            <div class="proto-card__header">
+              <div class="proto-card__title">
+                <Shield class="icon-xs proto-ink" />
+                <span>Account session</span>
+              </div>
+            </div>
+            <p class="proto-muted mt-2 leading-relaxed">Habuilt keeps this account behind your sign-in. The device lock covers the phone. This screen does not keep a separate vault.</p>
           </div>
 
           <!-- SECTION 4: PRODUCTION SENTRY ERROR MONITORING & TELEMETRY -->
@@ -1992,7 +2004,7 @@ const handlePurgeTelemetryBuffer = () => {
         </div>
 
         <!-- ══ TAB 6: CATEGORIES & ORDER TAXONOMY ══ -->
-        <div v-if="activeTab === 'taxonomy'" class="proto-section proto-section--taxonomy animate-fadeIn">
+        <div v-if="currentSection === 'taxonomy'" class="proto-section proto-section--taxonomy animate-fadeIn">
           <!-- Info Banner -->
           <div class="proto-info-banner">
             <Sparkles class="icon-sm icon-gold shrink-0" />
@@ -2272,7 +2284,7 @@ const handlePurgeTelemetryBuffer = () => {
       </div>
 
       <!-- Modal Footer -->
-      <div class="modal-footer proto-settings-footer">
+      <div v-if="currentSection !== 'reminders'" class="modal-footer proto-settings-footer">
         <button type="button" class="btn btn--secondary" @click="emit('close')">
           Cancel
         </button>
@@ -2309,6 +2321,13 @@ const handlePurgeTelemetryBuffer = () => {
   overflow-x: hidden;
   flex-shrink: 0;
 }
+
+.proto-settings-tabs--advanced { background: #fff; }
+.proto-reminders { display: grid; justify-items: start; gap: 10px; }
+.proto-reminders h4 { margin: 0; font-size: 1rem; }
+.proto-reminders p { margin: 0; }
+.proto-reminders [aria-live] p + p { margin-top: 4px; }
+.proto-reminders .btn { min-height: 44px; white-space: normal; }
 
 .proto-settings-tab {
   display: flex;

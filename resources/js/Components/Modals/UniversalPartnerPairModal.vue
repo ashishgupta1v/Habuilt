@@ -1,18 +1,15 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, nextTick, watch } from 'vue';
 import {
   X,
   Users,
   Copy,
   Check,
   Link2,
-  QrCode,
   Heart,
   Sparkles,
-  Zap,
   ShieldCheck,
   Trash2,
-  ArrowRight,
   RefreshCw
 } from 'lucide-vue-next';
 import {
@@ -21,9 +18,12 @@ import {
   getPartnerConnection,
   disconnectPartner
 } from '@/lib/partnerPairing';
+import { isNativeApp, NATIVE_API_ORIGIN } from '@/lib/browserSession';
+import { useDialogFocus } from '@/Composables/useDialogFocus';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
+  focusReturnTarget: { type: Object, default: null },
   userId: { type: String, default: 'guest' },
   displayName: { type: String, default: 'Sovereign' },
   isAshish: { type: Boolean, default: false },
@@ -31,9 +31,13 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close', 'paired', 'unpaired', 'toast']);
+const { dialog, initialFocus, keepTabInside } = useDialogFocus(() => props.isOpen, () => props.focusReturnTarget);
 
 const activeTab = ref('invite'); // 'invite' | 'join'
 const inviteCode = ref('');
+const loadingInvite = ref(false);
+const showInviteLink = ref(false);
+const inviteLinkInput = ref(null);
 const isCopiedCode = ref(false);
 const isCopiedLink = ref(false);
 const isSubmitting = ref(false);
@@ -43,9 +47,8 @@ const activeConnection = ref(null);
 
 const pairUrl = computed(() => {
   if (typeof window === 'undefined' || !inviteCode.value) return '';
-  const origin = window.location.origin;
-  const path = window.location.pathname;
-  return `${origin}${path}#pair=${inviteCode.value}`;
+  const page = isNativeApp() ? `${NATIVE_API_ORIGIN}/` : `${window.location.origin}${window.location.pathname}`;
+  return `${page}#pair=${encodeURIComponent(inviteCode.value)}`;
 });
 
 const isGuestAccount = computed(() => props.userId === 'guest');
@@ -62,24 +65,34 @@ const partnerName = computed(() => {
 });
 
 const loadState = async () => {
+  if (loadingInvite.value) return;
+  loadingInvite.value = true;
+  inviteCode.value = '';
   try {
     const connection = await getPartnerConnection(props.userId);
     activeConnection.value = connection;
     inviteCode.value = !connection && !isGuestAccount.value ? await getOrCreateInviteCode(props.userId) : '';
   } catch (e) {
     console.warn('[PartnerModal] Error loading state:', e);
+  } finally {
+    loadingInvite.value = false;
   }
 };
 
-onMounted(() => {
-  if (props.isOpen) loadState();
-});
+async function retryInvite() {
+  await loadState();
+  await nextTick();
+  const nextControl = dialog.value?.querySelector(inviteCode.value ? '#btn-copy-link' : '#btn-retry-invite');
+  (nextControl || initialFocus.value)?.focus({ preventScroll: true });
+}
 
 watch(() => props.isOpen, (open) => {
   if (open) {
+    activeTab.value = 'invite';
+    showInviteLink.value = false;
     loadState();
   }
-});
+}, { immediate: true });
 
 const handleCopyCode = async () => {
   if (!inviteCode.value) return;
@@ -101,7 +114,10 @@ const handleCopyLink = async () => {
     emit('toast', 'Instant pairing link copied to clipboard!');
     setTimeout(() => { isCopiedLink.value = false; }, 2000);
   } catch (_) {
-    emit('toast', 'Link copied!');
+    showInviteLink.value = true;
+    await nextTick();
+    inviteLinkInput.value?.focus();
+    inviteLinkInput.value?.select();
   }
 };
 
@@ -126,6 +142,8 @@ const handleConnect = async () => {
     partnerInputCode.value = '';
     emit('paired', conn);
     emit('toast', `❤️ Successfully connected with ${partnerName.value}!`);
+    await nextTick();
+    initialFocus.value?.focus({ preventScroll: true });
   } catch (err) {
     emit('toast', err.message || 'Failed to connect. Check code.');
   } finally {
@@ -146,6 +164,8 @@ const handleDisconnect = async () => {
   inviteCode.value = '';
   emit('unpaired');
   await loadState();
+  await nextTick();
+  initialFocus.value?.focus({ preventScroll: true });
   emit('toast', 'Partner disconnected.');
 };
 </script>
@@ -153,10 +173,12 @@ const handleDisconnect = async () => {
 <template>
   <div v-if="isOpen" class="modal-backdrop" @click.self="emit('close')">
     <div
+      ref="dialog"
       class="modal-card modal-card--partner-pair"
       role="dialog"
       aria-modal="true"
       aria-labelledby="partner-pair-title"
+      @keydown.stop @keydown.tab="keepTabInside" @keydown.escape.prevent="emit('close')"
     >
       <!-- Modal Header -->
       <div class="modal-header">
@@ -166,7 +188,7 @@ const handleDisconnect = async () => {
           </div>
           <div>
             <div class="modal-title-row">
-              <h3 id="partner-pair-title" class="modal-header__title">Partner & Couple Synchronization</h3>
+              <h3 id="partner-pair-title" class="modal-header__title">Partner</h3>
               <span
                 class="partner-status-pill"
                 :class="isPaired ? 'partner-status-pill--connected' : 'partner-status-pill--standalone'"
@@ -174,10 +196,11 @@ const handleDisconnect = async () => {
                 {{ isGuestAccount ? 'Account required' : (isPaired ? 'Connected' : 'Not paired') }}
               </span>
             </div>
-            <p class="modal-header__sub">You each see Kept or Not yet for today.</p>
+            <p class="modal-header__sub">Each of you shares only Kept or Not yet for your own local day.</p>
           </div>
         </div>
         <button
+          ref="initialFocus"
           type="button"
           class="modal-close-btn modal-head-close-btn"
           @click="emit('close')"
@@ -204,130 +227,76 @@ const handleDisconnect = async () => {
       </div>
 
       <!-- Tabs Navigation -->
-      <div class="partner-pair-tabs">
+      <div v-if="!isPaired && !isGuestAccount" class="partner-pair-tabs">
         <button
           id="tab-invite"
           type="button"
           class="partner-pair-tab"
           :class="{ 'partner-pair-tab--active': activeTab === 'invite' }"
+          :aria-pressed="activeTab === 'invite'"
           @click="activeTab = 'invite'"
         >
           <Link2 class="icon-xs" />
-          <span>Your Invite Code & Link</span>
+          <span>Invite</span>
         </button>
         <button
           id="tab-join"
           type="button"
           class="partner-pair-tab"
           :class="{ 'partner-pair-tab--active': activeTab === 'join' }"
+          :aria-pressed="activeTab === 'join'"
           @click="activeTab = 'join'"
         >
           <Users class="icon-xs" />
-          <span>Enter Partner's Code</span>
+          <span>Enter a code</span>
         </button>
       </div>
 
       <!-- Tab Content Area (Scrollable Body) -->
       <p v-if="isGuestAccount" class="partner-pair-join-sub" role="status">An account is required.</p>
-      <div class="partner-pair-body">
-        <!-- ══ TAB 1: INVITE PARTNER ══ -->
+      <div v-if="!isPaired && !isGuestAccount" class="partner-pair-body">
         <div v-if="activeTab === 'invite'" class="partner-pair-tab-content">
-          <div class="partner-pair-code-card">
-            <div class="partner-pair-code-label">Your invite code</div>
+          <p v-if="loadingInvite" role="status">Loading your invitation…</p>
+          <p v-else-if="!inviteCode" role="status">Invite unavailable. Try again when connected.</p>
+
+          <div class="partner-pair-link-row">
+            <button id="btn-copy-link" type="button" class="btn-copy-link" :disabled="!inviteCode"
+              aria-label="Copy invite link" @click="handleCopyLink">
+              <Copy class="icon-xs" aria-hidden="true" />
+              {{ isCopiedLink ? 'Copied' : 'Copy invite link' }}
+            </button>
+            <button v-if="!inviteCode" id="btn-retry-invite" type="button" class="btn btn--secondary"
+              :disabled="loadingInvite" @click="retryInvite">
+              Try again
+            </button>
+          </div>
+
+          <div v-if="showInviteLink && inviteCode">
+            <label for="partner-share-link">Copy this invite link</label>
+            <input id="partner-share-link" ref="inviteLinkInput" type="text" readonly :value="pairUrl" class="partner-pair-input" />
+          </div>
+
+          <div v-if="inviteCode" class="partner-pair-code-card">
+            <div class="partner-pair-code-label">Invite code</div>
             <div class="partner-pair-code-pill">
-              <span class="partner-code-value partner-pair-code-val">{{ inviteCode || 'Invite unavailable' }}</span>
-              <button
-                id="btn-copy-code"
-                :disabled="!inviteCode"
-                type="button"
-                class="partner-copy-btn"
-                @click="handleCopyCode"
-                title="Copy Code"
-                aria-label="Copy Invite Code"
-              >
-                <Check v-if="isCopiedCode" class="icon-xs icon-emerald" />
-                <Copy v-else class="icon-xs" />
+              <span class="partner-code-value partner-pair-code-val">{{ inviteCode }}</span>
+              <button id="btn-copy-code" type="button" class="partner-copy-btn" aria-label="Copy invite code" @click="handleCopyCode">
+                <Check v-if="isCopiedCode" class="icon-xs icon-emerald" aria-hidden="true" />
+                <Copy v-else class="icon-xs" aria-hidden="true" />
               </button>
             </div>
-          </div>
-
-          <!-- Instant Link Card -->
-          <div class="partner-pair-link-card">
-            <div class="partner-pair-link-meta">
-              <span class="partner-pair-link-title">
-                <Link2 class="icon-xs" /> Instant 1-Click Pairing Link
-              </span>
-              <span class="partner-pair-link-hint">Auto-accepts in browser</span>
-            </div>
-            <div class="partner-pair-link-row">
-              <input
-                type="text"
-                readonly
-                :value="pairUrl"
-                class="partner-pair-input"
-              />
-              <button
-                id="btn-copy-link"
-                :disabled="!inviteCode"
-                type="button"
-                class="btn-copy-link"
-                @click="handleCopyLink"
-                aria-label="Copy Pairing Link"
-              >
-                <Check v-if="isCopiedLink" class="icon-xs" />
-                <Copy v-else class="icon-xs" />
-                <span>{{ isCopiedLink ? 'Copied' : 'Copy' }}</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Decorative SVG QR Code Matrix -->
-          <div class="partner-pair-qr-card">
-            <div class="partner-pair-qr-box">
-              <svg viewBox="0 0 100 100" class="partner-pair-qr-svg">
-                <rect x="0" y="0" width="100" height="100" fill="white" />
-                <!-- Corner 1 -->
-                <rect x="10" y="10" width="24" height="24" fill="#0C110D" />
-                <rect x="14" y="14" width="16" height="16" fill="white" />
-                <rect x="18" y="18" width="8" height="8" fill="#0C110D" />
-                <!-- Corner 2 -->
-                <rect x="66" y="10" width="24" height="24" fill="#0C110D" />
-                <rect x="70" y="14" width="16" height="16" fill="white" />
-                <rect x="74" y="18" width="8" height="8" fill="#0C110D" />
-                <!-- Corner 3 -->
-                <rect x="10" y="66" width="24" height="24" fill="#0C110D" />
-                <rect x="14" y="70" width="16" height="16" fill="white" />
-                <rect x="18" y="74" width="8" height="8" fill="#0C110D" />
-                <!-- Data blocks -->
-                <rect x="42" y="12" width="6" height="6" fill="#0C110D" />
-                <rect x="52" y="18" width="6" height="6" fill="#0C110D" />
-                <rect x="42" y="28" width="6" height="6" fill="#0C110D" />
-                <rect x="18" y="44" width="6" height="6" fill="#0C110D" />
-                <rect x="28" y="44" width="6" height="6" fill="#0C110D" />
-                <rect x="44" y="44" width="12" height="12" fill="#0C110D" />
-                <rect x="64" y="44" width="6" height="6" fill="#0C110D" />
-                <rect x="78" y="44" width="8" height="8" fill="#0C110D" />
-                <rect x="44" y="64" width="6" height="6" fill="#0C110D" />
-                <rect x="56" y="68" width="6" height="6" fill="#0C110D" />
-                <rect x="72" y="68" width="14" height="6" fill="#0C110D" />
-                <rect x="44" y="80" width="14" height="6" fill="#0C110D" />
-                <rect x="68" y="82" width="6" height="6" fill="#0C110D" />
-              </svg>
-            </div>
-            <div class="partner-pair-qr-sub">Scan with your partner's phone camera to connect</div>
           </div>
         </div>
 
-        <!-- ══ TAB 2: ENTER PARTNER'S CODE ══ -->
         <div v-if="activeTab === 'join'" class="partner-pair-tab-content">
           <div class="partner-pair-join-header">
-            <h4 class="partner-pair-join-title">Enter Partner's Invite Code</h4>
+            <h4 class="partner-pair-join-title">Enter an invite code</h4>
             <p class="partner-pair-join-sub">Type the code displayed on your partner's Habuilt screen to pair your accounts instantly.</p>
           </div>
 
           <div class="partner-pair-form">
             <div class="partner-pair-form-group">
-              <label for="partner-input-code" class="partner-pair-form-label">Invite Code</label>
+              <label for="partner-input-code" class="partner-pair-form-label">Invite code</label>
               <input
                 id="partner-input-code"
                 v-model="partnerInputCode"
@@ -361,7 +330,7 @@ const handleDisconnect = async () => {
             >
               <RefreshCw v-if="isSubmitting" class="icon-sm animate-spin" />
               <Heart v-else class="icon-sm fill-current" />
-              <span>{{ isSubmitting ? 'Connecting...' : 'Link & Sync Accounts' }}</span>
+              <span>{{ isSubmitting ? 'Connecting...' : 'Connect' }}</span>
             </button>
           </div>
 

@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import {
   Edit3,
   Trash2,
@@ -14,10 +14,11 @@ const props = defineProps({
   monthlyTotalEarned: { type: Number, default: 0 },
   rewardsEditing: { type: Boolean, default: false },
   rewardsDraft: { type: Array, default: () => [] },
+  rewardsSaving: { type: Boolean, default: false },
+  rewardSaveError: { type: String, default: '' },
   activeRewards: { type: Array, default: () => [] },
   rewardLedger: { type: Array, default: () => [] },
   isRedeeming: { type: Boolean, default: false },
-  isClaimedThisMonth: { type: Function, required: true },
   canAffordReward: { type: Function, required: true },
 });
 
@@ -39,6 +40,31 @@ const nextMilestoneReward = computed(() => {
   return higherRewards[0] || null;
 });
 
+const REDEMPTIONS_PER_PAGE = 10;
+const visibleRedemptionCount = ref(REDEMPTIONS_PER_PAGE);
+const redemptionList = ref(null);
+const redemptionDateFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const visibleRedemptions = computed(() => props.rewardLedger.slice(0, visibleRedemptionCount.value).map((entry) => {
+  const storedTime = entry.claimed_at || '';
+  const timestamp = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(storedTime)
+    ? `${storedTime.replace(' ', 'T')}Z`
+    : storedTime;
+  const date = new Date(timestamp);
+  const dateKnown = Number.isFinite(date.getTime());
+  return {
+    ...entry,
+    dateTime: dateKnown ? date.toISOString() : '',
+    dateLabel: dateKnown ? redemptionDateFormat.format(date) : 'Date unavailable',
+  };
+}));
+
+const showOlderRedemptions = async () => {
+  const firstOlderIndex = visibleRedemptionCount.value;
+  visibleRedemptionCount.value += REDEMPTIONS_PER_PAGE;
+  await nextTick();
+  redemptionList.value?.children[firstOlderIndex]?.focus();
+};
+
 </script>
 
 <template>
@@ -59,7 +85,7 @@ const nextMilestoneReward = computed(() => {
     <div v-if="rewardsEditing" class="rewards-editor-card">
       <div class="rewards-editor-head">
         <h2 class="rewards-editor-title">Edit rewards</h2>
-        <p class="rewards-editor-hint">Choose a name and point cost for each reward.</p>
+        <p class="rewards-editor-hint">Changes apply when you save.</p>
       </div>
 
       <div class="rewards-editor-list">
@@ -68,18 +94,20 @@ const nextMilestoneReward = computed(() => {
           :key="reward.id || `reward-draft-${index}`"
           class="rewards-editor-row"
         >
+          <input
+            v-model="reward.item"
+            :disabled="rewardsSaving"
+            type="text"
+            maxlength="100"
+            placeholder="Reward name"
+            class="rewards-editor-name-input"
+            aria-label="Reward Name"
+          />
           <div class="rewards-editor-row-meta">
-            <input
-              v-model="reward.type"
-              type="text"
-              maxlength="24"
-              placeholder="Tier (Daily, Weekly...)"
-              class="rewards-editor-type-input"
-              aria-label="Reward Tier"
-            />
             <div class="rewards-editor-cost-wrap">
               <input
                 v-model.number="reward.cost"
+                :disabled="rewardsSaving"
                 type="number"
                 min="1"
                 max="10000"
@@ -92,6 +120,7 @@ const nextMilestoneReward = computed(() => {
             <button
               type="button"
               class="rewards-editor-delete-btn"
+              :disabled="rewardsSaving"
               @click="emit('remove-draft-reward', index)"
               title="Delete reward"
               aria-label="Delete reward"
@@ -99,32 +128,23 @@ const nextMilestoneReward = computed(() => {
               <Trash2 class="icon-xs" />
             </button>
           </div>
-          <div class="rewards-editor-row-main">
-            <input
-              v-model="reward.item"
-              type="text"
-              maxlength="100"
-              placeholder="Reward name"
-              class="rewards-editor-name-input"
-              aria-label="Reward Name"
-            />
-          </div>
         </div>
       </div>
 
+      <p v-if="rewardSaveError" class="rewards-editor-hint" role="alert">{{ rewardSaveError }}</p>
       <div class="rewards-editor-actions">
         <div class="rewards-editor-actions-left">
-            <button type="button" class="btn btn--secondary btn--sm" @click="emit('add-draft-reward')">
+            <button type="button" class="btn btn--secondary btn--sm" :disabled="rewardsSaving" @click="emit('add-draft-reward')">
               <Plus class="icon-xs" aria-hidden="true" /> <span>Add reward</span>
             </button>
-            <button type="button" class="btn btn--secondary btn--sm" @click="emit('restore-default-rewards')">
+            <button type="button" class="btn btn--secondary btn--sm" :disabled="rewardsSaving" @click="emit('restore-default-rewards')">
               <RotateCcw class="icon-xs" aria-hidden="true" /> <span>Restore defaults</span>
             </button>
         </div>
         <div class="rewards-editor-actions-right">
-          <button type="button" class="btn btn--secondary btn--sm" @click="emit('cancel-editing')">Cancel</button>
-          <button type="button" class="btn btn--primary-action btn--sm" @click="emit('save-rewards')">
-            <Check class="icon-xs" aria-hidden="true" /> <span>Save rewards</span>
+          <button type="button" class="btn btn--secondary btn--sm" :disabled="rewardsSaving" @click="emit('cancel-editing')">Cancel</button>
+          <button type="button" class="btn btn--primary-action btn--sm" :disabled="rewardsSaving" @click="emit('save-rewards')">
+            <Check class="icon-xs" aria-hidden="true" /> <span>{{ rewardsSaving ? 'Saving…' : 'Save rewards' }}</span>
           </button>
         </div>
       </div>
@@ -149,14 +169,10 @@ const nextMilestoneReward = computed(() => {
           v-for="reward in activeRewards"
           :key="reward.id || reward.item"
           class="reward-catalog-card"
-          :class="{
-            'reward-catalog-card--claimed': isClaimedThisMonth(reward.id),
-            'reward-catalog-card--affordable': canAffordReward(reward) && !isClaimedThisMonth(reward.id),
-          }"
+          :class="{ 'reward-catalog-card--affordable': canAffordReward(reward) }"
         >
           <div class="reward-catalog-card-body">
             <div class="reward-catalog-card-tag-row">
-              <span class="reward-shop__kind">{{ reward.type }}</span>
               <span class="reward-catalog-cost-pill mono-num">{{ reward.cost }} points</span>
             </div>
             <h3 class="reward-catalog-item-name">{{ reward.item }}</h3>
@@ -167,16 +183,13 @@ const nextMilestoneReward = computed(() => {
               type="button"
               class="btn reward-redeem-btn"
               :class="{
-                'reward-redeem-btn--claimed': isClaimedThisMonth(reward.id),
-                'reward-redeem-btn--affordable': canAffordReward(reward) && !isClaimedThisMonth(reward.id),
-                'reward-redeem-btn--locked': !canAffordReward(reward) && !isClaimedThisMonth(reward.id),
+                'reward-redeem-btn--affordable': canAffordReward(reward),
+                'reward-redeem-btn--locked': !canAffordReward(reward),
               }"
-              :disabled="isRedeeming || isClaimedThisMonth(reward.id) || !canAffordReward(reward)"
+              :disabled="isRedeeming || !canAffordReward(reward)"
               @click="emit('redeem-reward', reward)"
             >
-              <Check v-if="isClaimedThisMonth(reward.id)" class="icon-xs" />
-              <span v-if="isClaimedThisMonth(reward.id)">Claimed</span>
-              <span v-else-if="isRedeeming">Saving…</span>
+              <span v-if="isRedeeming">Saving…</span>
               <template v-else-if="canAffordReward(reward)">Redeem <ArrowUpRight :size="15" aria-hidden="true" /></template>
               <span v-else>{{ reward.cost - availableWallet }} more points needed</span>
             </button>
@@ -188,27 +201,41 @@ const nextMilestoneReward = computed(() => {
     <details class="reward-shop__history" v-if="rewardLedger.length > 0">
       <summary>Redemption history · {{ rewardLedger.length }}</summary>
 
-      <div class="reward-ledger-list">
-        <div
-          v-for="entry in rewardLedger.slice(0, 10)"
+      <ul id="reward-redemption-list" ref="redemptionList" class="reward-ledger-list" role="list">
+        <li
+          v-for="entry in visibleRedemptions"
           :key="entry.id"
           class="reward-ledger-row"
+          tabindex="-1"
         >
           <div class="reward-ledger-row-left">
-            <span class="reward-ledger-item-title">{{ entry.item }}</span>
-            <span class="reward-ledger-date">{{ entry.claimed_at }}</span>
+            <span class="reward-ledger-item-title">{{ entry.item || 'Reward name unavailable' }}</span>
+            <time v-if="entry.dateTime" class="reward-ledger-date" :datetime="entry.dateTime">{{ entry.dateLabel }}</time>
+            <span v-else class="reward-ledger-date">{{ entry.dateLabel }}</span>
           </div>
           <span class="reward-ledger-cost mono-num">-{{ entry.cost }} pts</span>
-        </div>
-      </div>
+        </li>
+      </ul>
+      <button
+        v-if="rewardLedger.length > visibleRedemptionCount"
+        type="button"
+        class="btn btn--secondary reward-shop__more"
+        aria-controls="reward-redemption-list"
+        @click="showOlderRedemptions"
+      >
+        Show older redemptions
+      </button>
     </details>
   </div>
 </template>
 
 <style scoped>
 .reward-shop { color: #0c110d; }
+.reward-ledger-list { margin: 0; padding: 0; list-style: none; }
+.reward-ledger-row-left { min-width: 0; overflow-wrap: anywhere; }
+.reward-ledger-cost { flex-shrink: 0; white-space: nowrap; }
 .reward-shop__balance { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 1.25rem 2rem; padding: clamp(1.15rem, 4vw, 2rem); border: 1px solid #d5dec3; border-radius: 18px; background: #edf2e4; }
-.reward-shop__balance p, .reward-shop__target small, .reward-shop__empty, .reward-shop__kind { margin: 0; color: #50594b; }
+.reward-shop__balance p, .reward-shop__target small, .reward-shop__empty { margin: 0; color: #50594b; }
 .reward-shop__value { display: flex; align-items: baseline; gap: .45rem; margin: .2rem 0; }
 .reward-shop__value strong { font: 800 clamp(2.5rem, 7vw, 4.25rem)/1 var(--font-display, Urbanist, sans-serif); letter-spacing: -.035em; }
 .reward-shop__value span, .reward-shop__target > span { font-weight: 650; }
@@ -225,5 +252,6 @@ const nextMilestoneReward = computed(() => {
 .reward-shop .reward-vault-edit-btn { min-height: 44px; }
 .reward-shop__history { margin-top: 1.5rem; border-top: 1px solid #dce1d3; }
 .reward-shop__history summary { min-height: 44px; padding: .8rem 0; color: #354427; font-weight: 650; cursor: pointer; }
-.reward-shop :is(button, input, summary):focus-visible { outline: 2px solid #435a1e; outline-offset: 2px; }
+.reward-shop__more { margin-block-start: 12px; min-height: 44px; }
+.reward-shop :is(button, input, summary, .reward-ledger-row):focus-visible { outline: 2px solid #435a1e; outline-offset: 2px; }
 </style>

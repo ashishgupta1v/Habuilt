@@ -153,21 +153,20 @@ export function useDueNowNotifications({
   };
 
   const toggleNotifications = async () => {
+    if (!isSupported || permissionState.value === 'denied') return false;
+    if (permissionState.value !== 'granted') return requestPermission();
     if (!notificationsEnabled.value) {
-      if (permissionState.value !== 'granted') {
-        return await requestPermission();
-      } else {
-        notificationsEnabled.value = true;
-        localStorage.setItem('habuilt.dueNowNotifications.enabled', 'true');
-        syncDueNowNotification();
-        return true;
-      }
-    } else {
-      notificationsEnabled.value = false;
-      localStorage.setItem('habuilt.dueNowNotifications.enabled', 'false');
-      dismissDueNowNotification();
-      return false;
+      notificationsEnabled.value = true;
+      localStorage.setItem('habuilt.dueNowNotifications.enabled', 'true');
+      syncDueNowNotification();
+      return true;
     }
+    notificationsEnabled.value = false;
+    localStorage.setItem('habuilt.dueNowNotifications.enabled', 'false');
+    localStorage.removeItem('habuilt.last_scheduled_date');
+    dismissDueNowNotification();
+    pauseScheduledHabitAlerts();
+    return false;
   };
 
   // ── Persistent Notification Registry ──
@@ -309,6 +308,7 @@ export function useDueNowNotifications({
       if (webAlerts.length > 0) {
         try {
           const registration = await navigator.serviceWorker.ready;
+          if (!notificationsEnabled.value) return;
           const target = navigator.serviceWorker.controller || registration.active;
           target?.postMessage({
             type: 'SCHEDULE_HABIT_ALERTS',
@@ -435,6 +435,23 @@ export function useDueNowNotifications({
     }
   };
 
+  const pauseScheduledHabitAlerts = async () => {
+    try {
+      if (isNative) {
+        const pending = await LocalNotifications.getPending();
+        if (notificationsEnabled.value) return;
+        await LocalNotifications.cancel({ notifications: pending.notifications.map(({ id }) => ({ id })) });
+      } else if (isWebSupported) {
+        const registration = await navigator.serviceWorker.ready;
+        if (notificationsEnabled.value) return;
+        const target = navigator.serviceWorker.controller || registration.active;
+        target?.postMessage({ type: 'SCHEDULE_HABIT_ALERTS', payload: [] });
+      }
+    } catch (e) {
+      console.warn('Unable to pause scheduled habit reminders:', e);
+    }
+  };
+
   // Drain queued background completions
   const drainQueuedCompletions = async () => {
     if (typeof caches === 'undefined') return;
@@ -455,7 +472,9 @@ export function useDueNowNotifications({
     } catch { /* ignore */ }
   };
 
-  const handleVisibilityOrFocus = () => {
+  const handleVisibilityOrFocus = async () => {
+    if (document.hidden) return;
+    await checkInitialPermission();
     drainQueuedCompletions();
     syncDueNowNotification();
   };
@@ -618,6 +637,7 @@ export function useDueNowNotifications({
     try {
       localStorage.setItem('habuilt.schedule.saved', '1');
     } catch { /* storage unavailable */ }
+    if (!notificationsEnabled.value) return false;
     if (permissionState.value !== 'granted') {
       const shouldAsk = prompt || !alreadySaved;
       const alreadyAsked = localStorage.getItem('habuilt.notifications.asked') === '1';
@@ -625,11 +645,6 @@ export function useDueNowNotifications({
       try { localStorage.setItem('habuilt.notifications.asked', '1'); } catch { /* storage unavailable */ }
       const granted = await requestPermission();
       if (!granted) return false;
-    } else {
-      notificationsEnabled.value = true;
-      try {
-        localStorage.setItem('habuilt.dueNowNotifications.enabled', 'true');
-      } catch { /* storage unavailable */ }
     }
     await scheduleDailyHabitAlerts(true);
     return true;

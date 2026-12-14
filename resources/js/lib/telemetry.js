@@ -11,8 +11,11 @@
  * 6. Synthetic exception dispatch for test verification and live auditing
  */
 
+import { PASSWORD_RESET_PATH } from './authFlow.js';
+import { diagnosticsConsent } from './diagnosticsConsent.js';
+
 const STORAGE_BUFFER_KEY = 'habuilt_telemetry_ring_buffer';
-const STORAGE_SPOOL_KEY = 'habuilt_offline_telemetry_queue';
+const STORAGE_SPOOL_KEY = 'habuilt_consented_telemetry_queue';
 const MAX_BUFFER_SIZE = 50;
 const MAX_SPOOL_SIZE = 20;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -54,6 +57,11 @@ class TelemetryEngine {
   loadSpool() {
     if (typeof window === 'undefined') return;
     try {
+      localStorage.removeItem('habuilt_offline_telemetry_queue');
+      if (diagnosticsConsent() !== 'diagnostics') {
+        localStorage.removeItem(STORAGE_SPOOL_KEY);
+        return;
+      }
       const raw = localStorage.getItem(STORAGE_SPOOL_KEY);
       this.spool = raw ? JSON.parse(raw) : [];
     } catch {
@@ -179,6 +187,7 @@ class TelemetryEngine {
 
   captureException(error, context = {}) {
     const errObj = error instanceof Error ? error : new Error(String(error));
+    const page = typeof window === 'undefined' ? null : window.location;
     const entry = {
       id: `err_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       type: 'error',
@@ -189,7 +198,7 @@ class TelemetryEngine {
       context: {
         ...context,
         userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
-        url: typeof window !== 'undefined' ? window.location.href : 'unknown',
+        url: page?.pathname === PASSWORD_RESET_PATH ? page.origin + page.pathname : page?.href ?? 'unknown',
         onLine: typeof navigator !== 'undefined' ? navigator.onLine : true,
       },
       user: this.userContext,
@@ -201,6 +210,8 @@ class TelemetryEngine {
       this.buffer.shift();
     }
     this.saveBuffer();
+
+    if (diagnosticsConsent() !== 'diagnostics') return entry;
 
     // Check online status
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -258,6 +269,7 @@ class TelemetryEngine {
   }
 
   async dispatchToSentry(entry, isDrain = false) {
+    if (diagnosticsConsent() !== 'diagnostics') return false;
     if (!isDrain && !this.checkRateLimit()) {
       this.recordBreadcrumb({
         category: 'telemetry',
@@ -285,6 +297,11 @@ class TelemetryEngine {
 
   async drainOfflineSpool() {
     if (this.isDrainingSpool || this.spool.length === 0) return;
+    if (diagnosticsConsent() !== 'diagnostics') {
+      this.spool = [];
+      this.saveSpool();
+      return;
+    }
     this.isDrainingSpool = true;
 
     const itemsToDrain = [...this.spool];

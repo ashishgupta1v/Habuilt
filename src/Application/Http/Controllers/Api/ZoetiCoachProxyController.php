@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Support\CurrentUserResolver;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -15,6 +17,45 @@ use Illuminate\Support\Facades\Http;
  */
 final class ZoetiCoachProxyController
 {
+    public function getConnection(Request $request): JsonResponse
+    {
+        $userId = $this->actor($request);
+        if ($userId === null) {
+            return response()->json(['error' => 'Unauthenticated'], 401);
+        }
+
+        return $this->connection($this->serverCredential() !== null, $this->enabledAt($userId) !== null);
+    }
+
+    public function saveConnection(Request $request): JsonResponse
+    {
+        $userId = $this->actor($request);
+        if ($userId === null) {
+            return response()->json(['error' => 'Unauthenticated'], 401);
+        }
+
+        $enabled = (bool) $request->validate(['enabled' => ['required', 'boolean']])['enabled'];
+        $available = $this->serverCredential() !== null;
+        if ($enabled && !$available) {
+            return response()->json(['error' => 'ZoetiCoach is unavailable'], 409);
+        }
+
+        $now = now()->utc();
+        $enabledAt = $enabled ? $now->format('Y-m-d H:i:s.v') : null;
+        DB::table('user_settings')->upsert([
+            'user_id' => $userId,
+            'zoeticoach_enabled_at' => $enabledAt,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ], ['user_id'], [
+            'zoeticoach_enabled_at' => $enabled
+                ? DB::raw('COALESCE(user_settings.zoeticoach_enabled_at, excluded.zoeticoach_enabled_at)')
+                : null,
+        ]);
+
+        return $this->connection($available, $enabled);
+    }
+
     public function storeEvent(Request $request): JsonResponse
     {
         $userId = $this->actor($request);
@@ -32,6 +73,20 @@ final class ZoetiCoachProxyController
             ]);
         }
 
+        $enabledAt = $this->enabledAt($userId);
+        if ($enabledAt === null) {
+            return response()->json(['success' => true, 'skipped' => true]);
+        }
+
+        $validated = $request->validate([
+            'occurred_at' => ['nullable', 'string', 'max:40', 'date'],
+            'recorded_at' => ['nullable', 'string', 'max:40', 'date'],
+        ]);
+        $recordedAt = CarbonImmutable::parse($validated['recorded_at'] ?? $validated['occurred_at'] ?? 'now', 'UTC');
+        if ($recordedAt->lessThan($enabledAt)) {
+            return response()->json(['success' => true, 'skipped' => true]);
+        }
+
         $habitId = substr((string) $request->input('habit_id', ''), 0, 128);
         $eventPayload = [
             'habit_id' => $habitId,
@@ -46,7 +101,7 @@ final class ZoetiCoachProxyController
             'event_type' => substr((string) $request->input('event_type', 'habit_completed'), 0, 64),
             'event_value' => substr((string) $request->input('event_value', $habitId), 0, 200),
             'unit' => substr((string) $request->input('unit', 'session'), 0, 32),
-            'occurred_at' => substr((string) ($request->input('occurred_at') ?: now()->toIso8601String()), 0, 40),
+            'occurred_at' => $validated['occurred_at'] ?? $recordedAt->toISOString(),
             'payload' => $eventPayload,
         ];
 
@@ -95,6 +150,10 @@ final class ZoetiCoachProxyController
             ]);
         }
 
+        if ($this->enabledAt($userId) === null) {
+            return response()->json(['success' => true, 'skipped' => true, 'data' => null]);
+        }
+
         $days = max(1, min(365, (int) $request->query('days', 30)));
 
         try {
@@ -129,7 +188,20 @@ final class ZoetiCoachProxyController
             'success' => true,
             'skipped' => false,
             'data' => $data,
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    private function connection(bool $available, bool $enabled): JsonResponse
+    {
+        return response()->json(['available' => $available, 'enabled' => $enabled])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function enabledAt(string $userId): ?CarbonImmutable
+    {
+        $value = DB::table('user_settings')->where('user_id', $userId)->value('zoeticoach_enabled_at');
+
+        return $value === null ? null : CarbonImmutable::parse($value, 'UTC');
     }
 
     /**

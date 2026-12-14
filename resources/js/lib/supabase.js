@@ -234,10 +234,12 @@ export const recordHabitCheckIn = async ({
   completedOn,
   canonicalKey = '',
   source = 'web',
+  recordedAt = null,
 }, skipQueue = false) => {
   if (!userId || !habitId || !monthKey || !day) return false;
 
   const dateStr = completedOn || `${monthKey}-${String(day).padStart(2, '0')}`;
+  const coachRecordedAt = recordedAt || (skipQueue ? null : new Date().toISOString());
 
   // Guest check-ins stay on this device. The server uses the bearer subject, not a client user id.
   if (!isRetryableAccountId(String(userId))) {
@@ -285,13 +287,13 @@ export const recordHabitCheckIn = async ({
         tabSyncChannel.postMessage({ type: 'CHECKINS_CHANGED' });
       }
 
-      // Non-blocking async dispatch to ZoetiCoach WS18 Habit Cloud API
-      dispatchZoetiCoachEvent({
+      if (coachRecordedAt) void dispatchZoetiCoachEvent({
         externalParticipantId: userId,
         eventType: 'habit_completed',
         eventValue: habitName,
         habitId: habitId,
         occurredAt: dateStr,
+        recordedAt: coachRecordedAt,
         source: source,
       }).catch(() => {});
 
@@ -310,6 +312,7 @@ export const recordHabitCheckIn = async ({
       completedOn: dateStr,
       canonicalKey,
       source,
+      recordedAt: coachRecordedAt,
     });
   }
   return false;
@@ -318,8 +321,9 @@ export const recordHabitCheckIn = async ({
 /**
  * Removes a habit check-in record from the normalized ledger.
  */
-export const removeHabitCheckIn = async ({ userId, habitId, monthKey, day }, skipQueue = false) => {
+export const removeHabitCheckIn = async ({ userId, habitId, monthKey, day, recordedAt = null }, skipQueue = false) => {
   if (!userId || !habitId || !monthKey || !day) return false;
+  const coachRecordedAt = recordedAt || (skipQueue ? null : new Date().toISOString());
 
   if (!isRetryableAccountId(String(userId))) {
     return true;
@@ -346,12 +350,13 @@ export const removeHabitCheckIn = async ({ userId, habitId, monthKey, day }, ski
         tabSyncChannel.postMessage({ type: 'CHECKINS_CHANGED' });
       }
 
-      dispatchZoetiCoachEvent({
+      if (coachRecordedAt) void dispatchZoetiCoachEvent({
         externalParticipantId: userId,
         eventType: 'habit_unmarked',
         eventValue: String(habitId),
         habitId: habitId,
         occurredAt: `${monthKey}-${String(day).padStart(2, '0')}`,
+        recordedAt: coachRecordedAt,
         source: 'web',
       }).catch(() => {});
 
@@ -365,6 +370,7 @@ export const removeHabitCheckIn = async ({ userId, habitId, monthKey, day }, ski
       habitId: String(habitId),
       monthKey,
       day: Number(day),
+      recordedAt: coachRecordedAt,
     });
   }
   return false;

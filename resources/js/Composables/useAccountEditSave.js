@@ -1,18 +1,17 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
-import { editDefinitions, sameEditDefinitions } from '../lib/habitEditing.js';
 
-export function useHabitEditSave({ userId, write, applyLocal }) {
+export function useAccountEditSave({ userId, write, applyLocal, storageKey, normalize, equals, isSnapshot, messages }) {
   const record = shallowRef(null);
   const saving = ref(false);
   let retryTimer;
   let retryCount = 0;
   let disposed = false;
 
-  const keyFor = owner => `habuilt_habit_edit.${owner}`;
+  const keyFor = owner => `${storageKey}.${owner}`;
   function read(owner) {
     try {
       const saved = JSON.parse(localStorage.getItem(keyFor(owner)) || 'null');
-      return saved?.id && saved.owner === owner && Array.isArray(saved.base) && Array.isArray(saved.next) ? saved : null;
+      return saved?.id && saved.owner === owner && isSnapshot(saved.base) && isSnapshot(saved.next) ? saved : null;
     } catch {
       return null;
     }
@@ -92,15 +91,15 @@ export function useHabitEditSave({ userId, write, applyLocal }) {
       record.value = existing;
       return false;
     }
-    if (sameEditDefinitions(base, next)) {
+    if (equals(base, next)) {
       if (recovering) discard();
       return true;
     }
     const entry = {
       id: crypto.randomUUID?.() || `edit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       owner,
-      base: editDefinitions(base),
-      next: editDefinitions(next),
+      base: normalize(base),
+      next: normalize(next),
       habitId,
       status: 'queued',
     };
@@ -114,10 +113,9 @@ export function useHabitEditSave({ userId, write, applyLocal }) {
   const message = computed(() => {
     const current = record.value;
     if (!current) return '';
-    if (current.status === 'conflict') return 'Your list changed on another device. Review your draft.';
-    if (current.status === 'failed') return 'Couldn’t save your habit changes. Your draft is available below.';
-    if (!current.durable) return 'Habit changes are waiting. Keep Habuilt open to finish saving.';
-    return 'Habit changes are waiting to sync.';
+    if (current.status === 'conflict') return messages.conflict;
+    if (current.status === 'failed') return messages.failed;
+    return current.durable ? messages.queued : messages.temporary;
   });
 
   function syncFromOtherTab(event) {

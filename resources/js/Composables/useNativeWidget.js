@@ -96,7 +96,7 @@ export function useNativeWidget() {
           if (Array.isArray(events) && events.length > 0) {
             console.debug(`[useNativeWidget] Drained ${events.length} native ZoetiCoach events`);
             for (const payload of events) {
-              enqueueZoetiCoachEvent(payload);
+              enqueueZoetiCoachEvent(payload, payload.external_participant_id);
             }
             flushZoetiCoachQueue().catch(() => {});
             return events.length;

@@ -69,6 +69,28 @@ export function personalReview(review) {
   };
 }
 
+export function samePersonalReview(left, right) {
+  const comparable = value => {
+    const review = personalReview(value);
+    return [
+      review.reviewDate,
+      review.checks.map(({ text, done }) => [text, Boolean(done)]),
+      Object.entries(review.reflections).filter(([, value]) => value !== '').sort(),
+    ];
+  };
+  return JSON.stringify(comparable(left)) === JSON.stringify(comparable(right));
+}
+
+export function rebasePersonalReview(base, draft, saved) {
+  const next = personalReview(saved);
+  if (base.reviewDate !== draft.reviewDate) next.reviewDate = draft.reviewDate;
+  if (JSON.stringify(base.checks) !== JSON.stringify(draft.checks)) next.checks = draft.checks;
+  for (const [field, value] of Object.entries(draft.reflections)) {
+    if ((base.reflections[field] ?? '') !== value) next.reflections[field] = value;
+  }
+  return next;
+}
+
 export function settingsColumns(habits, review, expectedUpdatedAt) {
   return {
     custom_habits: (Array.isArray(habits) ? habits : []).map(habitDefinition).filter(Boolean),

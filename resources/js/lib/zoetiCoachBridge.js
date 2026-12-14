@@ -1,206 +1,132 @@
-/**
- * ZoetiCoach habit events go through the same-origin Laravel proxy.
- * The ZoetiCoach bearer token stays on the server. This module never reads
- * or sends that credential.
- */
+import { apiUrl, getMemoryAccessToken, getMemoryUser, isGuestMode } from './browserSession.js';
 
 const OFFLINE_QUEUE_KEY = 'habuilt_zoeticoach_offline_queue';
 const MAX_QUEUE_SIZE = 250;
 const EVENTS_PATH = '/api/zoeticoach/events';
 const ADHERENCE_PATH = '/api/zoeticoach/adherence';
+const CONNECTION_PATH = '/api/zoeticoach/connection';
+const CONNECTION_CACHE_MS = 300_000;
+const connections = new Map();
 let isFlushingQueue = false;
 
-export const getZoetiCoachConfig = () => {
-  return { url: '', token: '' };
-};
+const currentOwner = () => isGuestMode() ? '' : (getMemoryUser()?.id || '');
 
-export const isZoetiCoachConnected = () => {
-  return typeof window !== 'undefined';
-};
-
-const sessionAuthorization = async () => {
-  try {
-    const { getMemoryAccessToken, isGuestMode } = await import('./browserSession.js');
-    if (isGuestMode()) return '';
-    const token = getMemoryAccessToken();
-    if (typeof token === 'string' && token.trim() !== '') {
-      return `Bearer ${token.trim()}`;
-    }
-  } catch {
-    // Session lookup is best-effort. Guest mode has no server session.
+async function postProxy(path, method, body, owner) {
+  const token = getMemoryAccessToken();
+  if (!owner || currentOwner() !== owner || !token) {
+    return { ok: false, status: 401 };
   }
 
-  return '';
-};
-
-const postProxy = async (path, method, body) => {
-  const authorization = await sessionAuthorization();
-  if (!authorization) {
-    return { ok: false, status: 401, skipped: false, unauthenticated: true, data: null };
-  }
-
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method,
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
-      Authorization: authorization,
+      Authorization: `Bearer ${token}`,
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-
   const data = await response.json().catch(() => ({}));
-  return {
-    ok: response.ok,
-    status: response.status,
-    skipped: Boolean(data?.skipped || data?.disabled),
-    unauthenticated: response.status === 401,
-    data,
-  };
-};
+  return { ok: response.ok, status: response.status, skipped: Boolean(data?.skipped || data?.disabled), data };
+}
 
-export const getZoetiCoachQueue = () => {
+async function sharingAllowed(owner) {
+  if (!owner || currentOwner() !== owner) return false;
+  const saved = connections.get(owner);
+  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (saved && (offline || Date.now() - saved.checkedAt < CONNECTION_CACHE_MS)) {
+    return saved.available && saved.enabled;
+  }
+  if (offline) return false;
+  const connection = await getZoetiCoachConnection(owner);
+  return connection.available && connection.enabled;
+}
+
+function readQueue() {
   if (typeof localStorage === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch (e) {
-    console.warn('[ZoetiCoach Bridge] Error reading offline queue:', e);
+    const entries = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+    return Array.isArray(entries) ? entries.filter((item) => item?.owner && item.id && item.payload) : [];
+  } catch {
     return [];
   }
-};
+}
 
-const saveZoetiCoachQueue = (queue) => {
+function saveQueue(queue) {
   if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue.slice(0, MAX_QUEUE_SIZE)));
-  } catch (e) {
-    console.warn('[ZoetiCoach Bridge] Error saving offline queue:', e);
+    if (queue.length) {
+      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue.slice(-MAX_QUEUE_SIZE)));
+    } else {
+      localStorage.removeItem(OFFLINE_QUEUE_KEY);
+    }
+  } catch {
+    // Browser storage may be unavailable.
   }
-};
+}
 
-export const getZoetiCoachQueueCount = () => {
-  return getZoetiCoachQueue().length;
-};
+function notify(name, detail) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(name, { detail }));
+}
 
-export const clearZoetiCoachQueue = () => {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem(OFFLINE_QUEUE_KEY);
-  }
-};
+export const getZoetiCoachQueueCount = () => readQueue().filter((item) => item.owner === currentOwner()).length;
 
-export const enqueueZoetiCoachEvent = (payload) => {
-  const queue = getZoetiCoachQueue();
-  const queueItem = {
-    id: `queue_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
-    payload,
-    queuedAt: new Date().toISOString(),
-    attempts: 0,
-    lastAttempt: null,
-    error: null,
-  };
+export function clearZoetiCoachQueue(owner) {
+  if (owner) saveQueue(readQueue().filter((item) => item.owner !== owner));
+}
 
-  queue.push(queueItem);
-  saveZoetiCoachQueue(queue);
+export function enqueueZoetiCoachEvent(payload, owner) {
+  if (!owner) return;
+  const id = `queue_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  saveQueue([...readQueue(), { id, owner, payload }]);
+  notify('zoeticoach:event-queued', { queueCount: getZoetiCoachQueueCount() });
+}
 
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(
-      new CustomEvent('zoeticoach:event-queued', {
-        detail: { item: queueItem, queueCount: queue.length },
-      })
-    );
-  }
-
-  return queueItem;
-};
-
-/**
- * Flushes queued habit events through the same-origin proxy.
- * The proxy attaches the server credential, or reports that ZoetiCoach is disabled.
- */
-export const flushZoetiCoachQueue = async () => {
-  if (isFlushingQueue) return { flushed: 0, pending: getZoetiCoachQueueCount() };
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+export async function flushZoetiCoachQueue() {
+  if (isFlushingQueue || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     return { flushed: 0, pending: getZoetiCoachQueueCount() };
   }
 
-  const queue = getZoetiCoachQueue();
-  if (queue.length === 0) return { flushed: 0, pending: 0 };
-
+  const owner = currentOwner();
+  const queue = readQueue().filter((item) => item.owner === owner);
+  if (!queue.length) return { flushed: 0, pending: 0 };
   isFlushingQueue = true;
-  let flushedCount = 0;
-
+  let flushed = 0;
   try {
-    const remainingQueue = [...queue];
-
-    for (let i = 0; i < remainingQueue.length; i++) {
-      const item = remainingQueue[i];
-
+    if (!await sharingAllowed(owner)) {
+      clearZoetiCoachQueue(owner);
+      if (owner === currentOwner()) notify('zoeticoach:queue-flushed', { flushedCount: 0, pendingCount: 0 });
+      return { flushed, pending: getZoetiCoachQueueCount() };
+    }
+    for (const item of queue) {
+      if (!readQueue().some((pending) => pending.id === item.id)) continue;
       try {
-        const response = await postProxy(EVENTS_PATH, 'POST', item.payload);
-
-        if (response.unauthenticated) {
-          break;
-        }
-
-        if (response.ok && response.skipped) {
-          break;
-        }
-
-        if (response.ok) {
-          flushedCount++;
-          remainingQueue.splice(i, 1);
-          i--;
-          saveZoetiCoachQueue(remainingQueue);
-        } else if (response.status >= 400 && response.status < 500) {
-          console.debug('[ZoetiCoach Bridge] Discarding invalid queued event:', response.status, item.id);
-          remainingQueue.splice(i, 1);
-          i--;
-          saveZoetiCoachQueue(remainingQueue);
-        } else {
-          item.attempts = (item.attempts || 0) + 1;
-          item.lastAttempt = Date.now();
-          saveZoetiCoachQueue(remainingQueue);
-          break;
-        }
-      } catch (networkErr) {
-        item.attempts = (item.attempts || 0) + 1;
-        item.lastAttempt = Date.now();
-        item.error = networkErr?.message || 'Network error';
-        saveZoetiCoachQueue(remainingQueue);
+        const response = await postProxy(EVENTS_PATH, 'POST', item.payload, owner);
+        if (response.status === 401 || response.status === 429 || response.status >= 500) break;
+        saveQueue(readQueue().filter((pending) => pending.id !== item.id));
+        if (response.ok && !response.skipped) flushed++;
+      } catch {
         break;
       }
     }
 
-    if (flushedCount > 0 && typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('zoeticoach:queue-flushed', {
-          detail: { flushedCount, pendingCount: remainingQueue.length },
-        })
-      );
-      window.dispatchEvent(
-        new CustomEvent('zoeticoach:event-synced', {
-          detail: { flushedCount, timestamp: Date.now() },
-        })
-      );
+    const pending = getZoetiCoachQueueCount();
+    if (currentOwner() === owner) {
+      notify('zoeticoach:queue-flushed', { flushedCount: flushed, pendingCount: pending });
+      if (flushed) notify('zoeticoach:event-synced', { flushedCount: flushed });
     }
-
-    return { flushed: flushedCount, pending: remainingQueue.length };
+    return { flushed, pending };
+  } catch {
+    return { flushed, pending: getZoetiCoachQueueCount() };
   } finally {
     isFlushingQueue = false;
   }
-};
+}
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => {
-    console.debug('[ZoetiCoach Bridge] Network online: triggering auto-flush');
-    flushZoetiCoachQueue().catch(() => {});
-  });
-
+  window.addEventListener('online', () => { void flushZoetiCoachQueue(); });
   setInterval(() => {
-    if (typeof navigator !== 'undefined' && navigator.onLine && getZoetiCoachQueueCount() > 0) {
-      flushZoetiCoachQueue().catch(() => {});
-    }
+    if (getZoetiCoachQueueCount()) void flushZoetiCoachQueue();
   }, 60000);
 }
 
@@ -211,6 +137,7 @@ export function zoetiEventPayload({
   storedPoints = null,
   unit = 'session',
   occurredAt = null,
+  recordedAt = null,
   source = 'web',
   metadata = {},
 } = {}) {
@@ -223,6 +150,7 @@ export function zoetiEventPayload({
     source,
     metadata,
   };
+  if (recordedAt) payload.recorded_at = recordedAt;
   if (storedPoints !== null && storedPoints !== undefined && storedPoints !== '') {
     const numeric = Number(storedPoints);
     if (Number.isFinite(numeric)) payload.points = numeric;
@@ -230,95 +158,66 @@ export function zoetiEventPayload({
   return payload;
 }
 
-/**
- * Dispatches a habit event through the authenticated same-origin proxy.
- * The participant id is taken from the JWT on the server.
- */
-export const dispatchZoetiCoachEvent = async ({
-  externalParticipantId,
-  eventType = 'habit_completed',
-  eventValue = '',
-  habitId = '',
-  storedPoints = null,
-  unit = 'session',
-  occurredAt = null,
-  source = 'web',
-  metadata = {},
-}) => {
-  const participantId = String(externalParticipantId || '');
-  if (!participantId || participantId === 'guest' || participantId.startsWith('guest')) {
+export async function dispatchZoetiCoachEvent({ externalParticipantId, ...event }) {
+  const owner = String(externalParticipantId || '');
+  if (!owner || owner.startsWith('guest')) return false;
+  const payload = zoetiEventPayload(event);
+
+  let allowed;
+  try {
+    allowed = await sharingAllowed(owner);
+  } catch {
     return false;
   }
-
-  const payload = zoetiEventPayload({
-    eventType,
-    eventValue,
-    habitId,
-    storedPoints,
-    unit,
-    occurredAt,
-    source,
-    metadata,
-  });
-
+  if (!allowed || owner !== currentOwner()) return false;
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    enqueueZoetiCoachEvent(payload);
-    console.debug('[ZoetiCoach Bridge] Offline: enqueued habit event for auto-flush:', payload.event_value);
+    enqueueZoetiCoachEvent(payload, owner);
     return { queued: true };
   }
 
   try {
-    const response = await postProxy(EVENTS_PATH, 'POST', payload);
-
-    if (response.unauthenticated) {
-      enqueueZoetiCoachEvent(payload);
+    const response = await postProxy(EVENTS_PATH, 'POST', payload, owner);
+    if (response.status === 401 || response.status === 429 || response.status >= 500) {
+      enqueueZoetiCoachEvent(payload, owner);
       return { queued: true };
     }
-
-    if (!response.ok) {
-      if (response.status >= 500 || response.status === 429) {
-        enqueueZoetiCoachEvent(payload);
-        return { queued: true };
-      }
-      return false;
+    if (!response.ok || response.skipped) return false;
+    if (owner === currentOwner()) {
+      notify('zoeticoach:event-synced', { payload, success: true });
+      if (getZoetiCoachQueueCount()) void flushZoetiCoachQueue();
     }
-
-    if (response.skipped) {
-      return false;
-    }
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('zoeticoach:event-synced', {
-          detail: { payload, success: true, timestamp: Date.now() },
-        })
-      );
-    }
-
-    if (getZoetiCoachQueueCount() > 0) {
-      flushZoetiCoachQueue().catch(() => {});
-    }
-
     return true;
-  } catch (err) {
-    console.debug('[ZoetiCoach Bridge] Network error during event dispatch, enqueuing:', err?.message || err);
-    enqueueZoetiCoachEvent(payload);
+  } catch {
+    enqueueZoetiCoachEvent(payload, owner);
     return { queued: true };
   }
-};
+}
 
-/**
- * Fetches adherence for the signed-in user. The server ignores any other participant id.
- */
-export const fetchZoetiCoachAdherence = async (_externalParticipantId = '', days = 30) => {
+export async function fetchZoetiCoachAdherence(owner, days = 30) {
+  if (!owner) return null;
   const boundedDays = Math.max(1, Math.min(365, Number(days) || 30));
-
   try {
-    const response = await postProxy(`${ADHERENCE_PATH}?days=${boundedDays}`, 'GET');
-    if (!response.ok || response.skipped) return null;
-    return response.data?.data || null;
-  } catch (err) {
-    console.debug('[ZoetiCoach Bridge] Adherence fetch note:', err?.message || err);
+    if (!await sharingAllowed(owner)) return null;
+    const response = await postProxy(`${ADHERENCE_PATH}?days=${boundedDays}`, 'GET', undefined, owner);
+    return response.ok && !response.skipped ? response.data?.data || null : null;
+  } catch {
     return null;
   }
-};
+}
+
+export async function getZoetiCoachConnection(owner) {
+  const result = await postProxy(CONNECTION_PATH, 'GET', undefined, owner);
+  if (!result.ok || typeof result.data?.available !== 'boolean' || typeof result.data?.enabled !== 'boolean') {
+    throw new Error('Could not check ZoetiCoach sharing');
+  }
+  connections.set(owner, { ...result.data, checkedAt: Date.now() });
+  return result.data;
+}
+
+export async function saveZoetiCoachConnection(owner, enabled) {
+  const result = await postProxy(CONNECTION_PATH, 'POST', { enabled }, owner);
+  if (!result.ok) throw new Error('Could not update ZoetiCoach sharing');
+  connections.set(owner, { ...result.data, checkedAt: Date.now() });
+  if (!result.data.enabled) clearZoetiCoachQueue(owner);
+  return result.data;
+}

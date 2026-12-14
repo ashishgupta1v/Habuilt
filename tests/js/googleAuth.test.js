@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -60,15 +61,15 @@ test('the website verifier stays in session storage and the Android verifier sta
   assert.equal(androidSession.getItem('sb-android-auth-token'), null);
 });
 
-test('the sign-in screen keeps Google and email, and drops the other doors', () => {
+test('the sign-in screen offers Google, email and password recovery', () => {
   const source = fs.readFileSync('resources/js/Pages/Auth.vue', 'utf8');
   assert.match(source, /handleGoogle/);
   assert.match(source, /signInWithPassword/);
   assert.doesNotMatch(source, /Continue as guest/);
   assert.doesNotMatch(source, /handleApple/);
   assert.doesNotMatch(source, /signInWithOtp/);
-  assert.doesNotMatch(source, /Forgot password/);
-  assert.doesNotMatch(source, /resetPasswordForEmail/);
+  assert.match(source, /Forgot password/);
+  assert.match(source, /resetPasswordForEmail/);
 });
 
 test('the code verifier survives a redirect and the access token stays in memory', () => {
@@ -108,7 +109,12 @@ test('PKCE Google URL carries a code challenge and the implicit default does not
   assert.equal(url.searchParams.get('redirect_to'), redirectTo);
   assert.ok(url.searchParams.get('code_challenge'));
   assert.equal(url.searchParams.get('code_challenge_method'), 's256');
-  assert.equal(session.keys().filter((key) => key.endsWith('-code-verifier')).length, 1);
+  const storedChallenges = session.keys()
+    .filter((key) => key.endsWith('-code-verifier'))
+    .map((key) => JSON.parse(session.getItem(key)))
+    .filter((verifier) => typeof verifier === 'string')
+    .map((verifier) => createHash('sha256').update(verifier.split('/')[0]).digest('base64url'));
+  assert.ok(storedChallenges.includes(url.searchParams.get('code_challenge')));
 
   const implicit = createClient('https://example.supabase.co', 'public-anon-key', {
     auth: {

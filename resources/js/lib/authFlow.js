@@ -4,6 +4,8 @@
  * verifier, so the code cannot be exchanged. Habuilt must request PKCE.
  */
 export const HABUILT_AUTH_FLOW = 'pkce';
+export const PASSWORD_RESET_PATH = '/auth/reset-password';
+export const FORGOT_PASSWORD_HASH = '#forgot-password';
 
 const isVerifierKey = (key) => typeof key === 'string' && key.endsWith('-code-verifier');
 

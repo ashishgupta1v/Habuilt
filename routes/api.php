@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\Api\AccountProductController;
 use App\Http\Controllers\Api\BrowserSessionController;
 use App\Http\Controllers\Api\HabitLedgerApiController;
+use App\Http\Controllers\Api\ReadinessController;
 use App\Http\Controllers\Api\TelemetryApiController;
 use App\Http\Controllers\Api\ZoetiCoachProxyController;
 use App\Http\Middleware\VerifyApiAuthorization;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\Route;
 
 // Healthcheck & Telemetry (Public). The tunnel only relays the configured DSN.
 Route::get('/health', fn () => response()->json(['status' => 'healthy', 'server' => 'Hostinger KVM 2', 'db' => 'pgsql', 'time' => now()]));
+Route::get('/ready', ReadinessController::class);
 Route::get('/telemetry/health', [TelemetryApiController::class, 'health']);
 Route::post('/telemetry/tunnel', [TelemetryApiController::class, 'tunnel']);
 
@@ -62,6 +64,8 @@ Route::middleware([VerifyApiAuthorization::class])->group(function (): void {
     Route::delete('/user-account', [HabitLedgerApiController::class, 'deleteUserAccount']);
 
     // ZoetiCoach. The server attaches its own credential. Clients never send that bearer token.
+    Route::get('/zoeticoach/connection', [ZoetiCoachProxyController::class, 'getConnection']);
+    Route::post('/zoeticoach/connection', [ZoetiCoachProxyController::class, 'saveConnection']);
     Route::post('/zoeticoach/events', [ZoetiCoachProxyController::class, 'storeEvent']);
     Route::get('/zoeticoach/adherence', [ZoetiCoachProxyController::class, 'adherence']);
 });

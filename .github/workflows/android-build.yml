@@ -1,109 +1,119 @@
-name: Build Android APK & Home Screen Widget
+name: Verify Android APK and App Bundle
 
 on:
   push:
     branches:
-      - main
       - HB-AG-01
+      - main
   workflow_dispatch:
+    inputs:
+      signed_release:
+        description: Build with the approved Android release signer
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-apk:
-    name: Build Native Android APK
+  build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: 📥 Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: 🟢 Setup Node.js (v22)
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
-
-      - name: ☕ Setup Java JDK 21
-        uses: actions/setup-java@v4
+          cache: npm
+      - uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: 21
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '12266719'
+          log-accepted-android-sdk-licenses: false
+          packages: 'platform-tools'
+      - name: Install API 36 SDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: 🤖 Setup Android SDK Environment & Accept Licenses
-        run: |
-          yes | sdkmanager --licenses || true
-
-      - name: 📦 Install Node Dependencies
-        run: npm install
-
-      - name: ⚡ Build Web Assets (Vite + Dist)
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: node --test tests/js/*.test.js tests/js/*.test.mjs
+      - name: Build web assets
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run build
+      - run: npx cap sync android
+
+      - name: Build debug APK
+        if: ${{ !inputs.signed_release }}
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Build and verify signed release
+        if: ${{ inputs.signed_release }}
+        working-directory: android
         env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL != '' && secrets.VITE_SUPABASE_URL || 'https://eefrpxxcztapatyqokpv.supabase.co' }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY != '' && secrets.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVlZnJweHhjenRhcGF0eXFva3B2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM0NjQ5MDAsImV4cCI6MjA4OTA0MDkwMH0.1pct7C4PK0q9MicvOOM0CW99cc6pJLsV4jKVMoy9b5c' }}
-
-      - name: 🔄 Sync Capacitor Android Platform
-        run: npx cap sync android
-
-      - name: 🔑 Grant Execute Permissions for Gradlew
-        run: chmod +x android/gradlew
-
-      - name: 🏗️ Compile Universal Android APKs (Release & Debug)
+          HABUILT_KEYSTORE_BASE64: ${{ secrets.HABUILT_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.HABUILT_ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.HABUILT_ANDROID_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.HABUILT_ANDROID_KEY_PASSWORD }}
+          RELEASE_CERT_SHA256: ${{ vars.HABUILT_ANDROID_RELEASE_CERT_SHA256 }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
-          cd android
-          ./gradlew assembleRelease assembleDebug --stacktrace
-          mkdir -p output_apks
-          # Locate Release APK
-          if [ -f "app/build/outputs/apk/release/habuilt-release.apk" ]; then
-            cp app/build/outputs/apk/release/habuilt-release.apk output_apks/habuilt.apk
-            cp app/build/outputs/apk/release/habuilt-release.apk output_apks/habuilt-release.apk
-          elif [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
-            cp app/build/outputs/apk/release/app-release.apk output_apks/habuilt.apk
-            cp app/build/outputs/apk/release/app-release.apk output_apks/habuilt-release.apk
-          fi
-          # Locate Debug APK
-          if [ -f "app/build/outputs/apk/debug/habuilt-debug.apk" ]; then
-            cp app/build/outputs/apk/debug/habuilt-debug.apk output_apks/habuilt-debug.apk
-          elif [ -f "app/build/outputs/apk/debug/app-debug.apk" ]; then
-            cp app/build/outputs/apk/debug/app-debug.apk output_apks/habuilt-debug.apk
-          fi
-          echo "Generated APK packages:"
-          ls -lh output_apks/
+          set -euo pipefail
+          : "${HABUILT_KEYSTORE_BASE64:?Configure the approved release keystore}"
+          : "${RELEASE_CERT_SHA256:?Configure the approved signer fingerprint}"
+          : "${VITE_SUPABASE_URL:?Configure Supabase for the release}"
+          : "${VITE_SUPABASE_ANON_KEY:?Configure Supabase for the release}"
+          umask 077
+          key_file=$(mktemp "$RUNNER_TEMP/habuilt-signing.XXXXXX")
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s' "$HABUILT_KEYSTORE_BASE64" | base64 --decode > "$key_file"
+          export HABUILT_ANDROID_KEYSTORE_PATH="$key_file"
+          ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease
+          apk=app/build/outputs/apk/release/habuilt-release.apk
+          aab=app/build/outputs/bundle/release/app-release.aab
+          expected=$(printf '%s' "$RELEASE_CERT_SHA256" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          apk_report=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk")
+          apk_cert=$(printf '%s\n' "$apk_report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test "$apk_cert" = "$expected"
+          bundle_report=$(jarsigner -verify "$aab")
+          printf '%s\n' "$bundle_report" | grep -F 'jar verified.'
+          bundle_cert=$(keytool -printcert -jarfile "$aab" | awk '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test "$bundle_cert" = "$expected"
 
-      - name: 🚀 Upload APK Artifacts (Downloadable in GitHub Actions)
-        uses: actions/upload-artifact@v4
-        with:
-          name: Habuilt-APK
-          path: android/output_apks/*.apk
-          retention-days: 30
-
-      - name: 🏷️ Publish Rolling Release APK
-        uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/HB-AG-01'
-        with:
-          tag_name: latest-build
-          name: "Habuilt Android APK (with Due Now Home Screen Widget)"
-          body: |
-            ## 📱 Habuilt Android Native APK (Universal Compatibility)
-
-            ### ✨ Features in this build:
-            - **⚡ Live Due Now Widget**: 4x2 / 4x1 home screen widget displaying active routine task, time slot, and streak.
-            - **✓ 1-Tap [Mark Done]**: Complete tasks directly from your home screen with haptic feedback without opening the app.
-            - **🔄 Laravel check-in**: Mark Done posts to the signed-in account API and stays queued on the phone if that request cannot be reached.
-            - **🛡️ Universal Compatibility**: Compiled for Android API 34 with dual v1 (JAR) & v2 (APK) cryptographic signatures for 100% parse & install compatibility across Android 7 through Android 15.
-            - **🚀 Fast Local Cache**: 0ms latency widget updates.
-
-            ### 📲 How to Install:
-            1. Download **`habuilt.apk`** below directly onto your Android phone.
-            2. Tap to Install (*allow "Install from Unknown Sources" or "Install Unknown Apps" in your browser/file manager if prompted*).
-            3. If updating from an earlier build, you may tap **Update**; if an older incompatible debug build was previously installed, uninstall the old app first.
-            4. Long-press on your phone's home screen wallpaper → **Widgets** → **Habuilt** → Place the **Due Now** widget!
-          files: |
-            android/output_apks/habuilt.apk
-            android/output_apks/habuilt-release.apk
-            android/output_apks/habuilt-debug.apk
+      - name: Verify bundled web assets and Android target
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNED_RELEASE: ${{ inputs.signed_release }}
+        run: |
+          set -euo pipefail
+          mkdir -p android-artifacts
+          if [[ "$SIGNED_RELEASE" == true ]]; then
+            apk=android/app/build/outputs/apk/release/habuilt-release.apk
+            aab=android/app/build/outputs/bundle/release/app-release.aab
+            python3 scripts/verify-android-assets.py dist "$apk" "$aab"
+            cp "$aab" android-artifacts/habuilt-release.aab
+          else
+            apk=android/app/build/outputs/apk/debug/habuilt-debug.apk
+            python3 scripts/verify-android-assets.py dist "$apk"
+          fi
+          info=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk")
+          printf '%s\n' "$info" | grep -F "package: name='com.habuilt.app'"
+          printf '%s\n' "$info" | grep -Fx "targetSdkVersion:'36'"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          cp "$apk" android-artifacts/
+          cd android-artifacts
+          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
+          sha256sum habuilt-* > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Habuilt-Android-${{ github.sha }}
+          path: android-artifacts/
+          if-no-files-found: error
+          retention-days: 14
 

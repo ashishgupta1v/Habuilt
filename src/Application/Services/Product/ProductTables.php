@@ -60,6 +60,7 @@ final class ProductTables
                 $table->string('id')->primary();
                 $table->string('user_id')->index();
                 $table->string('reward_id')->index();
+                $table->string('reward_name')->nullable();
                 $table->unsignedInteger('cost_points');
                 $table->timestamp('redeemed_at')->nullable();
                 $table->timestamp('created_at')->nullable();

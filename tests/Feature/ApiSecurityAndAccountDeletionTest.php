@@ -36,6 +36,7 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
         DB::statement('CREATE TABLE IF NOT EXISTS user_settings (
             user_id TEXT PRIMARY KEY,
             time_zone TEXT,
+            zoeticoach_enabled_at TIMESTAMP,
             progressive_settings TEXT DEFAULT "{}",
             custom_habits TEXT DEFAULT "[]",
             rewards TEXT DEFAULT "[]",
@@ -918,11 +919,28 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
             'https://zoeticoach.test/*' => Http::response(['data' => ['event_id' => 'evt_test']], 200),
         ]);
 
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('usr_alice'));
+        $this->getJson('/api/zoeticoach/connection')
+            ->assertOk()->assertExactJson(['available' => true, 'enabled' => false]);
+        $this->postJson('/api/zoeticoach/events', ['habit_id' => 'water'])
+            ->assertOk()->assertJsonPath('skipped', true);
+        Http::assertNothingSent();
+
+        $this->postJson('/api/zoeticoach/connection', ['enabled' => true])
+            ->assertOk()->assertJsonPath('enabled', true);
+        $this->postJson('/api/zoeticoach/events', [
+            'habit_id' => 'water', 'occurred_at' => now()->toDateString(),
+            'recorded_at' => now()->subDay()->toIso8601String(),
+        ])->assertOk()->assertJsonPath('skipped', true);
+        Http::assertNothingSent();
+
         $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('usr_alice'))
             ->postJson('/api/zoeticoach/events', [
                 'external_participant_id' => 'usr_bob',
                 'habit_id' => 'water',
                 'event_value' => 'Water',
+                'occurred_at' => now()->toDateString(),
+                'recorded_at' => now()->toISOString(),
                 'points' => 4000,
             ])
             ->assertStatus(200)
@@ -933,9 +951,18 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
 
             return $request->url() === 'https://zoeticoach.test/api/v3/habit-cloud/events'
                 && ($body['external_participant_id'] ?? null) === 'usr_alice'
+                && ($body['occurred_at'] ?? null) === now()->toDateString()
+                && !array_key_exists('recorded_at', $body)
                 && ($body['payload']['points'] ?? null) === 100
                 && $request->hasHeader('Authorization', 'Bearer test-only-zoeti-key');
         });
+
+        $this->postJson('/api/zoeticoach/connection', ['enabled' => false])
+            ->assertOk()->assertJsonPath('enabled', false);
+        $this->postJson('/api/zoeticoach/events', ['habit_id' => 'water'])
+            ->assertOk()->assertJsonPath('skipped', true);
+        $this->getJson('/api/zoeticoach/adherence')->assertOk()->assertJsonPath('skipped', true);
+        Http::assertSentCount(1);
     }
 
     public function test_zoeticoach_proxy_omits_points_when_the_client_does_not_send_them(): void
@@ -947,6 +974,8 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
         Http::fake([
             'https://zoeticoach.test/*' => Http::response(['data' => ['event_id' => 'evt_test']], 200),
         ]);
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('usr_alice'))
+            ->postJson('/api/zoeticoach/connection', ['enabled' => true])->assertOk();
 
         $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('usr_alice'))
             ->postJson('/api/zoeticoach/events', [

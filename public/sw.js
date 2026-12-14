@@ -44,6 +44,7 @@ self.addEventListener('fetch', (event) => {
 
   // Skip Supabase and API calls
   if (url.hostname.includes('supabase') || url.pathname.startsWith('/api/')) return;
+  if (url.pathname === '/auth/reset-password') return;
 
   // HTML pages — network first, fall back to cache
   if (request.mode === 'navigate' || request.headers.get('accept')?.includes('text/html')) {

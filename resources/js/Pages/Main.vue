@@ -1,9 +1,10 @@
 <script setup>
-import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { ref, onMounted, onUnmounted, computed, defineAsyncComponent } from 'vue';
 import { callLocalApi, supabase, isSupabaseConfigured, updateAuthUser } from '@/lib/supabase';
 import { describeOAuthExchangeError } from '@/lib/authFlow';
 import { clearNativeWidgetSession, refreshNativeWidgetToken } from '@/Composables/useNativeWidget';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
+import { settingsColumns, unmarkedEmptyList } from '@/lib/savedHabitList';
 import { telemetry } from '@/lib/telemetry';
 import {
   clearBrowserSession,
@@ -13,16 +14,16 @@ import {
   isGuestMode,
   restoreBrowserSession,
 } from '@/lib/browserSession';
-import Dashboard from './Dashboard.vue';
 import Auth from './Auth.vue';
-import FirstRunOnboarding from '@/Components/Onboarding/FirstRunOnboarding.vue';
-import CookieConsentBanner from '@/Components/Legal/CookieConsentBanner.vue';
-import Privacy from './Privacy.vue';
-import Terms from './Terms.vue';
-import Disclaimer from './Disclaimer.vue';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 import ErrorBoundary from '@/Components/Recovery/ErrorBoundary.vue';
 import { LogOut, Download, Share2, AlertTriangle } from 'lucide-vue-next';
+
+const Dashboard = defineAsyncComponent(() => import('./Dashboard.vue'));
+const FirstRunOnboarding = defineAsyncComponent(() => import('@/Components/Onboarding/FirstRunOnboarding.vue'));
+const Privacy = defineAsyncComponent(() => import('./Privacy.vue'));
+const Terms = defineAsyncComponent(() => import('./Terms.vue'));
+const Disclaimer = defineAsyncComponent(() => import('./Disclaimer.vue'));
 
 const props = defineProps({
   appName: { type: String, default: 'Habuilt' },
@@ -153,9 +154,44 @@ const checkIsOnboardingComplete = (user) => {
 };
 
 const isOnboardingComplete = ref(checkIsOnboardingComplete(activeUser.value));
+const onboardingSaving = ref(false);
+const onboardingSaveError = ref('');
+
+async function saveStartingList(userId, habits) {
+  const options = {
+    returnError: true,
+    expectedUserId: userId,
+    signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(12000) : undefined,
+  };
+  const current = await callLocalApi('/api/user-settings', 'GET', null, options);
+  if (current?.error || current?.offline || current?.status >= 400) return false;
+  if (!unmarkedEmptyList(current?.custom_habits, current?.weekly_reviews)) return true;
+
+  const body = settingsColumns(habits, current?.weekly_reviews, current?.updated_at);
+  const result = await callLocalApi('/api/user-settings', 'POST', body, options);
+  if (result?.status === 409 || result?.conflict) {
+    return !unmarkedEmptyList(result.custom_habits, result.weekly_reviews);
+  }
+  return result?.success === true && !result.guest;
+}
 
 const handleOnboardingComplete = async (payload) => {
-  const uid = activeUser.value?.id || 'guest';
+  const uid = activeUser.value?.id;
+  if (!uid || onboardingSaving.value) return;
+  onboardingSaveError.value = '';
+  if (uid !== 'guest') {
+    onboardingSaving.value = true;
+    try {
+      const saved = await saveStartingList(uid, payload.startingHabits);
+      if (activeUser.value?.id !== uid) return;
+      if (!saved) {
+        onboardingSaveError.value = 'Couldn’t save your starting list. Try again when connected.';
+        return;
+      }
+    } finally {
+      onboardingSaving.value = false;
+    }
+  }
 
   if (typeof window !== 'undefined') {
     localStorage.setItem(`habuilt_onboarding_completed_${uid}`, 'true');
@@ -195,6 +231,7 @@ const handleOnboardingComplete = async (payload) => {
 };
 
 const handleOnboardingSkip = () => {
+  if (onboardingSaving.value) return;
   const uid = activeUser.value?.id || 'guest';
   if (typeof window !== 'undefined') {
     localStorage.setItem(`habuilt_onboarding_completed_${uid}`, 'true');
@@ -591,6 +628,8 @@ onUnmounted(() => {
         :initial-name="userDisplayName"
         :user-email="activeUser.email"
         :user-id="activeUser.id"
+        :saving="onboardingSaving"
+        :save-error="onboardingSaveError"
         @complete="handleOnboardingComplete"
         @skip="handleOnboardingSkip"
       />
@@ -716,6 +755,4 @@ onUnmounted(() => {
     </Transition>
   </Teleport>
 
-  <!-- Global Cookie & Privacy Consent Banner (GDPR / CCPA) -->
-  <CookieConsentBanner v-if="!authLoading && (!activeUser || isOnboardingComplete)" />
 </template>

@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Services\Product\ProductTables;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 final class HouseholdSundayRewardTest extends TestCase
@@ -346,6 +350,52 @@ final class HouseholdSundayRewardTest extends TestCase
             ->assertJsonPath('error', 'Not enough points');
 
         $this->assertSame(1, DB::table('user_reward_redemptions')->where('user_id', 'usr_alice')->count());
+    }
+
+    public function test_redemption_history_preserves_the_name_and_cost_when_a_reward_changes(): void
+    {
+        $this->givePoints('usr_alice', 20);
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('usr_alice'));
+        $this->travelTo(Carbon::parse('2026-12-06T18:45:00Z'));
+        $this->postJson('/api/rewards', [
+            'rewards' => [['id' => 'book', 'name' => 'Book afternoon', 'cost' => 12]],
+        ])->assertOk();
+
+        $this->postJson('/api/rewards/book/redeem')->assertOk()
+            ->assertJsonPath('redemptions.0.reward_name', 'Book afternoon')
+            ->assertJsonPath('redemptions.0.redeemed_at', '2026-12-06T18:45:00Z');
+
+        $this->postJson('/api/rewards', [
+            'rewards' => [['id' => 'book', 'name' => 'New name', 'cost' => 4]],
+        ])->assertOk()->assertJsonPath('redemptions.0.reward_name', 'Book afternoon');
+
+        $this->postJson('/api/rewards', ['rewards' => []])->assertOk();
+        $this->getJson('/api/rewards')->assertOk()
+            ->assertJsonPath('redemptions.0.reward_name', 'Book afternoon')
+            ->assertJsonPath('redemptions.0.cost_points', 12)
+            ->assertJsonPath('balance', 8);
+    }
+
+    public function test_reward_name_migration_backfills_only_the_matching_owners_catalog(): void
+    {
+        (new ProductTables())->ensure();
+        Schema::table('user_reward_redemptions', function (Blueprint $table): void {
+            $table->dropColumn('reward_name');
+        });
+        DB::table('user_reward_items')->insert([
+            'id' => 'legacy-book', 'user_id' => 'usr_alice', 'name' => 'Reading break', 'cost_points' => 6,
+        ]);
+        DB::table('user_reward_redemptions')->insert([
+            ['id' => 'owned', 'user_id' => 'usr_alice', 'reward_id' => 'legacy-book', 'cost_points' => 6],
+            ['id' => 'unmatched', 'user_id' => 'usr_bob', 'reward_id' => 'legacy-book', 'cost_points' => 6],
+        ]);
+
+        $migration = require base_path('src/Application/Infrastructure/Persistence/Migrations/2026_12_12_120000_add_reward_redemption_name.php');
+        $migration->up();
+
+        $names = DB::table('user_reward_redemptions')->pluck('reward_name', 'id');
+        $this->assertSame('Reading break', $names['owned']);
+        $this->assertNull($names['unmatched']);
     }
 
     public function test_user_cannot_redeem_against_another_users_balance(): void

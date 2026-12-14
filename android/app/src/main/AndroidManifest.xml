@@ -98,6 +98,11 @@
             </intent-filter>
         </receiver>
 
+        <service
+            android:name=".widget.WidgetCheckInJob"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
     </application>
 
 </manifest>

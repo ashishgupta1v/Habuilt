@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { ArrowLeft, Shield, Lock, Eye, Download, Trash2, FileText, CheckCircle2, Globe, HeartHandshake } from 'lucide-vue-next';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
+import CookieConsentBanner from '@/Components/Legal/CookieConsentBanner.vue';
 
 const lastUpdated = 'November 2, 2026';
 const activeSection = ref('data-collection');
@@ -86,6 +87,7 @@ const scrollToSection = (id) => {
 
         <!-- Document Content -->
         <article class="legal-content">
+          <CookieConsentBanner editable />
           <!-- Section 1 -->
           <section id="data-collection" class="legal-card">
             <h2 class="card-heading">
@@ -93,7 +95,7 @@ const scrollToSection = (id) => {
               <span>1. Information We Collect</span>
             </h2>
             <p>
-              We collect only the minimum information necessary to synchronize your habits and maintain streak integrity. When ZoetiCoach is configured, the server may also forward habit events to that optional service:
+              We collect information to sync your habits and record streaks. If you connect ZoetiCoach in Insights, Habuilt also shares habit events with that service:
             </p>
             <ul class="styled-list">
               <li><strong>Account Credentials:</strong> An email address and password, or Google. Passwords are not stored in the app.</li>
@@ -127,7 +129,7 @@ const scrollToSection = (id) => {
             <ul class="styled-list">
               <li>Keeping today's checklist, the weekly review, and the points already stored on each check-in.</li>
               <li>Scheduling a reminder on this device at a habit's saved start time. Habuilt does not send email, SMS, or web push for reminders.</li>
-              <li>When ZoetiCoach is configured, forwarding signed-in habit events through that optional server-side forwarder and reading back that account's adherence.</li>
+              <li>With your opt-in, forwarding new habit events to ZoetiCoach and reading back your adherence. Disconnect in Insights to stop future sharing.</li>
               <li>Syncing progress across multiple devices (phone, desktop web, tablet).</li>
             </ul>
           </section>
@@ -154,7 +156,7 @@ const scrollToSection = (id) => {
               </div>
               <div class="proc-card">
                 <div class="proc-name">ZoetiCoach</div>
-                <div class="proc-desc">Optional server-side forwarder. When configured, the server sends signed-in habit events to ZoetiCoach and can read that account's adherence. It stays off when the server is not configured.</div>
+                <div class="proc-desc">Optional integration. If you connect it, Habuilt shares new habit events and reads your adherence. ZoetiCoach may retain information already sent after you disconnect.</div>
               </div>
             </div>
           </section>

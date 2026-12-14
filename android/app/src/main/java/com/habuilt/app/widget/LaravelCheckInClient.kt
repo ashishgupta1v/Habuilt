@@ -2,6 +2,7 @@ package com.habuilt.app.widget
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Network
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,7 +54,7 @@ object LaravelCheckInClient {
                     put("source", "android_widget")
                 }
                 enqueue(prefs, item)
-                flush(context)
+                flushAfterWidgetUpdate(context)
             } catch (e: Exception) {
                 Log.w(TAG, "Widget completion stayed on device: ${e.message}")
             } finally {
@@ -62,25 +63,30 @@ object LaravelCheckInClient {
         }.start()
     }
 
+    fun flushAfterWidgetUpdate(context: Context) {
+        if (flush(context)) WidgetCheckInJob.schedule(context)
+    }
+
     @Synchronized
-    fun flush(context: Context) {
+    fun flush(context: Context, network: Network? = null): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val userId = prefs.getString("user_id", "") ?: ""
         if (!isRetryableAccountId(userId)) {
-            prefs.edit().putString(QUEUE_KEY, "[]").apply()
             refreshWidgets(context)
-            return
+            return false
         }
 
         val token = WidgetSessionStore.readToken(context)
+        val originalQueue = prefs.getString(QUEUE_KEY, "[]")
         val queue = readQueue(prefs)
         if (token.isBlank() || queue.length() == 0) {
-            return
+            return false
         }
 
         val remaining = JSONArray()
         val deadLetters = readArray(prefs, DEAD_LETTER_KEY)
         var succeeded = false
+        var retry = false
         for (index in 0 until queue.length()) {
             val row = queue.optJSONObject(index) ?: continue
             val owner = row.optString("user_id")
@@ -88,11 +94,13 @@ object LaravelCheckInClient {
                 deadLetters.put(row)
                 continue
             }
-            if (owner != userId) {
+            if (owner != userId || Thread.currentThread().isInterrupted
+                || WidgetSessionStore.readToken(context) != token
+            ) {
                 remaining.put(row)
                 continue
             }
-            val status = postCheckIn(context, token, row)
+            val status = postCheckIn(context, token, row, network)
             if (status in 200..299) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     HabitActionReceiver.markDisplayedDay(context, owner, row.optString("completed_on"), row.optString("habit_id"), row.optInt("points", 1))
@@ -115,6 +123,7 @@ object LaravelCheckInClient {
                 deadLetters.put(row)
             } else {
                 remaining.put(row)
+                retry = true
             }
         }
         val editor = prefs.edit()
@@ -123,8 +132,12 @@ object LaravelCheckInClient {
         if (succeeded) {
             editor.putString(LAST_SUCCESS_KEY, SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date()))
         }
-        editor.apply()
+        synchronized(prefs) {
+            if (prefs.getString(QUEUE_KEY, "[]") != originalQueue) return false
+            editor.apply()
+        }
         refreshWidgets(context)
+        return retry
     }
 
     private fun refreshWidgets(context: Context) {
@@ -142,7 +155,9 @@ object LaravelCheckInClient {
 
     fun clearSession(context: Context, wipeDisplay: Boolean) {
         WidgetSessionStore.clearToken(context)
-        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        WidgetCheckInJob.cancel(context)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
             .remove(TOKEN_KEY)
             .remove(SESSION_NOTICE_KEY)
             .remove("supabase_access_token")
@@ -157,19 +172,20 @@ object LaravelCheckInClient {
                 .putInt("today_points", 0)
                 .putInt("streak", 0)
         }
-        editor.apply()
+        synchronized(prefs) { editor.apply() }
         HabuiltDueNowWidget.updateAllWidgets(context)
     }
 
     @Synchronized
     private fun enqueue(prefs: SharedPreferences, item: JSONObject) {
+        val owner = item.optString("user_id")
         val queue = readQueue(prefs)
         val habitId = item.optString("habit_id")
         val day = item.optInt("day")
         val monthKey = item.optString("month_key")
         for (index in 0 until queue.length()) {
             val existing = queue.optJSONObject(index) ?: continue
-            if (existing.optString("user_id") == item.optString("user_id") && existing.optString("habit_id") == habitId
+            if (existing.optString("user_id") == owner && existing.optString("habit_id") == habitId
                 && existing.optInt("day") == day
                 && existing.optString("month_key") == monthKey
             ) {
@@ -178,7 +194,11 @@ object LaravelCheckInClient {
         }
         if (!item.has("attempts")) item.put("attempts", 0)
         queue.put(item)
-        prefs.edit().putString(QUEUE_KEY, queue.toString()).apply()
+        synchronized(prefs) {
+            if (prefs.getString("user_id", "") == owner) {
+                prefs.edit().putString(QUEUE_KEY, queue.toString()).apply()
+            }
+        }
     }
 
     private fun readQueue(prefs: SharedPreferences): JSONArray = readArray(prefs, QUEUE_KEY)
@@ -192,10 +212,11 @@ object LaravelCheckInClient {
         }
     }
 
-    private fun postCheckIn(context: Context, token: String, item: JSONObject): Int {
+    private fun postCheckIn(context: Context, token: String, item: JSONObject, network: Network?): Int {
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL("$APP_ORIGIN/api/habits/check-ins").openConnection() as HttpURLConnection).apply {
+            val url = URL("$APP_ORIGIN/api/habits/check-ins")
+            connection = ((network?.openConnection(url) ?: url.openConnection()) as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10000
                 readTimeout = 10000

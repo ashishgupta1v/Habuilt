@@ -18,6 +18,15 @@ def getBuildVersionName() {
     return "1.0." + runNum
 }
 
+def releaseKeyPath = providers.environmentVariable('HABUILT_ANDROID_KEYSTORE_PATH').orNull
+def releaseKeyFile = releaseKeyPath ? file(releaseKeyPath) : null
+def releaseStorePassword = providers.environmentVariable('KEYSTORE_PASSWORD').orNull
+def releaseKeyAlias = providers.environmentVariable('KEYSTORE_ALIAS').orNull
+def releaseKeyPassword = providers.environmentVariable('KEYSTORE_KEY_PASSWORD').orNull
+def releaseSigningReady = releaseKeyFile?.isFile() &&
+    !releaseKeyFile.canonicalFile.toPath().startsWith(rootDir.parentFile.canonicalFile.toPath()) &&
+    releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
 android {
     namespace = "com.habuilt.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -35,27 +44,21 @@ android {
         }
     }
     signingConfigs {
-        releaseKey {
-            def keystoreFile = file('habuilt-release.keystore')
-            if (keystoreFile.exists()) {
-                storeFile keystoreFile
-                storePassword System.getenv("KEYSTORE_PASSWORD") ?: 'habuilt123'
-                keyAlias System.getenv("KEYSTORE_ALIAS") ?: 'habuilt'
-                keyPassword System.getenv("KEYSTORE_KEY_PASSWORD") ?: (System.getenv("KEYSTORE_PASSWORD") ?: 'habuilt123')
+        if (releaseSigningReady) {
+            release {
+                storeFile releaseKeyFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
                 v1SigningEnabled true
                 v2SigningEnabled true
             }
         }
     }
     buildTypes {
-        debug {
-            if (file('habuilt-release.keystore').exists()) {
-                signingConfig signingConfigs.releaseKey
-            }
-        }
         release {
-            if (file('habuilt-release.keystore').exists()) {
-                signingConfig signingConfigs.releaseKey
+            if (releaseSigningReady) {
+                signingConfig signingConfigs.release
             }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -73,6 +76,18 @@ android {
             outputFileName = "habuilt-${variant.name}.apk"
         }
     }
+}
+
+def verifyReleaseSigning = tasks.register('verifyReleaseSigning') {
+    doLast {
+        if (!releaseSigningReady) {
+            throw new GradleException('Release signing requires an external keystore and all four signing environment variables.')
+        }
+    }
+}
+
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    dependsOn(verifyReleaseSigning)
 }
 
 repositories {

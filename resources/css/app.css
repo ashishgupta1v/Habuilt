@@ -10833,9 +10833,6 @@ body .analytics-svg__grid line {
   background: var(--accent, #D9F27A);
   box-shadow: none;
 }
-.reward-catalog-card--claimed {
-  opacity: 0.6;
-}
 .reward-catalog-card-tag-row {
   display: flex;
   align-items: center;
@@ -10905,11 +10902,6 @@ body .analytics-svg__grid line {
   color: var(--text-color-secondary, #64748b);
   cursor: not-allowed;
 }
-.reward-redeem-btn--claimed {
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
-  border: 1px solid rgba(16, 185, 129, 0.3);
-}
 
 /* Rewards Editor Card */
 /* Rewards Editor Card (High Contrast & Visible Input Values) */
@@ -10960,21 +10952,6 @@ body .analytics-svg__grid line {
   align-items: center;
   gap: 8px;
 }
-.rewards-editor-row-main {
-  width: 100%;
-}
-.rewards-editor-type-input {
-  width: 130px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #0f172a;
-  font-size: 0.84rem;
-  font-weight: 600;
-  box-sizing: border-box;
-}
-.rewards-editor-type-input:focus,
 .rewards-editor-name-input:focus,
 .rewards-editor-cost-input:focus {
   outline: none;
@@ -10992,8 +10969,7 @@ body .analytics-svg__grid line {
   font-weight: 500;
   box-sizing: border-box;
 }
-.rewards-editor-name-input::placeholder,
-.rewards-editor-type-input::placeholder {
+.rewards-editor-name-input::placeholder {
   color: #94a3b8;
 }
 .rewards-editor-cost-wrap {
@@ -11263,12 +11239,12 @@ body .rewards-editor-emoji-pill--selected {
 }
 .reward-ledger-date {
   font-size: 0.72rem;
-  color: var(--text-color-secondary, #64748b);
+  color: var(--text-secondary, #3a4338);
 }
 .reward-ledger-cost {
   font-size: 0.84rem;
   font-weight: 800;
-  color: #ef4444;
+  color: var(--text-primary, #0c110d);
 }
 
 /*  MOBILE COMPACT BAR (Refined Luxury Mobile Top Action Strip)  */
@@ -11508,9 +11484,12 @@ body .rewards-editor-emoji-pill--selected {
 /*  GLOBAL FLOATING TOAST NOTIFICATION  */
 .habuilt-floating-toast {
   position: fixed;
-  bottom: calc(75px + env(safe-area-inset-bottom, 0px));
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 28px;
+  inset-inline: 12px;
+  margin-inline: auto;
+  width: max-content;
+  max-width: min(38rem, calc(100% - 24px));
+  box-sizing: border-box;
   background: #F7F8F2;
   color: #0C110D !important;
   padding: 10px 18px;
@@ -11523,16 +11502,23 @@ body .rewards-editor-emoji-pill--selected {
   display: flex;
   align-items: center;
   gap: 8px;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+@media (max-width: 767px) {
+  .habuilt-floating-toast {
+    bottom: calc(8px + var(--calm-tab-offset) + var(--calm-cookie-stack) + var(--calm-offline-stack));
+  }
 }
 .toast-fade-enter-active,
 .toast-fade-leave-active {
-  transition: all 0.25s ease;
+  transition: opacity 0.25s ease, transform 0.25s ease;
 }
 .toast-fade-enter-from,
 .toast-fade-leave-to {
   opacity: 0;
-  transform: translate(-50%, 15px);
+  transform: translateY(15px);
 }
 
 /*  DYNAMIC DAY-OF-WEEK SCHEDULING CHIPS & BADGES  */
@@ -11712,17 +11698,6 @@ body .rewards-editor-emoji-pill--selected {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.toast-fade-enter-active,
-.toast-fade-leave-active {
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.toast-fade-enter-from,
-.toast-fade-leave-to {
-  opacity: 0;
-  transform: translate(-50%, -10px) scale(0.95);
 }
 
 /*  SHARE SCORECARD MODAL (Creative Energetic Card Generator)  */
@@ -12380,48 +12355,9 @@ body .rewards-editor-emoji-pill--selected {
   gap: 1.25rem;
 }
 
-.app-features-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 0.75rem;
-}
-@media (max-width: 600px) {
-  .app-features-grid {
-    grid-template-columns: 1fr;
-  }
-}
 
-.app-feature-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.75rem 0.85rem;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
 
-.app-feature-card__icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.06);
-}
 
-.app-feature-card__content strong {
-  display: block;
-  font-size: 0.82rem;
-  color: var(--text-primary, #0f172a);
-}
-.app-feature-card__content p {
-  margin: 0;
-  font-size: 0.72rem;
-  color: var(--text-secondary, #64748b);
-  line-height: 1.35;
-}
 
 .windows-action-box {
   display: grid;
@@ -12438,27 +12374,7 @@ body .rewards-editor-emoji-pill--selected {
   }
 }
 
-.windows-action-box__left {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
 
-.app-badge-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--brand-gold, #C8A456);
-}
-.app-badge-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--brand-gold, #C8A456);
-  box-shadow: 0 0 6px var(--brand-gold, #C8A456);
-}
 
 .windows-box-title {
   margin: 0;
@@ -12488,17 +12404,6 @@ body .rewards-editor-emoji-pill--selected {
   border-radius: 10px;
 }
 
-.browser-install-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(200, 164, 86, 0.1);
-  border: 1px dashed rgba(200, 164, 86, 0.3);
-  font-size: 0.75rem;
-  color: var(--text-primary, #0f172a);
-}
 
 .windows-notif-card {
   display: flex;
@@ -12510,11 +12415,6 @@ body .rewards-editor-emoji-pill--selected {
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.windows-notif-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
 
 .windows-notif-title {
   display: flex;
@@ -12525,21 +12425,6 @@ body .rewards-editor-emoji-pill--selected {
   color: var(--text-primary, #0f172a);
 }
 
-.btn-notif-toggle {
-  padding: 3px 9px;
-  border-radius: 12px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  background: rgba(0, 0, 0, 0.05);
-  color: var(--text-secondary, #64748b);
-}
-.btn-notif-toggle--on {
-  background: rgba(16, 185, 129, 0.15) !important;
-  color: #10B981 !important;
-  border-color: #10B981 !important;
-}
 
 .windows-notif-desc {
   margin: 0;
@@ -12548,16 +12433,6 @@ body .rewards-editor-emoji-pill--selected {
   line-height: 1.35;
 }
 
-.btn--test-notif {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  font-size: 0.74rem !important;
-  padding: 5px 10px !important;
-  border-radius: 8px !important;
-  cursor: pointer;
-}
 
 .app-steps-card {
   padding: 1rem 1.15rem;
@@ -16137,6 +16012,7 @@ body .clinical-kpi-card__subtext {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 44px;
   padding: 8px 14px;
   background: #D9F27A;
   color: #0C110D;
@@ -16149,39 +16025,8 @@ body .clinical-kpi-card__subtext {
   transition: all 0.2s ease;
   white-space: nowrap;
 }
-.btn-copy-link:hover {
-  background: #0f766e;
-}
-.partner-pair-qr-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 14px;
-  text-align: center;
-}
-.partner-pair-qr-box {
-  width: 140px;
-  height: 140px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 10px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  margin-bottom: 8px;
-}
-.partner-pair-qr-svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.partner-pair-qr-sub {
-  font-size: 0.72rem;
-  color: #64748b;
-  font-weight: 550;
+.btn-copy-link:not(:disabled):hover {
+  background: #C9E461;
 }
 .partner-pair-join-header {
   text-align: center;
