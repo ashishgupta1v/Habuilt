@@ -18,7 +18,7 @@ permissions:
 jobs:
   browser:
     name: JavaScript and browser checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +73,12 @@ jobs:
           php-version: '8.3'
           extensions: pdo_pgsql, pdo_sqlite
           coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
       - run: composer install --no-interaction --prefer-dist
       - run: composer audit --locked --no-interaction
       - run: php vendor/bin/phpunit
