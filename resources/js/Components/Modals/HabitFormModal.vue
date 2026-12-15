@@ -4,6 +4,7 @@ import {
   X,
   Archive,
   Check,
+  ChevronDown,
   Trash2,
   Clock,
   Calendar,
@@ -326,10 +327,11 @@ function confirmHabitAction() {
         <div class="habit-form-group">
           <div class="habit-form-label-row">
             <label class="habit-form-label">
-              <Clock class="icon-xs" />
+              <Clock class="icon-xs" aria-hidden="true" />
               <span>Timing</span>
+              <span v-if="isTimed && durationMinutes > 0" class="habit-timing-duration mono-num">· {{ formattedDuration }}</span>
             </label>
-            <div class="timing-segmented-toggle">
+            <div class="timing-segmented-toggle" role="group" aria-label="Timing mode">
               <button
                 type="button"
                 class="timing-toggle-btn"
@@ -351,58 +353,70 @@ function confirmHabitAction() {
             </div>
           </div>
 
-          <!-- Timed Activity: Start & End Time Pickers -->
-          <div v-if="isTimed" class="timed-pickers-card">
-            <div class="timed-pickers-row">
-              <div class="time-field-box">
-                <label class="time-field-caption" for="habit-start">Start time</label>
-                <input
-                  v-model="startTime"
-                  id="habit-start"
-                  type="time"
-                  class="time-native-input"
-                  :aria-invalid="invalidField === 'start'"
-                  :aria-describedby="invalidField === 'start' ? 'habit-form-error' : undefined"
-                  required
-                />
-              </div>
-
-              <span class="time-field-arrow">→</span>
-
-              <div class="time-field-box">
-                <label class="time-field-caption" for="habit-end">End time</label>
-                <input
-                  v-model="endTime"
-                  id="habit-end"
-                  type="time"
-                  class="time-native-input"
-                  :aria-invalid="invalidField === 'end'"
-                  :aria-describedby="invalidField === 'end' ? 'habit-form-error' : undefined"
-                  required
-                />
-              </div>
-
-              <div class="time-duration-badge" v-if="durationMinutes > 0">
-                <span class="time-duration-val">{{ formattedDuration }}</span>
-              </div>
+          <!-- Timed Activity: Flat Start & End Time Inputs -->
+          <div v-if="isTimed" class="timed-pickers-grid">
+            <div class="time-field-box">
+              <label class="time-field-caption" for="habit-start">Start time</label>
+              <input
+                v-model="startTime"
+                id="habit-start"
+                type="time"
+                class="time-native-input"
+                :aria-invalid="invalidField === 'start'"
+                :aria-describedby="invalidField === 'start' ? 'habit-form-error' : undefined"
+                required
+              />
             </div>
 
+            <div class="time-field-box">
+              <label class="time-field-caption" for="habit-end">End time</label>
+              <input
+                v-model="endTime"
+                id="habit-end"
+                type="time"
+                class="time-native-input"
+                :aria-invalid="invalidField === 'end'"
+                :aria-describedby="invalidField === 'end' ? 'habit-form-error' : undefined"
+                required
+              />
+            </div>
           </div>
 
+          <div v-else class="habit-form-group habit-slot-inline">
+            <label class="habit-form-label" for="habit-slot">Group in Habits</label>
+            <select id="habit-slot" v-model="timeSlot" class="habit-form-input">
+              <option value="morning">Morning</option>
+              <option value="work">Work</option>
+              <option value="evening">Evening</option>
+              <option value="anytime">Anytime</option>
+              <option value="weekly">Weekly</option>
+            </select>
+          </div>
         </div>
 
-        <div class="habit-form-group">
-          <label class="habit-form-label" for="habit-points">Points per check-in</label>
-          <input v-model.number="points" id="habit-points" type="number" min="1" max="100" step="1"
-            inputmode="numeric" class="habit-form-input habit-form-input--points"
-            :aria-invalid="invalidField === 'points'"
-            :aria-describedby="invalidField === 'points' ? 'habit-form-error' : undefined" />
+        <div class="habit-form-pair">
+          <div class="habit-form-group">
+            <label class="habit-form-label" for="habit-points">Points per check-in</label>
+            <input v-model.number="points" id="habit-points" type="number" min="1" max="100" step="1"
+              inputmode="numeric" class="habit-form-input habit-form-input--points mono-num"
+              :aria-invalid="invalidField === 'points'"
+              :aria-describedby="invalidField === 'points' ? 'habit-form-error' : undefined" />
+          </div>
+
+          <div class="habit-form-group">
+            <label class="habit-form-label" for="habit-category">Category</label>
+            <select id="habit-category" v-model="category" class="habit-form-input"
+              @change="!habit && (points = categoryOptions.find(option => option.id === category)?.defaultPoints || 1)">
+              <option v-if="!categoryOptions.some(option => option.id === category)" :value="category">{{ category }}</option>
+              <option v-for="option in categoryOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
+            </select>
+          </div>
         </div>
 
         <!-- 4. Frequency / Schedule Rules -->
         <div class="habit-form-group">
           <label class="habit-form-label">
-            <Calendar class="icon-xs" />
+            <Calendar class="icon-xs" aria-hidden="true" />
             <span>Schedule</span>
           </label>
           <div class="schedule-type-row">
@@ -461,46 +475,40 @@ function confirmHabitAction() {
         </div>
 
         <details class="habit-form-options">
-          <summary>More options</summary>
-          <div class="habit-form-group">
-            <label class="habit-form-label" for="habit-category">Category</label>
-            <select id="habit-category" v-model="category" class="habit-form-input"
-              @change="!habit && (points = categoryOptions.find(option => option.id === category)?.defaultPoints || 1)">
-              <option v-if="!categoryOptions.some(option => option.id === category)" :value="category">{{ category }}</option>
-              <option v-for="option in categoryOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
-            </select>
-          </div>
-          <div v-if="!isTimed" class="habit-form-group">
-            <label class="habit-form-label" for="habit-slot">Group in Habits</label>
-            <select id="habit-slot" v-model="timeSlot" class="habit-form-input">
-              <option value="morning">Morning</option>
-              <option value="work">Work</option>
-              <option value="evening">Evening</option>
-              <option value="anytime">Anytime</option>
-              <option value="weekly">Weekly</option>
-            </select>
-          </div>
-          <div class="habit-form-group">
-            <label class="habit-form-label" for="habit-cue">Helpful cue <small>(optional)</small></label>
-            <input id="habit-cue" v-model="hint" type="text" class="habit-form-input" maxlength="180" />
-          </div>
-          <div v-if="habit && !confirmAction" class="habit-form-options__actions">
-            <button type="button" class="btn btn--secondary" @click="confirmAction = 'archive'">
-              <Archive class="icon-sm" aria-hidden="true" /> {{ habit.archived ? 'Restore habit' : 'Archive habit' }}
-            </button>
-            <button type="button" class="btn btn--ghost btn-habit-delete" @click="confirmAction = 'delete'">
-              <Trash2 class="icon-sm" aria-hidden="true" /> Delete habit
-            </button>
-          </div>
-          <div v-if="confirmAction" class="habit-form-options__confirm">
-            <p v-if="confirmAction === 'delete'">Delete this habit from your list? Past check-ins and earned points stay in your account. To pause it, choose Archive.</p>
-            <p v-else>{{ habit.archived ? 'Restore this habit to your schedule?' : 'Hide this habit from your schedule? You can restore it in Manage list.' }}</p>
-            <div class="habit-form-options__actions">
-              <button type="button" class="btn btn--secondary" @click="confirmAction = ''">Go back</button>
-              <button type="button" class="btn" :class="confirmAction === 'delete' ? 'btn-habit-delete' : 'btn--primary-action'"
-                @click="confirmHabitAction">
-                {{ confirmAction === 'delete' ? 'Confirm deletion' : habit.archived ? 'Restore habit' : 'Confirm archive' }}
+          <summary>
+            <span>More options</span>
+            <ChevronDown class="habit-form-options__chevron icon-xs" aria-hidden="true" />
+          </summary>
+          <div class="habit-form-options__body">
+            <div class="habit-form-group">
+              <label class="habit-form-label" for="habit-cue">Helpful cue <small>(optional)</small></label>
+              <textarea
+                id="habit-cue"
+                v-model="hint"
+                rows="2"
+                maxlength="180"
+                class="habit-form-input habit-form-textarea"
+                placeholder="Add a short cue or preparation note"
+              ></textarea>
+            </div>
+            <div v-if="habit && !confirmAction" class="habit-form-options__actions">
+              <button type="button" class="btn btn--secondary" @click="confirmAction = 'archive'">
+                <Archive class="icon-sm" aria-hidden="true" /> {{ habit.archived ? 'Restore habit' : 'Archive habit' }}
               </button>
+              <button type="button" class="btn btn-habit-delete" @click="confirmAction = 'delete'">
+                <Trash2 class="icon-sm" aria-hidden="true" /> Delete habit
+              </button>
+            </div>
+            <div v-if="confirmAction" class="habit-form-options__confirm">
+              <p v-if="confirmAction === 'delete'">Delete this habit from your list? Past check-ins and earned points stay in your account. To pause it, choose Archive.</p>
+              <p v-else>{{ habit.archived ? 'Restore this habit to your schedule?' : 'Hide this habit from your schedule? You can restore it in Manage list.' }}</p>
+              <div class="habit-form-options__actions">
+                <button type="button" class="btn btn--secondary" @click="confirmAction = ''">Go back</button>
+                <button type="button" class="btn" :class="confirmAction === 'delete' ? 'btn-habit-delete' : 'btn--primary-action'"
+                  @click="confirmHabitAction">
+                  {{ confirmAction === 'delete' ? 'Confirm deletion' : habit.archived ? 'Restore habit' : 'Confirm archive' }}
+                </button>
+              </div>
             </div>
           </div>
         </details>
@@ -525,590 +533,595 @@ function confirmHabitAction() {
 
 <style scoped>
 .habit-modal-overlay {
+  --hf-backdrop: color-mix(in srgb, var(--text-primary) 56%, transparent);
+  --hf-surface: var(--page-bg);
+  --hf-card: color-mix(in srgb, var(--surface-card) 92%, var(--page-bg));
+  --hf-border: var(--surface-border);
+  --hf-border-strong: color-mix(in srgb, var(--text-primary) 26%, var(--surface-border));
+  --hf-ink: var(--text-primary);
+  --hf-muted: var(--text-secondary);
+  --hf-hover: color-mix(in srgb, var(--text-primary) 5%, var(--hf-surface));
+  --hf-focus: color-mix(in srgb, var(--semantic-success) 85%, var(--text-primary));
+  --hf-danger-border: color-mix(in srgb, var(--danger) 35%, transparent);
+  --hf-danger-text: color-mix(in srgb, var(--danger) 85%, var(--text-primary));
+  --hf-scroll-thumb: color-mix(in srgb, var(--text-secondary) 28%, transparent);
+
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: rgba(4, 7, 15, 0.75);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: var(--hf-backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1rem;
-  animation: modalFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: 16px;
+  animation: modalFadeIn 0.16s ease-out;
 }
 
 @keyframes modalFadeIn {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .habit-modal-card {
   width: 100%;
-  max-width: 580px;
-  max-height: 90vh;
+  max-width: 560px;
+  max-height: 90dvh;
   display: flex;
   flex-direction: column;
-  background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  border-radius: 1.25rem;
-  box-shadow: 0 25px 60px -15px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(15, 23, 42, 0.05);
+  background: var(--hf-surface);
+  border: 1px solid var(--hf-border);
+  border-radius: 20px;
   overflow: hidden;
-  color: #0C110D;
+  color: var(--hf-ink);
 }
 
 .habit-modal__header {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1.15rem 1.5rem;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
-  background: #f8fafc;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--hf-border);
+  background: var(--hf-card);
 }
 
 .habit-modal__header-left {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-}
-
-.habit-modal__header-icon {
-  width: 2.25rem;
-  height: 2.25rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.75rem;
-  background: rgba(217, 242, 122, 0.1);
-  border: 1px solid rgba(217, 242, 122, 0.25);
-  color: #0C110D;
+  gap: 12px;
+  min-width: 0;
 }
 
 .habit-modal__title {
-  font-size: 1.15rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
   margin: 0;
-  color: #0C110D;
-}
-
-.habit-modal__subtitle {
-  font-size: 0.78rem;
-  color: #64748b;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--hf-ink);
 }
 
 .habit-modal__close-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
   background: transparent;
-  border: none;
-  color: #64748b;
+  border: 1px solid transparent;
+  color: var(--hf-muted);
   cursor: pointer;
-  padding: 0.5rem;
-  border-radius: 0.5rem;
-  display: flex;
+  padding: 0;
+  border-radius: 10px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
 }
 
-.habit-modal__close-btn:hover {
-  background: #f1f5f9;
-  color: #0C110D;
+.habit-modal__close-btn:hover:not(:disabled) {
+  background: var(--hf-hover);
+  border-color: var(--hf-border);
+  color: var(--hf-ink);
 }
 
-.habit-modal__presets { display: grid; gap: 6px; margin-block: 4px 12px; }
-.habit-modal__presets-label { font-size: 0.8rem; font-weight: 650; color: #475569; }
-.habit-modal__preset-options { display: flex; flex-wrap: wrap; gap: 6px; }
-.habit-preset-chip {
-  min-height: 44px;
-  padding: 6px 10px;
-  border: 1px solid #b7c1ac;
-  border-radius: 10px;
-  background: #fff;
-  color: #1e293b;
-  font: inherit;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.habit-preset-chip:hover {
-  background: #D9F27A;
-  border-color: #D9F27A;
-  color: #0C110D;
-  transform: translateY(-1px);
+.habit-modal__close-btn:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .habit-modal__body {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 1.25rem 1.5rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  padding: 20px 20px calc(20px + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
-  background: #ffffff;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hf-scroll-thumb) transparent;
+}
+
+.habit-modal__body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.habit-modal__body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.habit-modal__body::-webkit-scrollbar-thumb {
+  background: var(--hf-scroll-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.habit-modal__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.habit-modal__review-note {
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: 0.875rem;
 }
 
 .habit-modal__alert {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
-  font-size: 0.82rem;
-  padding: 0.6rem 0.85rem;
-  border-radius: 0.5rem;
+  background: var(--danger-light);
+  border: 1px solid var(--hf-danger-border);
+  color: var(--hf-danger-text);
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 12px;
+  border-radius: 10px;
+}
+
+.habit-modal__presets {
+  display: grid;
+  gap: 8px;
+}
+
+.habit-modal__presets-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--hf-muted);
+}
+
+.habit-modal__preset-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.habit-preset-chip {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--hf-border);
+  border-radius: 10px;
+  background: var(--hf-card);
+  color: var(--hf-ink);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.habit-preset-chip:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--hf-border-strong);
+}
+
+.habit-preset-chip:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .habit-form-group {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 8px;
+  min-width: 0;
+}
+
+.habit-form-pair {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.7fr) minmax(0, 1.3fr);
+  gap: 12px;
 }
 
 .habit-form-label-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 .habit-form-label {
-  font-size: 0.82rem;
+  font-size: 0.85rem;
   font-weight: 600;
-  color: #334155;
-  display: flex;
+  color: var(--hf-ink);
+  display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-}
-
-.habit-form-label__req {
-  color: #f43f5e;
+  gap: 8px;
 }
 
 .habit-form-label small {
-  color: #64748b;
+  color: var(--hf-muted);
   font-weight: 400;
+}
+
+.habit-timing-duration {
+  color: var(--hf-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
 }
 
 .habit-form-input {
   width: 100%;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.65rem;
-  color: #0C110D;
-  font-size: 0.92rem;
-  padding: 0.65rem 0.85rem;
+  min-height: 44px;
+  box-sizing: border-box;
+  background: var(--hf-card);
+  border: 1px solid var(--hf-border);
+  border-radius: 10px;
+  color: var(--hf-ink);
+  font: inherit;
+  font-size: 1rem;
+  padding: 8px 12px;
   outline: none;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.habit-form-input:hover:not(:disabled) {
+  border-color: var(--hf-border-strong);
 }
 
 .habit-form-input:focus {
-  border-color: #0C110D;
-  box-shadow: 0 0 0 3px rgba(217, 242, 122, 0.18);
+  border-color: var(--hf-ink);
 }
 
-.habit-form-input--hint {
-  font-size: 0.82rem;
-  color: #64748b;
+.habit-form-input[aria-invalid='true'],
+.time-native-input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.habit-form-input--points {
+  max-width: 100%;
+}
+
+.habit-form-textarea {
+  resize: vertical;
+  min-height: 68px;
+  line-height: 1.45;
 }
 
 .timing-segmented-toggle {
-  display: flex;
-  background: #f1f5f9;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 0.5rem;
+  display: inline-flex;
+  background: var(--hf-card);
+  border: 1px solid var(--hf-border);
+  border-radius: 12px;
   padding: 2px;
-  gap: 2px;
+  gap: 4px;
 }
 
 .timing-toggle-btn {
+  min-height: 44px;
+  padding: 0 12px;
   background: transparent;
-  border: none;
-  color: #64748b;
-  font-size: 0.75rem;
+  border: 0;
+  border-radius: 9px;
+  color: var(--hf-muted);
+  font: inherit;
+  font-size: 0.82rem;
   font-weight: 600;
-  padding: 0.25rem 0.6rem;
-  border-radius: 0.4rem;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.timing-toggle-btn:hover:not(.timing-toggle-btn--active):not(:disabled) {
+  background: var(--hf-hover);
+  color: var(--hf-ink);
 }
 
 .timing-toggle-btn--active {
-  background: #D9F27A;
-  color: #0C110D;
-  box-shadow: none;
+  background: var(--accent);
+  color: var(--hf-ink);
 }
 
-.timed-pickers-card {
-  background: #f8fafc;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 0.75rem;
-  padding: 0.85rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
+.timing-toggle-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
-.timed-pickers-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
+.timed-pickers-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .time-field-box {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  flex: 1;
-  min-width: 110px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .time-field-caption {
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #64748b;
-  font-weight: 600;
+  font-size: 0.8rem;
+  font-weight: 550;
+  color: var(--hf-muted);
 }
 
 .time-native-input {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.5rem;
-  color: #0C110D;
-  font-family: inherit;
-  font-size: 0.95rem;
-  font-weight: 600;
-  padding: 0.45rem 0.6rem;
-  outline: none;
   width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  background: var(--hf-card);
+  border: 1px solid var(--hf-border);
+  border-radius: 10px;
+  color: var(--hf-ink);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 8px 12px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.time-native-input:hover:not(:disabled) {
+  border-color: var(--hf-border-strong);
 }
 
 .time-native-input:focus {
-  border-color: #0C110D;
-  box-shadow: 0 0 0 2px rgba(217, 242, 122, 0.2);
+  border-color: var(--hf-ink);
 }
 
-.time-field-arrow {
-  color: #64748b;
-  font-weight: 700;
-  font-size: 1rem;
-}
-
-.time-duration-badge {
-  background: rgba(217, 242, 122, 0.08);
-  border: 1px solid rgba(217, 242, 122, 0.2);
-  border-radius: 0.5rem;
-  padding: 0.35rem 0.65rem;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-width: 85px;
-}
-
-.time-duration-val {
-  font-size: 0.85rem;
-  font-weight: 700;
-  color: #0C110D;
-}
-
-.time-duration-sub {
-  font-size: 0.65rem;
-  text-transform: uppercase;
-  color: #64748b;
-  font-weight: 600;
-}
-
-.quick-duration-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.quick-duration-label {
-  font-size: 0.72rem;
-  color: #64748b;
-}
-
-.quick-duration-chips {
-  display: flex;
-  gap: 0.35rem;
-}
-
-.duration-chip {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  color: #334155;
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 0.2rem 0.45rem;
-  border-radius: 0.35rem;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.duration-chip:hover {
-  background: #D9F27A;
-  border-color: #D9F27A;
-  color: #0C110D;
-}
-
-.flexible-slots-card {
-  background: #f8fafc;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 0.75rem;
-  padding: 0.65rem;
-}
-
-.slot-radios-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-  gap: 0.4rem;
-}
-
-.slot-radio-btn {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.5rem;
-  padding: 0.45rem 0.5rem;
-  color: #475569;
-  font-size: 0.75rem;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.slot-radio-btn--active {
-  background: #D9F27A;
-  border-color: #D9F27A;
-  color: #0C110D;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
-}
-
-.habit-form-two-col {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
-}
-
-@media (max-width: 800px) {
-  .habit-modal-overlay {
-    align-items: flex-end;
-    padding: 0;
-  }
-  .habit-modal-card {
-    width: 100%;
-    max-width: 100%;
-    max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px));
-    margin-top: auto;
-    border-radius: 22px 22px 0 0;
-  }
-  .habit-modal__header {
-    align-items: flex-start;
-    padding: max(14px, env(safe-area-inset-top, 0px)) 16px 14px;
-  }
-  .habit-modal__title,
-  .habit-modal__subtitle,
-  .habit-form-label {
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-  .habit-modal__close-btn {
-    flex-shrink: 0;
-  }
-  .habit-form-two-col {
-    grid-template-columns: 1fr;
-  }
-  .habit-modal__footer {
-    flex-wrap: wrap;
-    gap: 8px;
-    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-  }
-  .habit-modal__footer-right {
-    flex-wrap: wrap;
-  }
-  .habit-modal__footer .btn,
-  .btn-habit-delete {
-    white-space: nowrap;
-  }
-}
-
-.category-select-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.35rem;
-}
-
-.category-option-btn {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.45rem;
-  padding: 0.35rem 0.5rem;
-  color: #334155;
-  font-size: 0.72rem;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.category-option-btn--active {
-  background: #D9F27A;
-  border-color: #D9F27A;
-  color: #0C110D;
-}
-
-.points-preset-row {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-}
-
-.points-preset-btn {
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.45rem;
-  padding: 0.35rem 0.55rem;
-  color: #1e293b;
-  font-size: 0.78rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.points-preset-btn--active {
-  background: #D9F27A;
-  border-color: #D9F27A;
-  color: #0C110D;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
-}
-
-.points-custom-box {
-  width: 50px;
-}
-
-.points-custom-input {
-  width: 100%;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.45rem;
-  color: #0C110D;
-  font-size: 0.8rem;
-  font-weight: 700;
-  padding: 0.35rem;
-  text-align: center;
-  outline: none;
+.habit-slot-inline {
+  margin-top: 4px;
 }
 
 .schedule-type-row {
   display: flex;
-  gap: 0.35rem;
   flex-wrap: wrap;
+  gap: 8px;
 }
 
 .schedule-pill {
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.45rem;
-  padding: 0.35rem 0.6rem;
-  color: #475569;
-  font-size: 0.75rem;
+  min-height: 44px;
+  padding: 0 12px;
+  background: var(--hf-card);
+  border: 1px solid var(--hf-border);
+  border-radius: 10px;
+  color: var(--hf-muted);
+  font: inherit;
+  font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.schedule-pill:hover:not(:disabled) {
+  border-color: var(--hf-border-strong);
+  color: var(--hf-ink);
 }
 
 .schedule-pill--active {
-  background: #D9F27A;
-  border-color: #D9F27A;
-  color: #0C110D;
+  background: var(--accent);
+  border-color: var(--hf-border-strong);
+  color: var(--hf-ink);
+}
+
+.schedule-pill:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .custom-days-selector {
-  display: flex;
-  gap: 0.35rem;
-  margin-top: 0.35rem;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .custom-day-btn {
-  flex: 1;
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.4rem;
-  padding: 0.3rem 0;
-  color: #475569;
-  font-size: 0.72rem;
-  font-weight: 700;
+  min-height: 44px;
+  background: var(--hf-card);
+  border: 1px solid var(--hf-border);
+  border-radius: 10px;
+  padding: 0;
+  color: var(--hf-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 650;
   text-align: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.custom-day-btn:hover:not(:disabled) {
+  border-color: var(--hf-border-strong);
+  color: var(--hf-ink);
 }
 
 .custom-day-btn--active {
-  background: #D9F27A;
-  border-color: #D9F27A;
-  color: #0C110D;
+  background: var(--accent);
+  border-color: var(--hf-border-strong);
+  color: var(--hf-ink);
 }
 
-.habit-modal__footer {
+.custom-day-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.habit-form-options {
+  border-top: 1px solid var(--hf-border);
+  padding-top: 4px;
+}
+
+.habit-form-options summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 1.5rem;
-  border-top: 1px solid rgba(15, 23, 42, 0.08);
-  background: #f8fafc;
+  min-height: 44px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--hf-ink);
+  cursor: pointer;
+  list-style: none;
 }
 
-.habit-modal__footer-right {
+.habit-form-options summary::-webkit-details-marker {
+  display: none;
+}
+
+.habit-form-options__chevron {
+  color: var(--hf-muted);
+  transition: transform 0.16s ease;
+}
+
+.habit-form-options[open] .habit-form-options__chevron {
+  transform: rotate(180deg);
+}
+
+.habit-form-options__body {
+  display: grid;
+  gap: 16px;
+  padding-top: 8px;
+}
+
+.habit-form-options__actions {
   display: flex;
-  align-items: center;
-  gap: 0.6rem;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--hf-border);
+}
+
+.habit-form-options__actions .btn {
+  min-height: 44px;
+}
+
+.habit-form-options__confirm {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  background: var(--hf-card);
+  border: 1px solid var(--hf-border);
+  border-radius: 12px;
+}
+
+.habit-form-options__confirm p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--hf-muted);
 }
 
 .btn-habit-delete {
   background: transparent;
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: #dc2626;
-  font-size: 0.8rem;
+  border: 1px solid var(--hf-danger-border);
+  color: var(--hf-danger-text);
+  font-size: 0.85rem;
   font-weight: 600;
-  padding: 0.45rem 0.75rem;
-  border-radius: 0.5rem;
-  display: flex;
+  padding: 0 12px;
+  min-height: 44px;
+  border-radius: 10px;
+  display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 8px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
 }
 
-.btn-habit-delete:hover {
-  background: #fef2f2;
-  border-color: #ef4444;
-  color: #b91c1c;
+.btn-habit-delete:hover:not(:disabled) {
+  background: var(--danger-light);
+  border-color: var(--danger);
 }
-.habit-modal-card :is(button, input, select, summary):focus-visible {
-  outline: 2px solid #435a1e;
+
+.btn-habit-delete:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.habit-modal__footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 12px 20px max(12px, env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--hf-border);
+  background: var(--hf-card);
+}
+
+.habit-modal__footer-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.habit-modal__footer .btn {
+  min-height: 44px;
+}
+
+.habit-modal-card button:disabled,
+.habit-modal-card input:disabled,
+.habit-modal-card select:disabled,
+.habit-modal-card textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.habit-modal-card :is(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--hf-focus);
   outline-offset: 2px;
 }
-.habit-modal__close-btn, .habit-modal__footer button { min-height: 44px; }
-.habit-modal__footer { flex-shrink: 0; justify-content: flex-end; background: #f7f8f2; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
-.habit-modal__fields { display: flex; flex-direction: column; gap: 1rem; min-inline-size: 0; padding: 0; margin: 0; border: 0; }
-.habit-modal__review-note { margin: 0 0 12px; color: #50594b; }
-.habit-form-input--points { max-width: 8rem; }
-.habit-form-options summary { display: list-item; align-content: center; min-height: 44px; cursor: pointer; }
-.habit-form-options__actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.habit-form-options__actions button { min-height: 44px; }
-.habit-form-options__confirm { padding: 12px; border: 1px solid #e0e4d7; border-radius: 12px; }
-@media (max-width: 520px) {
-  .habit-modal-overlay { align-items: end; padding: 0; }
-  .habit-modal-card { max-height: min(92dvh, 100%); border-radius: 18px 18px 0 0; }
-  .habit-modal__footer { flex-wrap: wrap; gap: .5rem; padding-inline: .9rem; }
+
+@media (max-width: 600px) {
+  .habit-modal-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .habit-modal-card {
+    max-width: 100%;
+    max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px));
+    border-radius: 20px 20px 0 0;
+  }
+
+  .habit-modal__header {
+    padding: max(12px, env(safe-area-inset-top, 0px)) 16px 12px;
+  }
+
+  .habit-modal__body {
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .habit-form-pair,
+  .timed-pickers-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .habit-modal__footer {
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .habit-modal-overlay,
+  .habit-modal__close-btn,
+  .habit-preset-chip,
+  .habit-form-input,
+  .timing-toggle-btn,
+  .time-native-input,
+  .schedule-pill,
+  .custom-day-btn,
+  .habit-form-options__chevron,
+  .btn-habit-delete {
+    animation: none;
+    transition: none;
+  }
 }
 </style>

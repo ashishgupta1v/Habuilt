@@ -83,3 +83,17 @@ test('Habits list unifies day card chrome and matching row action targets', () =
   assert.match(card, /habit-meta-pill/);
   assert.match(card, /width:\s*44px\s*!important;\s*height:\s*44px\s*!important;/);
 });
+
+test('HabitFormModal follows Calm Ivory tokens, flat timing, and accessible controls', () => {
+  const modal = readFileSync(
+    new URL('../../resources/js/Components/Modals/HabitFormModal.vue', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(modal, /timed-pickers-grid/);
+  assert.match(modal, /habit-form-pair/);
+  assert.match(modal, /<textarea[\s\S]*id="habit-cue"/);
+  assert.doesNotMatch(modal, /timed-pickers-card/);
+  assert.doesNotMatch(modal, /transition:\s*all\b/);
+  assert.match(modal, /prefers-reduced-motion:\s*reduce/);
+});
