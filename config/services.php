@@ -16,7 +16,7 @@ return [
     ],
 
     'auth' => [
-        'jwt_secret' => env('AUTH_JWT_SECRET') ?: env('SUPABASE_JWT_SECRET', ''),
+        'jwt_secret' => env('AUTH_JWT_SECRET', ''),
         'access_ttl' => (int) env('AUTH_ACCESS_TTL', 3600),
         'refresh_ttl_days' => (int) env('AUTH_REFRESH_TTL_DAYS', 30),
     ],

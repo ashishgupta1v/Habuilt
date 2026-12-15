@@ -17,14 +17,13 @@ test('calm tokens use lime fills and charcoal text', () => {
 test('restyled surfaces drop teal and navy', () => {
   const files = [
     '../../resources/css/app.css',
-    '../../resources/css/landing.css',
     '../../resources/css/design-system/framer-bento.css',
     '../../resources/js/Components/Legal/CookieConsentBanner.vue',
+    '../../resources/js/Components/Modals/AppInstallModal.vue',
     '../../resources/js/Components/Modals/ProtocolSettingsModal.vue',
     '../../resources/js/Components/Modals/HabitFormModal.vue',
     '../../resources/js/Components/Focus/DeepWorkStation.vue',
     '../../resources/js/Components/Intelligence/ZoetiCoachAdherenceHud.vue',
-    '../../resources/js/Components/Navigation/HeroExecutiveDeck.vue',
     '../../resources/js/Components/Checklist/TodayPlan.vue',
     '../../resources/js/Components/Onboarding/FirstRunOnboarding.vue',
     '../../resources/js/Components/Recovery/ErrorBoundary.vue',

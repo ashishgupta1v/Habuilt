@@ -31,7 +31,6 @@ const copyIfExists = async (from, to) => {
 await copyIfExists('public/favicon.svg', 'dist/favicon.svg');
 await copyIfExists('public/favicon.ico', 'dist/favicon.ico');
 await copyIfExists('public/apple-touch-icon.png', 'dist/apple-touch-icon.png');
-await copyIfExists('public/site.webmanifest', 'dist/site.webmanifest');
 await copyIfExists('public/sw.js', 'dist/sw.js');
 await copyIfExists('public/manifest.webmanifest', 'dist/manifest.webmanifest');
 
@@ -44,5 +43,4 @@ const copyDirIfExists = async (from, to) => {
   }
 };
 await copyDirIfExists('public/icons', 'dist/icons');
-await copyDirIfExists('public/images', 'dist/images');
 await copyDirIfExists('public/screenshots', 'dist/screenshots');

@@ -257,4 +257,75 @@ final class LocalAuthFlowTest extends TestCase
         $storedHash = (string) DB::table('users')->where('id', $uuid)->value('password');
         $this->assertStringStartsWith('$2y$', $storedHash);
     }
+
+    public function test_auth_prune_tokens_removes_stale_rows_and_keeps_active_ones(): void
+    {
+        $now = now()->utc();
+        DB::table('auth_refresh_tokens')->insert([
+            [
+                'id' => 'rt-stale-exp',
+                'user_id' => 'u1',
+                'token_hash' => hash('sha256', 'rt-stale-exp'),
+                'expires_at' => $now->copy()->subDays(10),
+                'revoked_at' => null,
+                'created_at' => $now->copy()->subDays(40),
+            ],
+            [
+                'id' => 'rt-stale-rev',
+                'user_id' => 'u1',
+                'token_hash' => hash('sha256', 'rt-stale-rev'),
+                'expires_at' => $now->copy()->addDays(10),
+                'revoked_at' => $now->copy()->subDays(8),
+                'created_at' => $now->copy()->subDays(10),
+            ],
+            [
+                'id' => 'rt-active',
+                'user_id' => 'u1',
+                'token_hash' => hash('sha256', 'rt-active'),
+                'expires_at' => $now->copy()->addDays(20),
+                'revoked_at' => null,
+                'created_at' => $now,
+            ],
+        ]);
+        DB::table('auth_action_tokens')->insert([
+            [
+                'id' => 'at-stale-exp',
+                'purpose' => 'reset',
+                'user_id' => 'u1',
+                'email' => 'u1@example.test',
+                'token_hash' => hash('sha256', 'at-stale-exp'),
+                'payload' => null,
+                'expires_at' => $now->copy()->subDays(9),
+                'consumed_at' => null,
+                'created_at' => $now->copy()->subDays(10),
+            ],
+            [
+                'id' => 'at-stale-used',
+                'purpose' => 'verify',
+                'user_id' => 'u1',
+                'email' => 'u1@example.test',
+                'token_hash' => hash('sha256', 'at-stale-used'),
+                'payload' => null,
+                'expires_at' => $now->copy()->addDays(1),
+                'consumed_at' => $now->copy()->subDays(8),
+                'created_at' => $now->copy()->subDays(9),
+            ],
+            [
+                'id' => 'at-recent',
+                'purpose' => 'reset',
+                'user_id' => 'u1',
+                'email' => 'u1@example.test',
+                'token_hash' => hash('sha256', 'at-recent'),
+                'payload' => null,
+                'expires_at' => $now->copy()->addHour(),
+                'consumed_at' => null,
+                'created_at' => $now,
+            ],
+        ]);
+
+        $this->artisan('auth:prune-tokens', ['--days' => 7])->assertExitCode(0);
+
+        $this->assertSame(['rt-active'], DB::table('auth_refresh_tokens')->pluck('id')->all());
+        $this->assertSame(['at-recent'], DB::table('auth_action_tokens')->pluck('id')->all());
+    }
 }

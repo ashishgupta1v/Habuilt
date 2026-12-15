@@ -43,8 +43,8 @@ self.addEventListener('fetch', (event) => {
   // Skip non-GET and cross-origin
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
 
-  // Skip Supabase and API calls
-  if (url.hostname.includes('supabase') || url.pathname.startsWith('/api/')) return;
+  // Skip API calls, APK downloads, and password reset tokens
+  if (url.hostname.includes('supabase') || url.pathname.startsWith('/api/') || url.pathname.startsWith('/downloads/')) return;
   if (url.pathname === '/auth/reset-password') return;
 
   // HTML pages — network first, fall back to cache

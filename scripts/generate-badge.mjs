@@ -97,4 +97,3 @@ function generateMonochromeBadgePNG(size, outputPath) {
 }
 
 generateMonochromeBadgePNG(96, 'public/icons/badge-monochrome-96.png');
-generateMonochromeBadgePNG(72, 'public/icons/badge-monochrome-72.png');

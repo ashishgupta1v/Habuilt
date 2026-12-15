@@ -6,15 +6,11 @@ import { App } from '@capacitor/app';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 import {
-  loadUserMonthlyState,
-  saveUserMonthlyState,
-  loadAllUserMonthlyStates,
   recordHabitCheckIn,
   removeHabitCheckIn,
   loadMonthCheckIns,
   loadAllCheckIns,
   subscribeToHabitCheckIns,
-  silentBackfillLegacyState,
   saveUserSettings,
   loadUserSettings,
   saveUserBiomarker,
@@ -2957,7 +2953,6 @@ const saveState = async () => {
     writeLocalDashboardCache();
     pushToNativeWidget();
     if (signedIn) {
-      await saveUserMonthlyState(effectiveUserId.value, monthScope.value, localDashboardPayload());
       await enqueueSavedListPersist({ source: 'edit' });
     }
   } catch (err) {
@@ -3011,27 +3006,6 @@ const calculateHistoricalTotals = async () => {
     }
   } catch (e) {
     console.warn('LocalStorage historical scan warning:', e);
-  }
-
-  // 2. Fetch remote months from the server API if logged in
-  if (effectiveUserId.value && effectiveUserId.value !== 'guest') {
-    try {
-      const remoteMonths = await loadAllUserMonthlyStates(effectiveUserId.value);
-      if (Array.isArray(remoteMonths)) {
-        remoteMonths.forEach(rm => {
-          if (rm && rm.month_key && rm.state_data) {
-            const existingIdx = allMonthlyRows.findIndex(r => r.month_key === rm.month_key);
-            if (existingIdx > -1) {
-              allMonthlyRows[existingIdx] = rm;
-            } else {
-              allMonthlyRows.push(rm);
-            }
-          }
-        });
-      }
-    } catch (e) {
-      console.warn('Remote historical months fetch warning:', e);
-    }
   }
 
   historyMonthRows.value = allMonthlyRows;
@@ -3176,14 +3150,6 @@ const syncCloudState = async (force = false) => {
           completed_days: Array.from(set).sort((a, b) => a - b),
         };
       });
-    } else {
-      // Fallback to legacy monthly state document
-      const remoteData = await loadUserMonthlyState(effectiveUserId.value, monthScope.value);
-      if (remoteData) {
-        applyLoadedState(remoteData, true);
-        // Silently backfill to the new normalized ledger
-        silentBackfillLegacyState(effectiveUserId.value, monthScope.value, localHabits.value);
-      }
     }
 
     // 2. Load user settings & reviews

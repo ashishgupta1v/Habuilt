@@ -7,6 +7,7 @@
 /public/storage
 /public/build/
 /public/hot
+/public/downloads/*.apk
 /storage/*.key
 /storage/app/*
 !/storage/app/.gitignore

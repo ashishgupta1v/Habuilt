@@ -154,7 +154,39 @@ def check_public_startup(browser, url):
     size = startup_size()
     assert size <= PUBLIC_BUDGET, f"Public startup {size} bytes exceeds {PUBLIC_BUDGET}"
     print(f"PASS public startup compressed CSS and JS ({size} bytes)", flush=True)
+
+    desktop_btn = page.get_by_role("button", name="Download Android app")
+    expect(desktop_btn).to_be_visible()
+    assert page.locator("body").evaluate("(body) => body.scrollWidth <= innerWidth")
+    desktop_btn.click()
+    dialog = page.get_by_role("dialog", name="Install Habuilt")
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_role("button", name="Android (App / PWA)")).to_have_attribute("aria-pressed", "true")
+    apk_link = dialog.get_by_role("link", name="Download APK")
+    expect(apk_link).to_have_attribute("href", "https://habuilt.com/downloads/habuilt.apk")
+    expect(apk_link).to_have_attribute("download", "Habuilt.apk")
+    qr_img = dialog.get_by_role("img", name="Scan to download the Habuilt Android APK")
+    expect(qr_img).to_be_visible()
+    qr_src = qr_img.get_attribute("src") or ""
+    assert qr_src.startswith("data:image/png;base64,"), f"Expected offline QR data URI, got {qr_src[:40]}"
+    dialog.get_by_role("button", name="Close modal").click()
     context.close()
+
+    android_context = browser.new_context(
+        viewport={"width": 390, "height": 844},
+        user_agent="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36",
+        service_workers="block",
+    )
+    android_context.route("**/*", route_public)
+    android_page = android_context.new_page()
+    android_page.goto(url, wait_until="domcontentloaded")
+    hero_apk_link = android_page.get_by_role("link", name="Download Android app")
+    expect(hero_apk_link).to_be_visible()
+    expect(hero_apk_link).to_have_attribute("href", "https://habuilt.com/downloads/habuilt.apk")
+    expect(hero_apk_link).to_have_attribute("download", "Habuilt.apk")
+    assert android_page.locator("body").evaluate("(body) => body.scrollWidth <= innerWidth")
+    android_context.close()
+    print("PASS homepage Android APK direct download link and install modal QR flow", flush=True)
 
 
 def check_coach_sharing(browser, url):

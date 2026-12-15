@@ -74,6 +74,7 @@ final class HouseholdSundayRewardTest extends TestCase
             created_at TIMESTAMP,
             updated_at TIMESTAMP
         )');
+        (new ProductTables())->ensure();
     }
 
     public function test_stranger_cannot_read_a_household_day(): void
@@ -422,6 +423,23 @@ final class HouseholdSundayRewardTest extends TestCase
             ->getJson('/api/rewards')
             ->assertOk()
             ->assertJsonPath('balance', 50);
+    }
+
+    public function test_save_rewards_deduplicates_repeated_client_ids_without_error(): void
+    {
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('usr_alice'))
+            ->postJson('/api/rewards', [
+                'rewards' => [
+                    ['id' => 'dup-reward', 'name' => 'Morning espresso', 'cost' => 5],
+                    ['id' => 'dup-reward', 'name' => 'Evening walk', 'cost' => 10],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonCount(2, 'rewards');
+
+        $ids = DB::table('user_reward_items')->where('user_id', 'usr_alice')->pluck('id')->all();
+        $this->assertContains('dup-reward', $ids);
+        $this->assertCount(2, array_unique($ids));
     }
 
     private function connect(string $id, string $userId, string $partnerId, string $status): void

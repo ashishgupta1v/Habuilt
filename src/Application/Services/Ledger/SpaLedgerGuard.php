@@ -72,6 +72,7 @@ final class SpaLedgerGuard
                     ['user_id', 'habit_id', 'month_key', 'day'],
                     self::UNIQUE_INDEX
                 );
+                $table->index(['user_id', 'completed_on'], 'habit_check_ins_user_completed_on_idx');
             });
         }
 

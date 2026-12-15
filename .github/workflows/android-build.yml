@@ -13,7 +13,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -40,16 +40,18 @@ jobs:
       - run: npm audit --audit-level=high
       - run: node --test tests/js/*.test.js tests/js/*.test.mjs
       - name: Build web assets
+        env:
+          VITE_APK_DOWNLOAD_URL: https://habuilt.com/downloads/habuilt.apk
         run: npm run build
       - run: npx cap sync android
 
       - name: Build debug APK
-        if: ${{ !inputs.signed_release }}
+        if: ${{ !inputs.signed_release && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleDebug
 
       - name: Build and verify signed release
-        if: ${{ inputs.signed_release }}
+        if: ${{ inputs.signed_release || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         working-directory: android
         env:
           HABUILT_KEYSTORE_BASE64: ${{ secrets.HABUILT_ANDROID_KEYSTORE_BASE64 }}
@@ -81,7 +83,7 @@ jobs:
       - name: Verify bundled web assets and Android target
         shell: bash
         env:
-          SIGNED_RELEASE: ${{ inputs.signed_release }}
+          SIGNED_RELEASE: ${{ inputs.signed_release || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         run: |
           set -euo pipefail
           mkdir -p android-artifacts
@@ -90,6 +92,7 @@ jobs:
             aab=android/app/build/outputs/bundle/release/app-release.aab
             python3 scripts/verify-android-assets.py dist "$apk" "$aab"
             cp "$aab" android-artifacts/habuilt-release.aab
+            cp "$apk" android-artifacts/habuilt.apk
           else
             apk=android/app/build/outputs/apk/debug/habuilt-debug.apk
             python3 scripts/verify-android-assets.py dist "$apk"
@@ -101,7 +104,47 @@ jobs:
           cp "$apk" android-artifacts/
           cd android-artifacts
           printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
-          sha256sum habuilt-* > SHA256SUMS
+          sha256sum habuilt* > SHA256SUMS
+
+      - name: Publish signed APK to Hostinger KVM 2
+        if: ${{ github.repository == 'ashishgupta1v/Habuilt' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.signed_release) }}
+        env:
+          KVM_HOST: ${{ secrets.HOSTINGER_KVM_IP || '187.127.166.15' }}
+          KVM_PORT: ${{ secrets.HOSTINGER_KVM_PORT || 22 }}
+          SSH_KEY: ${{ secrets.HOSTINGER_KVM_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          : "${SSH_KEY:?Configure HOSTINGER_KVM_SSH_KEY to publish APK to KVM 2}"
+          umask 077
+          key_file=$(mktemp "$RUNNER_TEMP/kvm-deploy-key.XXXXXX")
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$key_file"
+          expected_sha=$(sha256sum android-artifacts/habuilt.apk | awk '{print $1}')
+          ssh -i "$key_file" -p "$KVM_PORT" -o StrictHostKeyChecking=accept-new "habuilt-deploy@${KVM_HOST}" \
+            "mkdir -p /var/www/Habuilt/public/downloads"
+          scp -i "$key_file" -P "$KVM_PORT" -o StrictHostKeyChecking=accept-new \
+            android-artifacts/habuilt.apk "habuilt-deploy@${KVM_HOST}:/var/www/Habuilt/public/downloads/habuilt.apk.tmp.${GITHUB_SHA}"
+          ssh -i "$key_file" -p "$KVM_PORT" -o StrictHostKeyChecking=accept-new "habuilt-deploy@${KVM_HOST}" \
+            "set -e; actual=\$(sha256sum /var/www/Habuilt/public/downloads/habuilt.apk.tmp.${GITHUB_SHA} | awk '{print \$1}'); test \"\$actual\" = \"${expected_sha}\"; chmod 644 /var/www/Habuilt/public/downloads/habuilt.apk.tmp.${GITHUB_SHA}; mv -f /var/www/Habuilt/public/downloads/habuilt.apk.tmp.${GITHUB_SHA} /var/www/Habuilt/public/downloads/habuilt.apk"
+
+      - name: Publish signed APK to GitHub Release latest-build
+        if: ${{ github.repository == 'ashishgupta1v/Habuilt' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.signed_release) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view latest-build --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create latest-build --repo "$GITHUB_REPOSITORY" \
+              --title "Habuilt Android APK (with Due Now Home Screen Widget)" \
+              --notes "Signed release build from commit ${GITHUB_SHA}."
+          fi
+          gh release delete-asset latest-build habuilt-debug.apk --repo "$GITHUB_REPOSITORY" -y || true
+          gh release upload latest-build \
+            android-artifacts/habuilt.apk \
+            android-artifacts/habuilt-release.apk \
+            android-artifacts/habuilt-release.aab \
+            android-artifacts/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
       - uses: actions/upload-artifact@v4
         with:

@@ -338,7 +338,7 @@ final class HabitLedgerApiController
             $version = $this->nextSettingsVersion($existing->updated_at ?? null);
             $update = ['updated_at' => $version];
             if ($writesHabits) {
-                $update['custom_habits'] = json_encode(array_values($incomingHabits ?? []), JSON_UNESCAPED_UNICODE);
+                $update['custom_habits'] = json_encode(array_values($incomingHabits), JSON_UNESCAPED_UNICODE);
             }
             if ($writesReviews) {
                 $update['weekly_reviews'] = json_encode($incomingReview, JSON_UNESCAPED_UNICODE);

@@ -40,9 +40,27 @@ final class TelemetryTunnelAndHealthTest extends TestCase
             ->assertJson([
                 'status' => 'operational',
                 'sentry_configured' => true,
-                'sentry_host' => 'o999999.ingest.sentry.io',
-                'sentry_project_id' => '4508900',
-            ]);
+            ])
+            ->assertJsonMissingPath('sentry_host')
+            ->assertJsonMissingPath('sentry_project_id')
+            ->assertJsonMissingPath('telemetry_log_bytes');
+    }
+
+    public function test_sentry_tunnel_is_rate_limited(): void
+    {
+        Config::set('services.sentry.dsn', 'https://configuredkey@o111111.ingest.sentry.io/100');
+        Http::fake([
+            '*ingest.sentry.io*' => Http::response(['id' => 'ok'], 200),
+        ]);
+
+        $envelope = json_encode(['event_id' => '9ec6b95b45c24e6ca6f4b68ef5c1114b'])."\n".json_encode(['type' => 'event'])."\n{}";
+        for ($i = 0; $i < 30; $i++) {
+            $this->call('POST', '/api/telemetry/tunnel', [], [], [], ['CONTENT_TYPE' => 'text/plain'], $envelope)
+                ->assertStatus(200);
+        }
+
+        $this->call('POST', '/api/telemetry/tunnel', [], [], [], ['CONTENT_TYPE' => 'text/plain'], $envelope)
+            ->assertStatus(429);
     }
 
     public function test_sentry_tunnel_rejects_empty_payload(): void

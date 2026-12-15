@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Route;
 Route::get('/health', fn () => response()->json(['status' => 'healthy', 'server' => 'Hostinger KVM 2', 'db' => 'pgsql', 'time' => now()]));
 Route::get('/ready', ReadinessController::class);
 Route::get('/telemetry/health', [TelemetryApiController::class, 'health']);
-Route::post('/telemetry/tunnel', [TelemetryApiController::class, 'tunnel']);
+Route::post('/telemetry/tunnel', [TelemetryApiController::class, 'tunnel'])->middleware('throttle:30,1');
 
 // Habuilt Auth & Session Endpoints (refresh token is an httpOnly cookie on web).
 Route::middleware('throttle:20,1')->group(function (): void {

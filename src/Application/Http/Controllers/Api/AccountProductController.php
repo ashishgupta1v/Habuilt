@@ -22,7 +22,6 @@ use Illuminate\Support\Str;
 final class AccountProductController
 {
     public function __construct(
-        private readonly ProductTables $tables,
         private readonly SundayWeekSummary $sunday,
     ) {
     }
@@ -34,7 +33,6 @@ final class AccountProductController
             return $userId;
         }
 
-        $this->tables->ensure();
         $date = $this->dayKey($request);
         $partnerId = $this->acceptedPartnerId($userId, trim((string) $request->query('partner_user_id', '')));
         if ($partnerId === null) {
@@ -52,7 +50,6 @@ final class AccountProductController
             return $userId;
         }
 
-        $this->tables->ensure();
         $partnerId = $this->acceptedPartnerId($userId, trim((string) $request->input('partner_user_id', '')));
         if ($partnerId === null) {
             return response()->json(['error' => 'Forbidden'], 403);
@@ -129,8 +126,6 @@ final class AccountProductController
             return $userId;
         }
 
-        $this->tables->ensure();
-
         return response()->json($this->rewardPayload($userId));
     }
 
@@ -141,13 +136,13 @@ final class AccountProductController
             return $userId;
         }
 
-        $this->tables->ensure();
         $incoming = $request->input('rewards', []);
         if (!is_array($incoming)) {
             return response()->json(['error' => 'Invalid reward catalog'], 422);
         }
 
         $clean = [];
+        $seenIds = [];
         foreach ($incoming as $reward) {
             if (!is_array($reward)) {
                 continue;
@@ -158,9 +153,10 @@ final class AccountProductController
                 continue;
             }
             $id = trim((string) ($reward['id'] ?? ''));
-            if ($id === '' || $this->rewardOwnedBySomeoneElse($id, $userId)) {
+            if ($id === '' || isset($seenIds[$id]) || $this->rewardOwnedBySomeoneElse($id, $userId)) {
                 $id = (string) Str::uuid();
             }
+            $seenIds[$id] = true;
             $clean[] = [
                 'id' => $id,
                 'name' => mb_substr($name, 0, 80),
@@ -192,7 +188,6 @@ final class AccountProductController
             return $userId;
         }
 
-        $this->tables->ensure();
         $reward = DB::table('user_reward_items')->where('id', $id)->first();
         if ($reward === null) {
             return response()->json(['error' => 'Reward not found'], 404);

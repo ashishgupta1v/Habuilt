@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Services\Ledger\CheckInDuplicateCollapser;
 use App\Services\Ledger\SpaLedgerGuard;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 final class LedgerGuardsTest extends TestCase
@@ -57,6 +58,20 @@ final class LedgerGuardsTest extends TestCase
 
         $this->expectException(\Illuminate\Database\QueryException::class);
         DB::table('habit_check_ins')->insert($this->checkIn('two', 'user-a', 1, '2026-11-02 09:00:00'));
+    }
+
+    public function test_completed_on_index_migration_is_idempotent(): void
+    {
+        $this->createCheckInTable();
+        $migration = require base_path('src/Application/Infrastructure/Persistence/Migrations/2026_12_15_180000_add_habit_check_ins_user_completed_on_index.php');
+
+        $migration->up();
+        $migration->up();
+
+        $this->assertTrue(Schema::hasIndex('habit_check_ins', 'habit_check_ins_user_completed_on_idx'));
+
+        $migration->down();
+        $this->assertFalse(Schema::hasIndex('habit_check_ins', 'habit_check_ins_user_completed_on_idx'));
     }
 
     private function createCheckInTable(): void

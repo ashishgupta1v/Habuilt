@@ -15,9 +15,7 @@
     "php": "^8.3",
     "inertiajs/inertia-laravel": "^3.8",
     "laravel/framework": "^13.0",
-    "laravel/reverb": "^1.0",
-    "laravel/tinker": "^3.0",
-    "spatie/laravel-data": "^4.10"
+    "laravel/tinker": "^3.0"
   },
   "require-dev": {
     "fakerphp/faker": "^1.23",
@@ -58,13 +56,13 @@
     ],
     "dev": [
       "Composer\\Config::disableProcessTimeout",
-      "npx concurrently -c \"#93c5fd,#c4b5fd,#fca5a5,#fde68a\" \"php artisan serve\" \"php artisan queue:listen --tries=1\" \"php artisan reverb:start\" \"npm run dev\""
+      "npx concurrently -c \"#93c5fd,#c4b5fd,#fde68a\" \"php artisan serve\" \"php artisan queue:listen --tries=1\" \"npm run dev\""
     ],
     "test": [
       "@php artisan test"
     ],
     "analyse": [
-      "vendor/bin/phpstan analyse"
+      "vendor/bin/phpstan analyse src routes --level=2 --memory-limit=512M"
     ],
     "format": [
       "vendor/bin/pint"

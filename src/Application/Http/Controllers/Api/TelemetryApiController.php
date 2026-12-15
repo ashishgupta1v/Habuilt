@@ -78,8 +78,9 @@ final class TelemetryApiController
 
         try {
             Log::build([
-                'driver' => 'single',
+                'driver' => 'daily',
                 'path' => storage_path('logs/telemetry.log'),
+                'days' => 7,
             ])->info('[ClientTelemetry]', [
                 'event_id' => $eventId,
                 'relayed' => $relayed,
@@ -106,17 +107,12 @@ final class TelemetryApiController
     public function health(): JsonResponse
     {
         $configured = $this->configuredDsn();
-        $logPath = storage_path('logs/telemetry.log');
-        $logSize = file_exists($logPath) ? filesize($logPath) : 0;
 
         return response()->json([
             'status' => 'operational',
             'engine' => 'Habuilt Sovereign Telemetry v2.1',
             'sentry_configured' => $configured !== null,
-            'sentry_host' => $configured['host'] ?? null,
-            'sentry_project_id' => $configured['project'] ?? null,
             'upstream_tunnel_active' => true,
-            'telemetry_log_bytes' => $logSize,
             'server_time' => now()->toIso8601String(),
         ]);
     }

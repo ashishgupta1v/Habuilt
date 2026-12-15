@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, computed, defineAsyncComponent, nextTick, onMounted, onUnmounted } from 'vue';
 import { bindLandingMotion } from '@/lib/calmMotion';
 import {
   authFormError,
@@ -11,13 +11,15 @@ import {
   startGoogleSignIn,
 } from '@/lib/authFlow';
 import { NATIVE_API_ORIGIN } from '@/lib/browserSession';
+import { APK_DOWNLOAD_URL } from '@/config/appConfig';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
-import { Check, ArrowUpRight } from 'lucide-vue-next';
+import { ArrowUpRight, Check, Download } from 'lucide-vue-next';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
-import AppInstallModal from '@/Components/Modals/AppInstallModal.vue';
 import CookieConsentBanner from '@/Components/Legal/CookieConsentBanner.vue';
+
+const AppInstallModal = defineAsyncComponent(() => import('@/Components/Modals/AppInstallModal.vue'));
 
 const emit = defineEmits(['login-success']);
 
@@ -36,9 +38,31 @@ const onAuthError = (event) => {
 };
 
 const isAppInstallModalOpen = ref(false);
+const installInitialPlatform = ref('');
 const installTrigger = ref(null);
+const footerInstallTrigger = ref(null);
+const heroInstallTrigger = ref(null);
 const deferredInstallPrompt = ref(null);
 const canInstallPwa = ref(false);
+const apkDownloadUrl = APK_DOWNLOAD_URL;
+const isNativeApp = typeof window !== 'undefined' && Capacitor.isNativePlatform();
+const isAndroidBrowser = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+const installToastMessage = ref('');
+let installToastTimer = null;
+
+const showInstallToast = (message) => {
+  installToastMessage.value = message;
+  if (installToastTimer) clearTimeout(installToastTimer);
+  installToastTimer = setTimeout(() => {
+    installToastMessage.value = '';
+  }, 3200);
+};
+
+const openInstallModal = (platform = '', triggerEl = null) => {
+  if (triggerEl) installTrigger.value = triggerEl;
+  installInitialPlatform.value = platform;
+  isAppInstallModalOpen.value = true;
+};
 
 const onBeforeInstallPrompt = (e) => {
   e.preventDefault();
@@ -56,10 +80,10 @@ const handleTriggerInstallPwa = async () => {
         deferredInstallPrompt.value = null;
       }
     } catch {
-      isAppInstallModalOpen.value = true;
+      openInstallModal('');
     }
   } else {
-    isAppInstallModalOpen.value = true;
+    openInstallModal('');
   }
 };
 
@@ -134,6 +158,10 @@ onUnmounted(() => {
   if (nativeBackButtonHandle) {
     try { nativeBackButtonHandle.remove(); } catch { /* already removed */ }
     nativeBackButtonHandle = null;
+  }
+  if (installToastTimer) {
+    clearTimeout(installToastTimer);
+    installToastTimer = null;
   }
   landingMotion?.revert();
   landingMotion = null;
@@ -290,6 +318,26 @@ const startWithHabit = () => {
               <span>Sign in</span>
               <ArrowUpRight :size="17" aria-hidden="true" />
             </a>
+            <a
+              v-if="!isNativeApp && apkDownloadUrl && isAndroidBrowser"
+              class="calm-btn calm-btn--quiet"
+              :href="apkDownloadUrl"
+              download="Habuilt.apk"
+            >
+              <Download :size="17" aria-hidden="true" />
+              <span>Download Android app</span>
+            </a>
+            <button
+              v-else-if="!isNativeApp && apkDownloadUrl"
+              ref="heroInstallTrigger"
+              type="button"
+              class="calm-btn calm-btn--quiet"
+              aria-haspopup="dialog"
+              @click="openInstallModal('android', heroInstallTrigger)"
+            >
+              <Download :size="17" aria-hidden="true" />
+              <span>Download Android app</span>
+            </button>
             <a class="calm-btn calm-btn--quiet" href="#calm-preview">Try preview</a>
           </div>
         </div>
@@ -426,14 +474,18 @@ const startWithHabit = () => {
       <a href="/privacy">Privacy</a>
       <a href="/terms">Terms</a>
       <a href="/disclaimer">Disclaimer</a>
-      <button ref="installTrigger" type="button" aria-haspopup="dialog" @click="isAppInstallModalOpen = true">Install</button>
+      <button ref="footerInstallTrigger" type="button" aria-haspopup="dialog" @click="openInstallModal('', footerInstallTrigger)">Install</button>
     </footer>
+
+    <p v-if="installToastMessage" class="calm-landing__toast" role="status">{{ installToastMessage }}</p>
 
     <AppInstallModal
       :is-open="isAppInstallModalOpen"
+      :initial-platform="installInitialPlatform"
       :focus-return-target="installTrigger"
       :can-install-pwa="canInstallPwa"
       @close="isAppInstallModalOpen = false"
+      @toast="showInstallToast"
       @trigger-install-pwa="handleTriggerInstallPwa"
     />
   </div>
@@ -624,6 +676,21 @@ footer button {
 .calm-pill:active,
 .calm-auth__alts button:active {
   transform: scale(0.98);
+}
+.calm-landing__toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom, 20px));
+  transform: translateX(-50%);
+  z-index: 60;
+  margin: 0;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--text-primary);
+  color: var(--page-bg);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 10px 24px rgba(12, 17, 13, 0.22);
 }
 .calm-pill {
   display: inline-flex;

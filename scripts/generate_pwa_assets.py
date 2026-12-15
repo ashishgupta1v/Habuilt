@@ -99,6 +99,65 @@ def render_ios_splash_screen(width: int, height: int, is_tablet: bool = False) -
     return img
 
 
+def render_og_image(width: int = 1200, height: int = 630) -> Image.Image:
+    """Generate Calm Ivory (#F7F8F2) + Charcoal (#0C110D) + Lime (#D9F27A) Open Graph card."""
+    img = Image.new("RGBA", (width, height), IVORY)
+    draw = ImageDraw.Draw(img)
+
+    # Outer calm hairline frame
+    draw.rounded_rectangle([36, 36, width - 36, height - 36], radius=32, fill=(255, 255, 255, 255), outline=(218, 224, 212, 255), width=2)
+
+    # Top lime bar accent
+    draw.rounded_rectangle([96, 92, 232, 102], radius=5, fill=LIME)
+
+    # Brand mark (84x84 rounded square)
+    badge = render_standard_icon(84, include_border=True)
+    img.paste(badge, (96, 132), badge)
+
+    def load_font(size: int, bold: bool = False):
+        candidates = (
+            ["C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+            if bold
+            else ["C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+        )
+        for path in candidates:
+            if os.path.exists(path):
+                return ImageFont.truetype(path, size)
+        return ImageFont.load_default()
+
+    font_title = load_font(76, bold=True)
+    font_sub = load_font(31, bold=False)
+    font_pill = load_font(24, bold=True)
+    font_foot = load_font(24, bold=False)
+
+    draw.text((204, 130), "Habuilt", fill=CHARCOAL, font=font_title)
+    draw.text((96, 256), "Keep today's list, set a reminder, review your week", fill=SUBTEXT, font=font_sub)
+    draw.text((96, 298), "on Sunday, and spend points in your reward shop.", fill=SUBTEXT, font=font_sub)
+
+    # Four calm navigation pills matching the product path
+    pills = [
+        ("Today", True),
+        ("Habits", False),
+        ("Rewards", False),
+        ("Review", False),
+    ]
+    px = 96
+    py = 396
+    for label, active in pills:
+        box = draw.textbbox((0, 0), label, font=font_pill)
+        tw = box[2] - box[0]
+        pw = tw + 56
+        ph = 54
+        fill = LIME if active else IVORY
+        outline = LIME if active else (218, 224, 212, 255)
+        draw.rounded_rectangle([px, py, px + pw, py + ph], radius=27, fill=fill, outline=outline, width=2)
+        draw.text((px + 28, py + 12), label, fill=CHARCOAL, font=font_pill)
+        px += pw + 18
+
+    draw.text((96, 514), "habuilt.com", fill=SUBTEXT, font=font_foot)
+    return img.convert("RGB")
+
+
 def main() -> None:
     print("Generating Calm Charcoal + Lime favicons and PWA icons...")
 
@@ -136,6 +195,8 @@ def main() -> None:
     render_ios_splash_screen(2048, 2732, is_tablet=True).save(
         os.path.join(PUBLIC_ICONS_DIR, "apple-splash-ipad.png"), "PNG", optimize=True
     )
+    render_og_image().save(os.path.join(PUBLIC_DIR, "og-image.png"), "PNG", optimize=True)
+    print(f"  created {os.path.join(PUBLIC_DIR, 'og-image.png')}")
     print("Done.")
 
 

@@ -362,16 +362,7 @@ export const flushOfflineQueue = async () => {
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// 5. LEGACY FALLBACK API
-// ═══════════════════════════════════════════════════════════════════════════════
-
-export const loadUserMonthlyState = async () => null;
-export const saveUserMonthlyState = async () => false;
-export const loadAllUserMonthlyStates = async () => [];
-export const silentBackfillLegacyState = async () => 0;
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// 6. USER BIOMARKERS & WELLNESS LOGS (Hostinger KVM 2 PostgreSQL)
+// 5. USER BIOMARKERS & WELLNESS LOGS (Hostinger KVM 2 PostgreSQL)
 // ═══════════════════════════════════════════════════════════════════════════════
 
 export const saveUserBiomarker = async ({

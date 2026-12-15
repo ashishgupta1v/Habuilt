@@ -1,8 +1,6 @@
 import { createApp, h } from 'vue';
 
 import '../css/app.css';
-import '../css/landing.css';
-import '../css/design-system/framer-bento.css';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Capacitor } from '@capacitor/core';
 import { telemetry } from './lib/telemetry.js';
