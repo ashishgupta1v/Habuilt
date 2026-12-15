@@ -1,24 +1,15 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, useId, watch } from 'vue';
 import {
-  Brain,
   Sparkles,
   Zap,
-  Clock,
   Compass,
-  TrendingUp,
-  Award,
   Heart,
   Droplets,
   Activity,
   Copy,
   Check,
-  ChevronDown,
-  ChevronUp,
   Download,
-  Upload,
-  Calendar,
-  Flame,
   Sun,
   Moon,
   Coffee,
@@ -27,7 +18,6 @@ import {
   Volume2,
   VolumeX,
   RefreshCw,
-  ShieldAlert,
 } from 'lucide-vue-next';
 import { VOICE_PERSONAS, speechController } from '@/lib/geminiHabitCoach';
 import { buildLedgerBriefing } from '@/lib/ledgerBriefing';
@@ -38,7 +28,7 @@ const props = defineProps({
   displayName: { type: String, default: 'You' },
   partnerName: { type: String, default: 'Partner' },
   dayType: { type: String, default: 'home' },
-  dayTypeLabel: { type: String, default: '🏠 Home' },
+  dayTypeLabel: { type: String, default: 'Home' },
   currentDay: { type: Number, default: 1 },
   todayPoints: { type: Number, default: 0 },
   todayCompletedCount: { type: Number, default: 0 },
@@ -64,39 +54,67 @@ const emit = defineEmits([
   'toast',
 ]);
 
-const isExpanded = ref(false);
-const activeIntelligenceTab = ref('briefing'); // 'briefing', 'biometrics', 'partner'
+const toolTabs = [
+  { id: 'briefing', label: 'Audio & export', icon: Sparkles },
+  { id: 'biometrics', label: 'Hydration & notes', icon: Droplets },
+];
+const activeIntelligenceTab = ref('briefing');
+const tabGroupId = useId();
 const copySuccess = ref(false);
 
-// Local biomarkers & hydration reactive state
 const localStiffness = ref(props.biomarkers?.stiffnessMin || 0);
 const localEnergy = ref(props.biomarkers?.energyRating || 8);
 const localBioNote = ref(props.biomarkers?.note || '');
 const localHydration = ref(props.hydrationMl || 0);
 
-// AI Audio Briefing & Voice Persona State
+watch(() => props.biomarkers, (next) => {
+  if (!next) return;
+  localStiffness.value = next.stiffnessMin || 0;
+  localEnergy.value = next.energyRating || 8;
+  localBioNote.value = next.note || '';
+}, { deep: true });
+
+watch(() => props.hydrationMl, (next) => {
+  localHydration.value = Number(next) || 0;
+});
+
 const selectedPersonaKey = ref('executive');
 const playbackSpeed = ref(1.0);
-const isGeneratingBriefing = ref(false);
 const isAudioPlaying = ref(false);
 const isAudioPaused = ref(false);
 const currentBriefing = ref(null);
-
-// Circadian Window Calculation
 const now = ref(new Date());
-const updateClock = () => { now.value = new Date(); };
 
-let _clockTimer = null;
+const updateClock = () => {
+  now.value = new Date();
+};
+
+let clockTimer = null;
 
 onMounted(() => {
-  _clockTimer = setInterval(updateClock, 60000);
+  clockTimer = setInterval(updateClock, 60000);
   refreshAIBriefing();
 });
 
 onUnmounted(() => {
-  if (_clockTimer) clearInterval(_clockTimer);
+  if (clockTimer) clearInterval(clockTimer);
   speechController.stop();
 });
+
+function navigateTabs(event) {
+  const buttons = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'));
+  const index = buttons.indexOf(event.target);
+  if (index < 0) return;
+  let next;
+  if (event.key === 'ArrowRight') next = (index + 1) % toolTabs.length;
+  else if (event.key === 'ArrowLeft') next = (index + toolTabs.length - 1) % toolTabs.length;
+  else if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = toolTabs.length - 1;
+  else return;
+  event.preventDefault();
+  activeIntelligenceTab.value = toolTabs[next].id;
+  buttons[next].focus();
+}
 
 const weekCompletedCount = computed(() => {
   const today = new Date(props.year, props.month - 1, props.currentDay);
@@ -149,7 +167,7 @@ const toggleAudioBriefing = () => {
     return;
   }
 
-  const textToSpeak = currentBriefing.value?.fullSpeechText || tacticalBriefing.value?.directive || 'This week: 0 completed.';
+  const textToSpeak = currentBriefing.value?.fullSpeechText || summaryBriefing.value.directive || 'This week: 0 completed.';
   speechController.speak(textToSpeak, {
     personaKey: selectedPersonaKey.value,
     speed: playbackSpeed.value,
@@ -164,7 +182,7 @@ const toggleAudioBriefing = () => {
     onError: () => {
       isAudioPlaying.value = false;
       isAudioPaused.value = false;
-    }
+    },
   });
 };
 
@@ -177,126 +195,88 @@ const stopAudioBriefing = () => {
 const setSpeed = (spd) => {
   playbackSpeed.value = spd;
   if (isAudioPlaying.value) {
-    // Stop and restart with new speed
     speechController.stop();
     isAudioPlaying.value = false;
     isAudioPaused.value = false;
-    // Small timeout to let speech engine settle before restarting
     setTimeout(() => toggleAudioBriefing(), 80);
   }
 };
 
-const circadianWindow = computed(() => {
+const dayPartWindow = computed(() => {
   const h = now.value.getHours();
   const m = now.value.getMinutes();
   const timeNum = h * 60 + m;
 
-  if (timeNum >= 285 && timeNum < 510) { // 04:45 - 08:30
+  if (timeNum >= 285 && timeNum < 510) {
     return {
-      id: 'morning_sadhana',
       title: 'Morning',
       time: '04:45 – 08:30',
       icon: Sun,
-      advice: 'Start the first habit on today\'s list.',
-      mode: 'morning',
+      advice: 'Start with the first habit on today’s list.',
     };
-  } else if (timeNum >= 510 && timeNum < 780) { // 08:30 - 13:00
+  }
+  if (timeNum >= 510 && timeNum < 780) {
     return {
-      id: 'deep_work_1',
       title: 'Day block',
       time: '08:30 – 13:00',
       icon: Zap,
-      advice: 'Take the next habit on today\'s list.',
-      mode: 'midday',
+      advice: 'Take the next habit on today’s list.',
     };
-  } else if (timeNum >= 780 && timeNum < 870) { // 13:00 - 14:30
+  }
+  if (timeNum >= 780 && timeNum < 870) {
     return {
-      id: 'midday_recharge',
       title: 'Midday pause',
       time: '13:00 – 14:30',
       icon: Coffee,
-      advice: 'Take the midday pause, then the next habit.',
-      mode: 'midday',
+      advice: 'Take a midday pause, then move to the next habit.',
     };
-  } else if (timeNum >= 870 && timeNum < 1110) { // 14:30 - 18:30
+  }
+  if (timeNum >= 870 && timeNum < 1110) {
     return {
-      id: 'deep_work_2',
       title: 'Afternoon',
       time: '14:30 – 18:30',
       icon: Zap,
-      advice: 'Finish the habits still open this afternoon.',
-      mode: 'midday',
+      advice: 'Work through the habits still open this afternoon.',
     };
-  } else if (timeNum >= 1110 && timeNum < 1290) { // 18:30 - 21:30
+  }
+  if (timeNum >= 1110 && timeNum < 1290) {
     return {
-      id: 'evening_family',
       title: 'Evening',
       time: '18:30 – 21:30',
       icon: Heart,
-      advice: 'Finish the habits still open today.',
-      mode: 'evening',
-    };
-  } else {
-    return {
-      id: 'night_restoration',
-      title: 'Rest',
-      time: '21:30 – 04:45',
-      icon: Moon,
-      advice: 'Rest until the next habit.',
-      mode: 'evening',
+      advice: 'Wrap up any habits still open today.',
     };
   }
+  return {
+    title: 'Rest',
+    time: '21:30 – 04:45',
+    icon: Moon,
+    advice: 'Rest until tomorrow’s first habit.',
+  };
 });
 
-// Briefing from this person's loaded check-ins.
-const tacticalBriefing = computed(() => {
+const summaryBriefing = computed(() => {
   const briefing = currentBriefing.value || {
     headline: 'Today is clear',
     directive: `This week: ${weekCompletedCount.value} completed.`,
     focusName: '',
     focusKind: '',
   };
-  const pendingHabits = (props.todayHabits || []).filter(h => !props.hasCompletedDay(h, props.currentDay));
-
-  const focus = briefing.focusName
-    ? [{
-        name: briefing.focusName,
-        points: pendingHabits[0]?.points || 1,
-        reason: briefing.focusKind === 'missed' ? 'Missed today' : 'Next up',
-      }]
-    : [];
-
   return {
     headline: briefing.headline,
     directive: briefing.directive,
-    keystoneAnchors: focus,
-    pts: props.todayPoints,
-    completedCount: weekCompletedCount.value,
-    pendingCount: pendingHabits.length,
+    focusName: briefing.focusName,
+    focusKind: briefing.focusKind,
   };
 });
 
-// Auto-Discovered Correlation Insights
-const correlationInsights = computed(() => []);
+const hydrationPercent = computed(() => Math.min(100, Math.round((localHydration.value / 3000) * 100)));
 
-// Partner Status Context
-const partnerContext = computed(() => {
-  const pName = props.partnerName || 'Partner';
-  return {
-    partnerName: pName,
-    stage: 'Shared Protocol',
-    sharedAnchors: ['Midday Shared Meal', 'Evening Walk', 'Evening Gratitude'],
-    avatarEmoji: '🤝',
-    tagline: 'Synchronized shared accountability.',
-  };
-});
-
-// Biomarkers & Hydration Handlers
 const addHydration = (amount) => {
   localHydration.value = Math.min(4000, Math.max(0, localHydration.value + amount));
   emit('update-hydration', localHydration.value);
   if (localHydration.value >= 3000 && localHydration.value - amount < 3000) {
-    emit('toast', 'Water for today is filled.');
+    emit('toast', 'Water goal for today is reached.');
   }
 };
 
@@ -306,31 +286,30 @@ const saveBiomarkers = () => {
     energyRating: Number(localEnergy.value) || 8,
     note: localBioNote.value,
   });
-  emit('toast', 'Saved.');
+  emit('toast', 'Observations saved.');
 };
 
-// Copy AI Prompt for ChatGPT / Claude
 const copyAIPrompt = () => {
   const tFloor = props.tierThresholds?.floor ?? 4;
   const tHalf = props.tierThresholds?.half ?? 8;
   const tFull = props.tierThresholds?.full ?? 15;
   const text = `### Habuilt daily check-in (${now.value.toLocaleDateString()})
-- User: ${props.displayName} (${props.displayName}'s System)
+- User: ${props.displayName}
 - Day Type: ${props.dayTypeLabel}
-- Daily Points: ${props.todayPoints}/${tFull} pts (Tier: ${props.todayPoints >= tFull ? 'Full Target' : props.todayPoints >= tHalf ? 'Half Protocol' : props.todayPoints >= tFloor ? 'Floor Baseline' : 'Incomplete'})
+- Daily Points: ${props.todayPoints}/${tFull} pts (Floor ${tFloor}, Steady ${tHalf})
 - Streak: ${props.systemStreak.current} days (Best: ${props.systemStreak.best})
 - Kept rate: ${props.performanceGrade.grade || 'your check-ins'}
-- Circadian Window: ${circadianWindow.value.title} (${circadianWindow.value.time})
+- Window: ${dayPartWindow.value.title} (${dayPartWindow.value.time})
 - Notes: Stiffness ${localStiffness.value} minutes, Energy ${localEnergy.value}/10, Water ${localHydration.value} ml
-- Completed Habits: ${props.todayHabits.filter(h => props.hasCompletedDay(h, props.currentDay)).map(h => h.name).join(', ') || 'None yet'}
-- Pending Habits: ${props.todayHabits.filter(h => !props.hasCompletedDay(h, props.currentDay)).map(h => h.name).join(', ') || 'None'}
+- Completed Habits: ${props.todayHabits.filter((h) => props.hasCompletedDay(h, props.currentDay)).map((h) => h.name).join(', ') || 'None yet'}
+- Pending Habits: ${props.todayHabits.filter((h) => !props.hasCompletedDay(h, props.currentDay)).map((h) => h.name).join(', ') || 'None'}
 
 Please describe the habits I kept and the ones still open. Suggest three small changes for tomorrow.`;
 
   navigator.clipboard.writeText(text).then(() => {
     copySuccess.value = true;
     setTimeout(() => { copySuccess.value = false; }, 2500);
-    emit('toast', '📋 AI Coaching Prompt copied to clipboard!');
+    emit('toast', 'Prompt copied to clipboard.');
   });
 };
 
@@ -342,455 +321,633 @@ defineExpose({
 </script>
 
 <template>
-  <section class="card card--warrior-intelligence calm-tool">
-    <!-- Header -->
-    <div class="warrior-ai-header" @click="isExpanded = !isExpanded">
-      <div class="warrior-ai-header__left">
-        <div class="warrior-ai-icon-wrap">
-          <Brain class="icon-md icon-focus-gold" />
-          <span class="warrior-ai-pulse-dot"></span>
+  <section class="tools-card calm-tool" aria-label="Tools and saved observations">
+    <header class="tools-head">
+      <div>
+        <h2 class="tools-title">Tools &amp; saved observations</h2>
+        <p class="tools-sub">Audio summary, optional hydration or comfort logs, and account backup.</p>
+      </div>
+      <div class="tools-tabs" role="tablist" aria-label="Tool views" @keydown="navigateTabs">
+        <button
+          v-for="tab in toolTabs"
+          :id="tabGroupId + '-tab-' + tab.id"
+          :key="tab.id"
+          type="button"
+          role="tab"
+          class="tools-tab"
+          :class="{ 'tools-tab--active': activeIntelligenceTab === tab.id }"
+          :aria-selected="activeIntelligenceTab === tab.id"
+          :aria-controls="tabGroupId + '-panel-' + tab.id"
+          :tabindex="activeIntelligenceTab === tab.id ? 0 : -1"
+          @click="activeIntelligenceTab = tab.id"
+        >
+          <component :is="tab.icon" :size="15" aria-hidden="true" />
+          <span>{{ tab.label }}</span>
+        </button>
+      </div>
+    </header>
+
+    <div
+      v-if="activeIntelligenceTab === 'briefing'"
+      :id="tabGroupId + '-panel-briefing'"
+      class="tools-pane"
+      role="tabpanel"
+      :aria-labelledby="tabGroupId + '-tab-briefing'"
+      tabindex="0"
+    >
+      <div id="circadian-phase-card" class="tools-window">
+        <div class="tools-window__title">
+          <component :is="dayPartWindow.icon" :size="16" class="tools-accent-icon" aria-hidden="true" />
+          <strong>{{ dayPartWindow.title }}</strong>
+          <span class="tools-window__time mono-num">{{ dayPartWindow.time }}</span>
         </div>
-        <div class="warrior-ai-title-wrap">
-          <div class="warrior-ai-title-row">
-            <h2 class="warrior-ai-title">Today's habits</h2>
-            <span class="warrior-ai-live-badge">Check-ins</span>
+        <p class="tools-window__advice">{{ dayPartWindow.advice }}</p>
+      </div>
+
+      <div id="warrior-audio-card" class="tools-audio">
+        <div class="tools-audio__head">
+          <div>
+            <h3 id="warrior-audio-title" class="tools-subhead">Today’s audio briefing</h3>
+            <p class="tools-sub">Spoken summary from your checked-in habits.</p>
           </div>
-          <p class="warrior-ai-sub">Kept today, the next habit, and a partner's Kept or Not yet</p>
+          <div class="tools-audio__controls">
+            <select
+              id="warrior-persona-select"
+              v-model="selectedPersonaKey"
+              class="tools-select"
+              aria-label="Voice style"
+              @change="refreshAIBriefing"
+            >
+              <option
+                v-for="(persona, key) in VOICE_PERSONAS"
+                :key="key"
+                :value="key"
+              >
+                {{ persona.badge }} {{ persona.label }}
+              </option>
+            </select>
+            <button
+              id="warrior-audio-regenerate-btn"
+              type="button"
+              class="tools-btn tools-btn--icon"
+              aria-label="Refresh summary"
+              title="Refresh summary"
+              @click="refreshAIBriefing"
+            >
+              <RefreshCw :size="16" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        <div class="tools-player">
+          <div class="tools-player__primary">
+            <button
+              id="warrior-audio-play-btn"
+              type="button"
+              class="tools-btn tools-btn--primary"
+              @click="toggleAudioBriefing"
+            >
+              <Pause v-if="isAudioPlaying && !isAudioPaused" :size="16" aria-hidden="true" />
+              <Play v-else :size="16" aria-hidden="true" />
+              <span>
+                {{ isAudioPlaying && !isAudioPaused ? 'Pause briefing' : isAudioPlaying && isAudioPaused ? 'Resume briefing' : 'Play audio briefing' }}
+              </span>
+            </button>
+            <button
+              v-if="isAudioPlaying"
+              id="warrior-audio-stop-btn"
+              type="button"
+              class="tools-btn tools-btn--icon"
+              aria-label="Stop briefing"
+              title="Stop briefing"
+              @click="stopAudioBriefing"
+            >
+              <VolumeX :size="16" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div class="tools-speeds" role="group" aria-label="Playback speed">
+            <button
+              v-for="spd in [1.0, 1.25, 1.5]"
+              :key="spd"
+              type="button"
+              class="tools-speed-btn"
+              :class="{ 'tools-speed-btn--active': playbackSpeed === spd }"
+              :aria-pressed="playbackSpeed === spd"
+              @click="setSpeed(spd)"
+            >
+              {{ spd }}x
+            </button>
+          </div>
+        </div>
+
+        <div id="warrior-audio-transcript" class="tools-transcript">
+          <div class="tools-transcript__head">
+            <Volume2 :size="15" class="tools-accent-icon" aria-hidden="true" />
+            <strong id="warrior-transcript-headline">{{ summaryBriefing.headline }}</strong>
+          </div>
+          <p id="warrior-transcript-text" class="tools-transcript__body">{{ summaryBriefing.directive }}</p>
+          <p v-if="summaryBriefing.focusName" class="tools-transcript__focus">
+            {{ summaryBriefing.focusKind === 'missed' ? 'Missed earlier' : 'Next up' }}: {{ summaryBriefing.focusName }}
+          </p>
         </div>
       </div>
 
-      <div class="warrior-ai-header__right">
-        <!-- Tab Switcher -->
-        <div class="warrior-ai-tabs" @click.stop>
-          <button
-            id="btn-cockpit-tab-briefing"
-            type="button"
-            class="warrior-ai-tab"
-            :class="{ 'warrior-ai-tab--active': activeIntelligenceTab === 'briefing' }"
-            @click="activeIntelligenceTab = 'briefing'; isExpanded = true"
-          >
-            <Sparkles class="icon-xs" />
-            <span>Briefing</span>
-          </button>
-          <button
-            id="btn-cockpit-tab-biometrics"
-            type="button"
-            class="warrior-ai-tab"
-            :class="{ 'warrior-ai-tab--active': activeIntelligenceTab === 'biometrics' }"
-            @click="activeIntelligenceTab = 'biometrics'; isExpanded = true"
-          >
-            <Droplets class="icon-xs" />
-            <span>Notes</span>
-          </button>
-          <button
-            id="btn-cockpit-tab-partner"
-            type="button"
-            class="warrior-ai-tab"
-            :class="{ 'warrior-ai-tab--active': activeIntelligenceTab === 'partner' }"
-            @click="activeIntelligenceTab = 'partner'; isExpanded = true"
-          >
-            <Heart class="icon-xs" />
-            <span>Partner</span>
-          </button>
-        </div>
-
-        <button
-          id="btn-cockpit-toggle-expand"
-          type="button"
-          class="btn btn--icon-only warrior-ai-expand-btn"
-          @click.stop="isExpanded = !isExpanded"
-          :aria-expanded="isExpanded"
-          aria-label="Toggle today's habits"
-        >
-          <ChevronUp v-if="isExpanded" class="icon-sm" />
-          <ChevronDown v-else class="icon-sm" />
+      <div class="tools-footer-actions">
+        <button type="button" class="tools-btn" @click="copyAIPrompt">
+          <Check v-if="copySuccess" :size="16" aria-hidden="true" />
+          <Copy v-else :size="16" aria-hidden="true" />
+          <span>{{ copySuccess ? 'Prompt copied' : 'Copy coaching prompt' }}</span>
+        </button>
+        <button type="button" class="tools-btn" @click="emit('open-data-backup')">
+          <Download :size="16" aria-hidden="true" />
+          <span>Backup &amp; export data</span>
         </button>
       </div>
     </div>
 
-    <!-- Collapsible Body -->
-    <div v-show="isExpanded" class="warrior-ai-body">
-      <!-- ── TAB 1: TACTICAL BRIEFING & CIRCADIAN ADVISORY ── -->
-      <div v-if="activeIntelligenceTab === 'briefing'" class="warrior-ai-pane">
-        <!-- Live Circadian Phase Pill -->
-        <div id="circadian-phase-card" class="circadian-phase-card">
-          <div class="circadian-phase-left">
-            <component :is="circadianWindow.icon" class="icon-sm icon-focus-gold" />
-            <div class="circadian-phase-text">
-              <span id="circadian-phase-name" class="circadian-phase-name">{{ circadianWindow.title }}</span>
-              <span id="circadian-phase-time" class="circadian-phase-time mono-num">{{ circadianWindow.time }}</span>
-            </div>
-          </div>
-          <div class="circadian-phase-right">
-            <span id="circadian-phase-advice" class="circadian-phase-advice">{{ circadianWindow.advice }}</span>
-          </div>
-        </div>
-
-        <!-- Tactical Audio Briefing Card -->
-        <div id="warrior-audio-card" class="warrior-audio-briefing-card">
-          <div class="warrior-audio-head">
-            <div class="warrior-audio-head-left">
-              <div
-                id="warrior-audio-icon-wrap"
-                class="warrior-audio-icon-wrap"
-                :class="{ 'warrior-audio-icon-wrap--playing': isAudioPlaying && !isAudioPaused }"
-              >
-                <Volume2 v-if="!isAudioPlaying || isAudioPaused" class="icon-sm icon-focus-gold" />
-                <Activity v-else class="icon-sm icon-focus-gold pulse-fast" />
-              </div>
-              <div>
-                <div class="warrior-audio-title-row">
-                  <span id="warrior-audio-title" class="warrior-audio-title">Today's briefing</span>
-                  <span
-                    id="warrior-audio-engine-badge"
-                    class="warrior-audio-engine-badge badge-neural"
-                  >
-                    Your check-ins
-                  </span>
-                </div>
-                <p id="warrior-audio-subtitle" class="warrior-audio-subtitle">
-                  From the habits you have already checked in
-                </p>
-              </div>
-            </div>
-
-            <div class="warrior-audio-head-right">
-              <!-- Voice Persona Selector -->
-              <div class="warrior-persona-select-wrap">
-                <select
-                  id="warrior-persona-select"
-                  v-model="selectedPersonaKey"
-                  class="warrior-persona-select"
-                  aria-label="AI Voice Persona"
-                  @change="refreshAIBriefing"
-                >
-                  <option
-                    v-for="(persona, key) in VOICE_PERSONAS"
-                    :key="key"
-                    :value="key"
-                  >
-                    {{ persona.badge }} {{ persona.label }}
-                  </option>
-                </select>
-              </div>
-
-              <!-- Regenerate button -->
-              <button
-                id="warrior-audio-regenerate-btn"
-                type="button"
-                class="warrior-audio-icon-btn"
-                :disabled="isGeneratingBriefing"
-                title="Regenerate Tactical Audio Briefing"
-                aria-label="Regenerate Tactical Audio Briefing"
-                @click="refreshAIBriefing"
-              >
-                <RefreshCw class="icon-xs" :class="{ 'spin-anim': isGeneratingBriefing }" />
-              </button>
-
-            </div>
+    <div
+      v-else
+      :id="tabGroupId + '-panel-biometrics'"
+      class="tools-pane"
+      role="tabpanel"
+      :aria-labelledby="tabGroupId + '-tab-biometrics'"
+      tabindex="0"
+    >
+      <div class="tools-logs-grid">
+        <div id="card-bio-hydration" class="tools-log-panel">
+          <div class="tools-log-panel__head">
+            <span class="tools-log-panel__title">
+              <Droplets :size="17" class="tools-accent-icon" aria-hidden="true" />
+              <span>Water intake</span>
+            </span>
+            <span class="tools-log-panel__target mono-num">Target 3,000 ml</span>
           </div>
 
-          <!-- Player Controls & Waveform Strip -->
-          <div id="warrior-audio-player-strip" class="warrior-audio-player-strip">
-            <div class="warrior-audio-player-left">
-              <button
-                id="warrior-audio-play-btn"
-                type="button"
-                class="warrior-audio-play-btn"
-                :class="{ 'is-playing': isAudioPlaying && !isAudioPaused }"
-                @click="toggleAudioBriefing"
-              >
-                <component
-                  :is="isAudioPlaying && !isAudioPaused ? Pause : Play"
-                  class="icon-sm"
-                />
-                <span>
-                  {{ isAudioPlaying && !isAudioPaused ? 'Pause Briefing' : isAudioPlaying && isAudioPaused ? 'Resume Briefing' : 'Play Audio Briefing' }}
-                </span>
-              </button>
-
-              <button
-                v-if="isAudioPlaying"
-                id="warrior-audio-stop-btn"
-                type="button"
-                class="warrior-audio-stop-btn"
-                title="Stop Briefing"
-                aria-label="Stop Briefing"
-                @click="stopAudioBriefing"
-              >
-                <VolumeX class="icon-xs" />
-              </button>
-
-              <!-- Waveform Animation -->
-              <div
-                id="warrior-waveform-visualizer"
-                class="warrior-waveform"
-                :class="{ 'is-active': isAudioPlaying && !isAudioPaused }"
-                aria-label="Audio Waveform"
-              >
-                <span class="waveform-bar bar-1"></span>
-                <span class="waveform-bar bar-2"></span>
-                <span class="waveform-bar bar-3"></span>
-                <span class="waveform-bar bar-4"></span>
-                <span class="waveform-bar bar-5"></span>
-                <span class="waveform-bar bar-6"></span>
-                <span class="waveform-bar bar-7"></span>
-              </div>
-            </div>
-
-            <div class="warrior-audio-player-right">
-              <!-- Playback Speed -->
-              <div class="audio-speed-chips">
-                <button
-                  v-for="spd in [1.0, 1.25, 1.5]"
-                  :key="spd"
-                  :id="'btn-audio-speed-' + (spd === 1 ? '1_0' : spd.toString().replace('.', '_'))"
-                  type="button"
-                  class="audio-speed-chip"
-                  :class="{ 'is-active': playbackSpeed === spd }"
-                  @click="setSpeed(spd)"
-                >
-                  {{ spd }}x
-                </button>
-              </div>
-            </div>
+          <div id="hydration-track-bar" class="tools-track" aria-hidden="true">
+            <div
+              v-if="hydrationPercent > 0"
+              id="hydration-fill-bar"
+              class="tools-track__fill"
+              :style="{ width: `${hydrationPercent}%` }"
+            ></div>
           </div>
 
-          <!-- Briefing Transcript & Strategic Insights Excerpt -->
-          <div id="warrior-audio-transcript" class="warrior-audio-transcript">
-            <div class="warrior-audio-transcript-head">
-              <Sparkles class="icon-xs icon-focus-gold" />
-              <span id="warrior-transcript-headline" class="warrior-audio-transcript-headline">
-                {{ currentBriefing?.headline || tacticalBriefing.headline }}
-              </span>
-            </div>
-            <p id="warrior-transcript-text" class="warrior-audio-transcript-text">
-              {{ currentBriefing?.directive || tacticalBriefing.directive }}
-            </p>
-            <div v-if="currentBriefing?.focusName" class="warrior-audio-transcript-meta">
-              <span class="warrior-meta-chip">
-                {{ currentBriefing.focusKind === 'missed' ? 'Missed' : 'Next' }}: {{ currentBriefing.focusName }}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Tactical Battle Plan Headline & Directive -->
-        <div class="warrior-directive-card">
-          <div class="warrior-directive-head">
-            <Compass class="icon-xs icon-focus-gold" />
-            <span class="warrior-directive-headline">{{ tacticalBriefing.headline }}</span>
-          </div>
-          <p class="warrior-directive-body">{{ tacticalBriefing.directive }}</p>
-
-          <!-- Recommended Keystone Habits -->
-          <div v-if="tacticalBriefing.keystoneAnchors.length > 0" class="warrior-keystones-wrap">
-            <span class="warrior-keystones-label">Recommended Keystone Anchors:</span>
-            <div class="warrior-keystones-list">
-              <div
-                v-for="(anchor, idx) in tacticalBriefing.keystoneAnchors"
-                :key="'anchor-' + idx"
-                class="warrior-keystone-item"
-              >
-                <span class="warrior-keystone-num">#{{ idx + 1 }}</span>
-                <span class="warrior-keystone-name">{{ anchor.name }}</span>
-                <span class="warrior-keystone-pts mono-num">+{{ anchor.points }}pt</span>
-                <span class="warrior-keystone-reason">{{ anchor.reason }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Statistical Habit Correlations Strip -->
-        <div class="warrior-correlations-grid">
-          <div
-            v-for="(corr, i) in correlationInsights"
-            :key="'corr-' + i"
-            class="warrior-corr-card"
-          >
-            <div class="warrior-corr-head">
-              <component :is="corr.icon" class="icon-xs icon-focus-gold" />
-              <span class="warrior-corr-metric">{{ corr.metric }}</span>
-            </div>
-            <span class="warrior-corr-highlight">{{ corr.correlation }}</span>
-            <span class="warrior-corr-desc">{{ corr.desc }}</span>
-          </div>
-        </div>
-
-        <!-- Action Tools Bar -->
-        <div class="warrior-ai-footer-actions">
-          <button
-            type="button"
-            class="btn btn--secondary warrior-btn-copy"
-            @click="copyAIPrompt"
-          >
-            <Check v-if="copySuccess" class="icon-xs icon-emerald" />
-            <Copy v-else class="icon-xs" />
-            <span>{{ copySuccess ? 'Prompt Copied!' : 'Copy AI Coaching Prompt' }}</span>
-          </button>
-          <button
-            type="button"
-            class="btn btn--secondary warrior-btn-export"
-            @click="emit('open-data-backup')"
-          >
-            <Download class="icon-xs" />
-            <span>Backup &amp; Export Data</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- ── TAB 2: BIOMETRIC & METABOLIC JOURNALING RAIL ── -->
-      <div v-else-if="activeIntelligenceTab === 'biometrics'" class="warrior-ai-pane">
-        <div id="warrior-bio-grid" class="warrior-bio-grid">
-          <!-- Hydration Tracker -->
-          <div id="card-bio-hydration" class="warrior-bio-card warrior-bio-card--hydration">
-            <div class="warrior-bio-head">
-              <div class="warrior-bio-title-wrap">
-                <Droplets class="icon-sm icon-teal" />
-                <span class="warrior-bio-title">Water</span>
-              </div>
-              <span class="warrior-bio-target mono-num">Target: 3,000ml</span>
-            </div>
-
-            <!-- Fluid Bar -->
-            <div id="hydration-track-bar" class="hydration-track">
-              <div
-                id="hydration-fill-bar"
-                class="hydration-fill"
-                :style="{ width: `${Math.min(100, Math.round((localHydration / 3000) * 100))}%` }"
-              ></div>
-            </div>
-            <div class="hydration-stats-row">
-              <span id="hydration-current-val" class="hydration-current mono-num">{{ localHydration }} ml</span>
-              <span id="hydration-pct-val" class="hydration-pct mono-num">{{ Math.round((localHydration / 3000) * 100) }}% Complete</span>
-            </div>
-
-            <!-- Hydration Quick Tap Buttons -->
-            <div class="hydration-btn-group">
-              <button
-                id="btn-hydration-add-250"
-                type="button"
-                class="btn btn--secondary btn--sm hydration-btn"
-                @click="addHydration(250)"
-              >
-                +250ml (Glass)
-              </button>
-              <button
-                id="btn-hydration-add-500"
-                type="button"
-                class="btn btn--secondary btn--sm hydration-btn"
-                @click="addHydration(500)"
-              >
-                +500ml (Bottle)
-              </button>
-              <button
-                id="btn-hydration-undo"
-                type="button"
-                class="btn btn--secondary btn--sm hydration-btn"
-                :disabled="localHydration <= 0"
-                @click="addHydration(-250)"
-              >
-                Undo
-              </button>
-            </div>
+          <div class="tools-log-stats">
+            <strong id="hydration-current-val" class="mono-num">{{ localHydration }} ml</strong>
+            <span id="hydration-pct-val" class="mono-num">{{ hydrationPercent }}%</span>
           </div>
 
-          <!-- Morning Stiffness & Energy Logger -->
-          <div id="card-bio-stiffness" class="warrior-bio-card warrior-bio-card--stiffness">
-            <div class="warrior-bio-head">
-              <div class="warrior-bio-title-wrap">
-                <Activity class="icon-sm icon-focus-gold" />
-                <span class="warrior-bio-title">Stiffness</span>
-              </div>
-              <span
-                id="badge-bio-stiffness-status"
-                class="warrior-bio-status-badge"
-                :class="localStiffness <= 15 ? 'badge--optimal' : localStiffness <= 35 ? 'badge--mild' : 'badge--elevated'"
-              >
-                {{ localStiffness }} min
-              </span>
-            </div>
-
-            <div class="bio-inputs-row">
-              <div class="bio-field">
-                <label for="input-bio-stiffness" class="bio-label">Stiffness (minutes):</label>
-                <input
-                  id="input-bio-stiffness"
-                  v-model.number="localStiffness"
-                  type="number"
-                  min="0"
-                  max="180"
-                  step="5"
-                  class="bio-input mono-num"
-                  placeholder="e.g. 15"
-                />
-              </div>
-
-              <div class="bio-field">
-                <label for="slider-bio-energy" class="bio-label">Energy Level ({{ localEnergy }}/10):</label>
-                <input
-                  id="slider-bio-energy"
-                  v-model.number="localEnergy"
-                  type="range"
-                  min="1"
-                  max="10"
-                  class="bio-slider"
-                />
-              </div>
-            </div>
-
-            <div class="bio-field bio-field--full">
-              <label for="input-bio-note" class="sr-only">Physical Notes</label>
-              <input
-                id="input-bio-note"
-                v-model="localBioNote"
-                type="text"
-                class="bio-input bio-input--text"
-                placeholder="Physical notes (e.g. cervical mobility smooth, lumbar tight post-drive)"
-              />
-            </div>
-
+          <div class="tools-hydration-actions">
+            <button id="btn-hydration-add-250" type="button" class="tools-btn" @click="addHydration(250)">
+              +250 ml
+            </button>
+            <button id="btn-hydration-add-500" type="button" class="tools-btn" @click="addHydration(500)">
+              +500 ml
+            </button>
             <button
-              id="btn-save-biomarkers"
+              id="btn-hydration-undo"
               type="button"
-              class="btn btn--primary-action btn--sm bio-save-btn"
-              @click="saveBiomarkers"
+              class="tools-btn"
+              :disabled="localHydration <= 0"
+              @click="addHydration(-250)"
             >
-              <Check class="icon-xs" />
-              <span>Save Biomarkers</span>
+              Undo
             </button>
           </div>
         </div>
-      </div>
 
-      <!-- ── TAB 3: SHARED PARTNER COCKPIT ── -->
-      <div v-else class="warrior-ai-pane">
-        <div class="warrior-partner-card">
-          <div class="warrior-partner-head">
-            <div class="warrior-partner-avatar">
-              <span>{{ partnerContext.avatarEmoji }}</span>
-            </div>
-            <div class="warrior-partner-info">
-              <span class="warrior-partner-name">{{ partnerContext.partnerName }}'s Co-Presence</span>
-              <span class="warrior-partner-stage">{{ partnerContext.stage }}</span>
-            </div>
+        <div id="card-bio-stiffness" class="tools-log-panel">
+          <div class="tools-log-panel__head">
+            <span class="tools-log-panel__title">
+              <Activity :size="17" class="tools-accent-icon" aria-hidden="true" />
+              <span>Physical notes</span>
+            </span>
+            <span id="badge-bio-stiffness-status" class="tools-log-panel__target mono-num">
+              {{ localStiffness }} min
+            </span>
           </div>
 
-          <div class="warrior-partner-anchors">
-            <span class="warrior-anchors-title">Shared Protocol Anchors:</span>
-            <div class="warrior-anchors-pills">
-              <span
-                v-for="(anchor, idx) in partnerContext.sharedAnchors"
-                :key="'anchor-pill-' + idx"
-                class="warrior-anchor-chip"
-              >
-                ★ {{ anchor }}
-              </span>
-            </div>
+          <div class="tools-inputs-row">
+            <label class="tools-field" for="input-bio-stiffness">
+              <span>Stiffness (minutes)</span>
+              <input
+                id="input-bio-stiffness"
+                v-model.number="localStiffness"
+                type="number"
+                min="0"
+                max="180"
+                step="5"
+                class="tools-input mono-num"
+              />
+            </label>
+
+            <label class="tools-field" for="slider-bio-energy">
+              <span>Energy ({{ localEnergy }}/10)</span>
+              <input
+                id="slider-bio-energy"
+                v-model.number="localEnergy"
+                type="range"
+                min="1"
+                max="10"
+                class="tools-slider"
+              />
+            </label>
           </div>
-          <p class="warrior-partner-quote">{{ partnerContext.tagline }}</p>
+
+          <label class="tools-field" for="input-bio-note">
+            <span>Note (optional)</span>
+            <input
+              id="input-bio-note"
+              v-model="localBioNote"
+              type="text"
+              class="tools-input"
+              placeholder="e.g. steady walk, mild stiffness after desk work"
+            />
+          </label>
+
+          <button
+            id="btn-save-biomarkers"
+            type="button"
+            class="tools-btn tools-btn--primary tools-save-btn"
+            @click="saveBiomarkers"
+          >
+            <Check :size="16" aria-hidden="true" />
+            <span>Save observations</span>
+          </button>
         </div>
       </div>
     </div>
   </section>
 </template>
+
+<style scoped>
+.tools-card {
+  --tl-surface: var(--page-bg);
+  --tl-card: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
+  --tl-ink: var(--text-primary);
+  --tl-muted: var(--text-secondary);
+  --tl-line: var(--surface-border);
+  --tl-line-strong: color-mix(in srgb, var(--text-primary) 26%, var(--surface-border));
+  --tl-track: color-mix(in srgb, var(--text-primary) 12%, var(--page-bg));
+  --tl-focus: var(--semantic-success);
+  --tl-accent: var(--accent);
+  --tl-accent-hover: color-mix(in srgb, var(--accent) 82%, var(--surface-card));
+  --tl-accent-border: color-mix(in srgb, var(--text-primary) 24%, var(--accent));
+  --tl-hover: color-mix(in srgb, var(--accent) 16%, var(--tl-card));
+  --tl-active: color-mix(in srgb, var(--accent) 28%, var(--tl-card));
+  --tl-font-display: var(--font-display);
+  --tl-font-base: var(--font-base);
+  --tl-radius: 18px;
+  --tl-radius-sm: 12px;
+  display: grid;
+  gap: 1.15rem;
+  margin-top: 0.75rem;
+  padding: clamp(1.1rem, 3vw, 1.5rem);
+  border: 1px solid var(--tl-line);
+  border-radius: var(--tl-radius);
+  background: var(--tl-card);
+  color: var(--tl-ink);
+  font-family: var(--tl-font-base);
+}
+
+.tools-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1rem;
+}
+
+.tools-title {
+  margin: 0;
+  font-family: var(--tl-font-display);
+  font-size: clamp(1.18rem, 2.6vw, 1.4rem);
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  min-width: 0;
+}
+
+.tools-subhead {
+  margin: 0;
+  font-family: var(--tl-font-display);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.tools-sub,
+.tools-window__advice,
+.tools-transcript__body,
+.tools-transcript__focus {
+  margin: 0.25rem 0 0;
+  color: var(--tl-muted);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.tools-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--tl-line);
+  border-radius: 12px;
+  background: var(--tl-surface);
+}
+
+.tools-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--tl-muted);
+  font-family: var(--tl-font-base);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.tools-tab:hover:not(.tools-tab--active) {
+  background: var(--tl-hover);
+  color: var(--tl-ink);
+}
+
+.tools-tab:active {
+  transform: translateY(1px);
+}
+
+.tools-tab--active {
+  background: var(--tl-accent);
+  border-color: var(--tl-accent-border);
+  color: var(--tl-ink);
+  font-weight: 650;
+}
+
+.tools-pane {
+  display: grid;
+  gap: 1rem;
+}
+
+.tools-window,
+.tools-transcript {
+  padding: 0.85rem 1rem;
+  border-radius: var(--tl-radius-sm);
+  background: var(--tl-surface);
+}
+
+.tools-window__title,
+.tools-transcript__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.tools-window__time,
+.tools-log-panel__target {
+  color: var(--tl-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tools-accent-icon {
+  color: var(--tl-focus);
+  flex-shrink: 0;
+}
+
+.tools-audio {
+  display: grid;
+  gap: 0.9rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--tl-line);
+}
+
+.tools-audio__head,
+.tools-player {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.tools-audio__controls,
+.tools-player__primary,
+.tools-speeds,
+.tools-footer-actions,
+.tools-hydration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tools-select,
+.tools-input {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--tl-line);
+  border-radius: var(--tl-radius-sm);
+  background: var(--tl-surface);
+  color: var(--tl-ink);
+  font-family: var(--tl-font-base);
+  font-size: 0.9375rem;
+  transition: border-color 0.15s ease;
+}
+
+.tools-select:hover,
+.tools-input:hover {
+  border-color: var(--tl-line-strong);
+}
+
+.tools-input::placeholder {
+  color: var(--tl-muted);
+  opacity: 0.78;
+}
+
+.tools-btn,
+.tools-speed-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0.5rem 0.95rem;
+  border: 1px solid var(--tl-line);
+  border-radius: 999px;
+  background: var(--tl-surface);
+  color: var(--tl-ink);
+  font-family: var(--tl-font-base);
+  font-size: 0.875rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.tools-btn--icon {
+  min-width: 44px;
+  padding: 0.5rem;
+}
+
+.tools-btn:hover:not(:disabled),
+.tools-speed-btn:hover:not(:disabled) {
+  background: var(--tl-hover);
+  border-color: var(--tl-line-strong);
+}
+
+.tools-btn:active:not(:disabled),
+.tools-speed-btn:active:not(:disabled) {
+  background: var(--tl-active);
+  transform: translateY(1px);
+}
+
+.tools-btn:disabled,
+.tools-speed-btn:disabled {
+  background: var(--tl-surface);
+  border-color: var(--tl-line);
+  color: var(--tl-muted);
+  cursor: not-allowed;
+}
+
+.tools-btn--primary,
+.tools-speed-btn--active {
+  background: var(--tl-accent);
+  border-color: var(--tl-accent-border);
+}
+
+.tools-btn--primary:hover:not(:disabled),
+.tools-speed-btn--active:hover:not(:disabled) {
+  background: var(--tl-accent-hover);
+  border-color: var(--tl-accent-border);
+}
+
+.tools-logs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.tools-log-panel {
+  display: grid;
+  align-content: start;
+  gap: 0.85rem;
+  padding: 1rem;
+  border-radius: var(--tl-radius-sm);
+  background: var(--tl-surface);
+  min-width: 0;
+}
+
+.tools-log-panel__head,
+.tools-log-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.tools-log-panel__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 650;
+  font-size: 0.95rem;
+}
+
+.tools-log-stats {
+  font-size: 0.9rem;
+  color: var(--tl-muted);
+}
+
+.tools-log-stats strong {
+  color: var(--tl-ink);
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tools-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--tl-track);
+  overflow: hidden;
+}
+
+.tools-track__fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tl-focus);
+}
+
+.tools-inputs-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.tools-field {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.tools-slider {
+  width: 100%;
+  min-height: 44px;
+  accent-color: var(--tl-focus);
+  cursor: pointer;
+}
+
+.tools-save-btn {
+  justify-self: start;
+}
+
+.tools-card :is(button, input, select):focus-visible {
+  outline: 2px solid var(--tl-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 680px) {
+  .tools-logs-grid,
+  .tools-inputs-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tools-tabs {
+    width: 100%;
+  }
+
+  .tools-tab {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .tools-footer-actions,
+  .tools-save-btn {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tools-tab,
+  .tools-select,
+  .tools-input,
+  .tools-btn,
+  .tools-speed-btn {
+    transition: none;
+  }
+}
+</style>

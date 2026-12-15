@@ -587,7 +587,7 @@ const handlePlayTacticalBriefingFromSpotlight = () => {
     if (cockpitRef.value && typeof cockpitRef.value.toggleAudioBriefing === 'function') {
       cockpitRef.value.toggleAudioBriefing();
     }
-    const cockpitEl = document.querySelector('.warrior-audio-briefing-card') || document.querySelector('.card--warrior-intelligence');
+    const cockpitEl = document.querySelector('#warrior-audio-card') || document.querySelector('.tools-card');
     if (cockpitEl) {
       cockpitEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
@@ -4889,7 +4889,9 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 .dashboard-flow > #habits,
-.dashboard-flow > #weekly-review { max-width: 52rem; }
+.dashboard-flow > #weekly-review,
+.dashboard-flow > #analytics,
+.dashboard-flow > .calm-advanced { max-width: 52rem; }
 .calm-habits-head {
   align-items: center;
   margin-bottom: 1.1rem;

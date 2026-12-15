@@ -113,3 +113,24 @@ test('SundayReview uses Calm Ivory tokens, daily week strip, and accessible save
   assert.doesNotMatch(review, /transition:\s*all\b/);
   assert.doesNotMatch(dashboard, /Full\/Half\/Floor|18:30 hard stop/);
 });
+
+test('Insights components use Calm Ivory tokens, Mon-Sun grid, and drop fake partner placeholders', () => {
+  const pa = readFileSync(
+    new URL('../../resources/js/Components/Analytics/PerformanceAnalytics.vue', import.meta.url),
+    'utf8',
+  );
+  const hud = readFileSync(
+    new URL('../../resources/js/Components/Intelligence/ZoetiCoachAdherenceHud.vue', import.meta.url),
+    'utf8',
+  );
+  const cockpit = readFileSync(
+    new URL('../../resources/js/Components/Intelligence/WarriorIntelligenceCockpit.vue', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(pa, /pa-calendar__weekdays/);
+  assert.match(pa, /pa-biomarkers/);
+  assert.match(hud, /Sharing with ZoetiCoach/);
+  assert.doesNotMatch(hud, /Streak Velocity|Habit Cloud Ledger|transition:\s*all\b/);
+  assert.doesNotMatch(cockpit, /Shared Protocol Anchors|🤝|warrior-partner-card/);
+});

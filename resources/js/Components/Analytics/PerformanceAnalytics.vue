@@ -1,10 +1,11 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import {
   Calendar,
   Flame,
   Activity,
   FileSpreadsheet,
+  ChevronDown,
 } from 'lucide-vue-next';
 import { callLocalApi } from '@/lib/apiClient';
 import { biomarkerRowsToCsv, downloadCsv } from '@/lib/biomarkerExport';
@@ -14,7 +15,6 @@ const props = defineProps({
   hoveredHeatmapDay: { type: Number, default: null },
   hoveredHeatmapCell: { type: Object, default: null },
   habitStreaks: { type: Array, default: () => [] },
-  // Biomarkers & Recovery Props
   biomarkers: { type: Object, default: () => ({ stiffnessMin: 0, energyRating: 8, note: '' }) },
   hydrationMl: { type: Number, default: 0 },
   monthScope: { type: String, default: () => new Date().toISOString().slice(0, 7) },
@@ -31,44 +31,60 @@ const emit = defineEmits([
   'toast',
 ]);
 
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 const savedBiomarkers = ref([]);
 const biomarkerLoadError = ref(false);
 const selectedDay = ref(null);
+
 const activeDay = computed(() => props.hoveredHeatmapCell
-  || props.heatmapData.find((cell) => cell.day === selectedDay.value && !cell.isFuture));
+  || props.heatmapData.find((cell) => cell.day === selectedDay.value && !cell.isFuture)
+  || null);
+
 const activeStreaks = computed(() => props.habitStreaks.filter((habit) => habit.current > 0).slice(0, 5));
+
 const totals = computed(() => props.heatmapData.reduce((result, cell) => {
   if (!cell.isFuture) {
     result.kept += cell.completed;
     result.scheduled += cell.total;
+    if (cell.completed > 0) result.activeDays += 1;
   }
   return result;
-}, { kept: 0, scheduled: 0 }));
+}, { kept: 0, scheduled: 0, activeDays: 0 }));
+
+const keptRate = computed(() => {
+  if (!totals.value.scheduled) return 0;
+  return Math.round((totals.value.kept / totals.value.scheduled) * 100);
+});
+
+const leadingSpacers = computed(() => {
+  const firstDow = new Date(props.year, props.month - 1, 1).getDay();
+  return (firstDow + 6) % 7;
+});
 
 function describeDay(cell) {
-  if (cell.isFuture) return `Day ${cell.day}, upcoming`;
-  if (!cell.total) return `Day ${cell.day}, nothing scheduled`;
-  return `Day ${cell.day}, ${cell.completed} of ${cell.total} habits kept`;
+  if (!cell) return '';
+  const dowIndex = new Date(props.year, props.month - 1, cell.day).getDay();
+  const weekday = WEEKDAYS[(dowIndex + 6) % 7];
+  const monthName = MONTH_NAMES[(props.month - 1) % 12] || '';
+  const dateLabel = `${weekday}, ${cell.day} ${monthName}`;
+  if (cell.isFuture) return `${dateLabel}, upcoming`;
+  if (!cell.total) return `${dateLabel}, nothing scheduled`;
+  return `${dateLabel}: ${cell.completed} of ${cell.total} habits kept`;
 }
 
 const exportSavedBiomarkers = () => {
   if (biomarkerLoadError.value) {
-    emit('toast', 'Saved biomarkers could not be loaded.');
+    emit('toast', 'Saved observation logs could not be loaded.');
     return;
   }
   const filename = `habuilt_biomarkers_${new Date().toISOString().slice(0, 10)}.csv`;
   downloadCsv(filename, biomarkerRowsToCsv(savedBiomarkers.value));
   emit('toast', savedBiomarkers.value.length
-    ? `Saved biomarkers exported (${savedBiomarkers.value.length} rows)`
-    : 'No saved biomarker rows to export');
+    ? `Saved observation logs exported (${savedBiomarkers.value.length} rows)`
+    : 'No saved observation rows to export');
 };
-
-import { onMounted, onUnmounted } from 'vue';
-import { gsap } from 'gsap';
-import { prefersReducedMotion } from '@/lib/calmMotion';
-
-const analyticsRef = ref(null);
-let gsapCtx = null;
 
 onMounted(async () => {
   const data = await callLocalApi('/api/user-biomarkers', 'GET', null, { returnError: true });
@@ -80,172 +96,627 @@ onMounted(async () => {
       window.dispatchEvent(new CustomEvent('habuilt:read-failed'));
     }
   }
-
-  if (analyticsRef.value && !prefersReducedMotion()) {
-    gsapCtx = gsap.context(() => {
-      gsap.from('.analytics-glass-card', {
-        y: 16,
-        opacity: 0,
-        stagger: 0.07,
-        duration: 0.5,
-        ease: 'power3.out'
-      });
-      gsap.from('.heatmap-card', {
-        y: 14,
-        opacity: 0,
-        duration: 0.45,
-        ease: 'power2.out',
-        delay: 0.15
-      });
-    }, analyticsRef.value);
-  }
-});
-
-onUnmounted(() => {
-  if (gsapCtx) {
-    try { gsapCtx.revert(); } catch {}
-  }
 });
 </script>
 
 <template>
-  <div class="analytics-dashboard calm-tool" ref="analyticsRef">
-    <!-- 31-Day Activity Matrix Heatmap -->
-    <div class="analytics-panel analytics-panel--heatmap">
-      <div class="analytics-panel-head">
-        <div class="analytics-panel-title">
-          <Calendar class="icon-sm icon-panel-gold" />
-          <span>Daily check-ins</span>
+  <div class="pa-root">
+    <section class="pa-card" aria-labelledby="pa-calendar-title">
+      <div class="pa-card__head">
+        <div class="pa-card__title-group">
+          <Calendar :size="18" class="pa-card__icon" aria-hidden="true" />
+          <h2 id="pa-calendar-title">Daily check-ins</h2>
         </div>
-        <div class="analytics-heatmap-legend">
-          <span class="legend-text">None kept</span>
-          <span class="heatmap-legend-box hm-lvl-0"></span>
-          <span class="heatmap-legend-box hm-lvl-1"></span>
-          <span class="heatmap-legend-box hm-lvl-2"></span>
-          <span class="heatmap-legend-box hm-lvl-3"></span>
-          <span class="heatmap-legend-box hm-lvl-4"></span>
-          <span class="legend-text">All kept</span>
+        <div class="pa-legend" aria-hidden="true">
+          <span class="pa-legend__label">Less</span>
+          <span class="pa-legend__swatch pa-lvl-0"></span>
+          <span class="pa-legend__swatch pa-lvl-1"></span>
+          <span class="pa-legend__swatch pa-lvl-2"></span>
+          <span class="pa-legend__swatch pa-lvl-3"></span>
+          <span class="pa-legend__swatch pa-lvl-4"></span>
+          <span class="pa-legend__label">More</span>
         </div>
       </div>
 
-      <p v-if="totals.scheduled" class="check-in-summary">{{ totals.kept }} of {{ totals.scheduled }} scheduled habits kept so far.</p>
-      <p v-else class="check-in-summary">No habits scheduled for elapsed days this month.</p>
-      <div class="analytics-heatmap-grid" role="group" aria-label="Check-ins by day">
-        <button
-          type="button"
-          v-for="cell in heatmapData"
-          :key="'hm-cell-' + cell.day"
-          class="analytics-heatmap-square"
-          :class="[
-            `hm-lvl-${cell.level}`,
-            cell.isToday ? 'analytics-heatmap-square--today' : '',
-            cell.isFuture ? 'analytics-heatmap-square--future' : '',
-            hoveredHeatmapDay === cell.day ? 'analytics-heatmap-square--hovered' : '',
-            !cell.total ? 'heatmap-no-schedule' : '',
-          ]"
-          @mouseenter="emit('update:hoveredHeatmapDay', cell.day)"
-          @mouseleave="emit('update:hoveredHeatmapDay', null)"
-          @focus="emit('update:hoveredHeatmapDay', cell.day)"
-          @blur="emit('update:hoveredHeatmapDay', null)"
-          @click="selectedDay = cell.day"
-          :aria-label="describeDay(cell)"
-          :aria-pressed="selectedDay === cell.day"
-          :aria-current="cell.isToday ? 'date' : undefined"
-          :disabled="cell.isFuture"
-        >
-          <span class="analytics-heatmap-day-num mono-num">{{ cell.day }}</span>
-        </button>
-      </div>
-
-      <!-- Live Hover / Tap Tooltip Details -->
-      <div v-if="activeDay && !activeDay.isFuture" class="analytics-heatmap-detail-card">
-        <span>{{ describeDay(activeDay) }}</span>
-        <button v-if="selectedDay === activeDay.day" type="button" class="analytics-view-day" @click="emit('select-heatmap-day', activeDay.day)">View day</button>
-      </div>
-    </div>
-
-    <!-- 2-Column Row: Top Streaks & Milestones -->
-    <div class="analytics-two-col">
-      <!-- Top Streaks Leaderboard -->
-      <div v-if="activeStreaks.length" class="analytics-panel analytics-panel--streaks">
-        <div class="analytics-panel-head">
-          <div class="analytics-panel-title">
-            <Flame class="icon-sm icon-flame-gold" />
-            <span>Current streaks</span>
-          </div>
+      <dl class="pa-metrics">
+        <div class="pa-metric">
+          <dt>Kept rate</dt>
+          <dd class="mono-num">{{ totals.scheduled ? `${keptRate}%` : '—' }}</dd>
         </div>
-        <div class="analytics-streaks-list">
-          <div
-            v-for="s in activeStreaks"
-            :key="'streak-' + s.id"
-            class="analytics-streak-row"
+        <div class="pa-metric">
+          <dt>Kept</dt>
+          <dd class="mono-num">{{ totals.kept }}</dd>
+        </div>
+        <div class="pa-metric">
+          <dt>Scheduled</dt>
+          <dd class="mono-num">{{ totals.scheduled }}</dd>
+        </div>
+        <div class="pa-metric">
+          <dt>Active days</dt>
+          <dd class="mono-num">{{ totals.activeDays }}</dd>
+        </div>
+      </dl>
+
+      <div class="pa-calendar">
+        <div class="pa-calendar__weekdays" aria-hidden="true">
+          <span v-for="dayName in WEEKDAYS" :key="dayName" class="pa-calendar__weekday">{{ dayName }}</span>
+        </div>
+
+        <div class="pa-calendar__grid" role="group" aria-label="Check-ins by day">
+          <span
+            v-for="spacer in leadingSpacers"
+            :key="'spacer-' + spacer"
+            class="pa-calendar__spacer"
+            aria-hidden="true"
+          ></span>
+          <button
+            v-for="cell in heatmapData"
+            :key="'hm-cell-' + cell.day"
+            type="button"
+            class="pa-day-btn"
+            :class="[
+              `pa-lvl-${cell.level}`,
+              {
+                'pa-day-btn--today': cell.isToday,
+                'pa-day-btn--future': cell.isFuture,
+                'pa-day-btn--unscheduled': !cell.total && !cell.isFuture,
+              },
+            ]"
+            :aria-label="describeDay(cell)"
+            :aria-pressed="selectedDay === cell.day"
+            :aria-current="cell.isToday ? 'date' : undefined"
+            :disabled="cell.isFuture"
+            @mouseenter="emit('update:hoveredHeatmapDay', cell.day)"
+            @mouseleave="emit('update:hoveredHeatmapDay', null)"
+            @focus="emit('update:hoveredHeatmapDay', cell.day)"
+            @blur="emit('update:hoveredHeatmapDay', null)"
+            @click="selectedDay = selectedDay === cell.day ? null : cell.day"
           >
-            <span class="analytics-streak-name">{{ s.name }}</span>
-            <span class="analytics-streak-pill mono-num" :class="{ 'analytics-streak-pill--hot': s.current >= 7 }">
-              {{ s.current }} {{ s.current === 1 ? 'day' : 'days' }}
-            </span>
-          </div>
-        </div>
-      </div>
-
-    </div>
-
-    <div class="card card--clinical-rheumatology mt-6">
-      <div class="clinical-head">
-        <div class="clinical-head__title-wrap">
-          <div class="clinical-head__icon-badge">
-            <Activity class="icon-md icon-emerald" />
-          </div>
-          <div>
-            <div class="clinical-head__pill">Saved biomarkers</div>
-            <h3 class="clinical-head__title">Rows saved for this account</h3>
-            <p class="clinical-head__sub">Only dates you logged. Nothing is filled in for the other days.</p>
-          </div>
-        </div>
-        <div class="clinical-head__actions">
-          <button type="button" class="btn btn--secondary btn-clinical-csv" @click="exportSavedBiomarkers">
-            <FileSpreadsheet class="icon-xs" />
-            <span>Export saved rows</span>
+            <span class="pa-day-btn__num mono-num">{{ cell.day }}</span>
           </button>
         </div>
       </div>
-      <p v-if="biomarkerLoadError" class="clinical-head__sub">Saved biomarkers could not be loaded.</p>
-      <p v-else-if="savedBiomarkers.length === 0" class="clinical-head__sub">No saved biomarker rows yet.</p>
-      <ul v-else class="clinical-kpi-grid">
-        <li v-for="row in savedBiomarkers" :key="row.id || row.log_date" class="clinical-kpi-card">
-          <span class="clinical-kpi-card__label">{{ row.log_date }}</span>
-          <div class="clinical-kpi-card__value mono-num">{{ row.stiffness_minutes ?? 0 }} <span class="clinical-kpi-card__unit">min</span></div>
-          <span class="clinical-kpi-card__subtext">Energy {{ row.energy_level ?? '—' }} · Water {{ row.hydration_ml ?? 0 }} ml</span>
-          <span v-if="row.notes" class="clinical-kpi-card__subtext">{{ row.notes }}</span>
+
+      <div class="pa-detail" aria-live="polite">
+        <template v-if="activeDay && !activeDay.isFuture">
+          <span class="pa-detail__text">{{ describeDay(activeDay) }}</span>
+          <button
+            v-if="selectedDay === activeDay.day"
+            type="button"
+            class="pa-detail__action"
+            @click="emit('select-heatmap-day', activeDay.day)"
+          >
+            Open day
+          </button>
+        </template>
+        <span v-else class="pa-detail__hint">Select a day to see its check-in count or open its list.</span>
+      </div>
+    </section>
+
+    <section v-if="activeStreaks.length" class="pa-card" aria-labelledby="pa-streaks-title">
+      <div class="pa-card__head">
+        <div class="pa-card__title-group">
+          <Flame :size="18" class="pa-card__icon" aria-hidden="true" />
+          <h2 id="pa-streaks-title">Current streaks</h2>
+        </div>
+      </div>
+
+      <ul class="pa-streaks">
+        <li v-for="streak in activeStreaks" :key="'streak-' + streak.id" class="pa-streaks__row">
+          <span class="pa-streaks__name">{{ streak.name }}</span>
+          <span
+            class="pa-streaks__pill mono-num"
+            :class="{ 'pa-streaks__pill--strong': streak.current >= 7 }"
+          >
+            {{ streak.current }} {{ streak.current === 1 ? 'day' : 'days' }}
+          </span>
         </li>
       </ul>
-    </div>
+    </section>
+
+    <details
+      class="pa-card pa-biomarkers"
+      :open="savedBiomarkers.length > 0 || biomarkerLoadError"
+    >
+      <summary class="pa-biomarkers__summary">
+        <span class="pa-card__title-group">
+          <Activity :size="18" class="pa-card__icon" aria-hidden="true" />
+          <span>Saved biomarkers</span>
+        </span>
+        <span class="pa-biomarkers__meta">
+          <span class="pa-biomarkers__count mono-num">
+            {{ savedBiomarkers.length }} {{ savedBiomarkers.length === 1 ? 'row' : 'rows' }}
+          </span>
+          <ChevronDown :size="18" class="pa-biomarkers__chevron" aria-hidden="true" />
+        </span>
+      </summary>
+
+      <div class="pa-biomarkers__body">
+        <div class="pa-biomarkers__bar">
+          <p class="pa-biomarkers__copy">
+            Only dates you saved hydration or stiffness notes. Nothing is filled in for other days.
+          </p>
+          <button type="button" class="pa-export-btn" @click="exportSavedBiomarkers">
+            <FileSpreadsheet :size="16" aria-hidden="true" />
+            <span>Export saved rows</span>
+          </button>
+        </div>
+
+        <p v-if="biomarkerLoadError" class="pa-biomarkers__empty" role="alert">
+          Saved biomarkers could not be loaded.
+        </p>
+        <p v-else-if="savedBiomarkers.length === 0" class="pa-biomarkers__empty">
+          No saved biomarker rows yet.
+        </p>
+        <ul v-else class="pa-biomarkers__list">
+          <li
+            v-for="row in savedBiomarkers"
+            :key="row.id || row.log_date"
+            class="pa-biomarkers__row"
+          >
+            <div class="pa-biomarkers__row-main">
+              <strong class="pa-biomarkers__date mono-num">{{ row.log_date }}</strong>
+              <span class="pa-biomarkers__stats mono-num">
+                Stiffness {{ row.stiffness_minutes ?? 0 }} min, Energy {{ row.energy_level ?? '—' }}/10, Water {{ row.hydration_ml ?? 0 }} ml
+              </span>
+            </div>
+            <p v-if="row.notes" class="pa-biomarkers__note">{{ row.notes }}</p>
+          </li>
+        </ul>
+      </div>
+    </details>
   </div>
 </template>
 
 <style scoped>
-.analytics-dashboard { display: grid; gap: 1rem; }
-.analytics-panel--heatmap { background: #fff; border: 1px solid #dce1d3; border-radius: 16px; box-shadow: none; }
-.analytics-panel--heatmap .analytics-panel-head { flex-wrap: wrap; gap: .5rem 1rem; }
-.check-in-summary { margin: .25rem 0 .9rem; color: #50594b; line-height: 1.5; }
-.analytics-heatmap-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
-.analytics-heatmap-square {
-  display: grid; place-items: center; min-height: 44px; width: 100%; aspect-ratio: auto;
-  border: 1px solid #dae0d1; border-radius: 7px; color: #0c110d; font: inherit; cursor: pointer;
+.pa-root {
+  --pa-surface: var(--page-bg);
+  --pa-card: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
+  --pa-ink: var(--text-primary);
+  --pa-muted: var(--text-secondary);
+  --pa-line: var(--surface-border);
+  --pa-line-strong: color-mix(in srgb, var(--text-primary) 26%, var(--surface-border));
+  --pa-focus: var(--semantic-success);
+  --pa-accent: var(--accent);
+  --pa-accent-border: color-mix(in srgb, var(--text-primary) 24%, var(--accent));
+  --pa-lvl-0-bg: color-mix(in srgb, var(--text-primary) 4%, var(--surface-bg, var(--page-bg)));
+  --pa-lvl-1-bg: color-mix(in srgb, var(--accent) 26%, var(--pa-card));
+  --pa-lvl-2-bg: color-mix(in srgb, var(--accent) 48%, var(--pa-card));
+  --pa-lvl-3-bg: color-mix(in srgb, var(--accent) 72%, var(--pa-card));
+  --pa-lvl-4-bg: color-mix(in srgb, var(--semantic-success) 32%, var(--accent));
+  --pa-hover-bg: color-mix(in srgb, var(--accent) 18%, var(--pa-card));
+  --pa-active-bg: color-mix(in srgb, var(--accent) 32%, var(--pa-card));
+  --pa-font-display: var(--font-display);
+  --pa-font-base: var(--font-base);
+  --pa-radius-card: 18px;
+  --pa-radius-control: 10px;
+  display: grid;
+  gap: 1rem;
+  color: var(--pa-ink);
+  font-family: var(--pa-font-base);
 }
-.hm-lvl-0 { background: #f3f5ef; }
-.hm-lvl-1 { background: #eaf1d8; }
-.hm-lvl-2 { background: #e1ecc0; }
-.hm-lvl-3 { background: #d3e5a0; }
-.hm-lvl-4 { background: #c3db83; }
-.heatmap-legend-box { width: 12px; height: 12px; border: 1px solid #afb99f; }
-.analytics-heatmap-square:disabled { opacity: .58; cursor: default; }
-.analytics-heatmap-square.heatmap-no-schedule { border-style: dashed; background: #fff; }
-.analytics-heatmap-square[aria-pressed='true'] { box-shadow: inset 0 0 0 2px #4c6027; }
-.analytics-heatmap-day-num { color: inherit; font-size: .875rem; }
-.analytics-heatmap-detail-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem 1rem; }
-.analytics-view-day { padding: .45rem .65rem; min-height: 44px; border: 1px solid #c9d1be; border-radius: 8px; background: #fff; color: #0c110d; font: inherit; font-weight: 650; cursor: pointer; }
-.analytics-dashboard button:focus-visible { outline: 2px solid #435a1e; outline-offset: 2px; }
-.mt-6 { margin-top: 1.5rem; }
-@media (max-width: 359px) { .analytics-heatmap-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+.pa-card {
+  padding: clamp(1.1rem, 3vw, 1.5rem);
+  border: 1px solid var(--pa-line);
+  border-radius: var(--pa-radius-card);
+  background: var(--pa-card);
+}
+
+.pa-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+}
+
+.pa-card__title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.pa-card__icon {
+  color: var(--pa-focus);
+  flex-shrink: 0;
+}
+
+.pa-root h2 {
+  margin: 0;
+  font-family: var(--pa-font-display);
+  font-size: clamp(1.2rem, 2.8vw, 1.45rem);
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+.pa-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.pa-legend__label {
+  font-size: 0.78rem;
+  color: var(--pa-muted);
+}
+
+.pa-legend__swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--pa-line);
+}
+
+.pa-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem 1rem;
+  margin: 1rem 0 0;
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--pa-line);
+  border-bottom: 1px solid var(--pa-line);
+}
+
+.pa-metric {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.pa-metric dt {
+  color: var(--pa-muted);
+  font-size: 0.8125rem;
+  font-weight: 550;
+}
+
+.pa-metric dd {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 750;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.pa-calendar {
+  margin-top: 1rem;
+}
+
+.pa-calendar__weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
+  margin-bottom: 0.4rem;
+}
+
+.pa-calendar__weekday {
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--pa-muted);
+}
+
+.pa-calendar__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.pa-calendar__spacer {
+  min-height: 44px;
+}
+
+.pa-day-btn {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  width: 100%;
+  border: 1px solid var(--pa-line);
+  border-radius: var(--pa-radius-control);
+  background: var(--pa-lvl-0-bg);
+  color: var(--pa-ink);
+  font-family: var(--pa-font-base);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+
+.pa-lvl-0 { background: var(--pa-lvl-0-bg); }
+.pa-lvl-1 { background: var(--pa-lvl-1-bg); }
+.pa-lvl-2 { background: var(--pa-lvl-2-bg); }
+.pa-lvl-3 { background: var(--pa-lvl-3-bg); }
+.pa-lvl-4 { background: var(--pa-lvl-4-bg); border-color: var(--pa-accent-border); }
+
+.pa-day-btn--unscheduled {
+  background: var(--pa-card);
+  border-style: dashed;
+}
+
+.pa-day-btn--today {
+  border-width: 2px;
+  border-color: var(--pa-focus);
+  font-weight: 750;
+}
+
+.pa-day-btn[aria-pressed='true'] {
+  outline: 2px solid var(--pa-ink);
+  outline-offset: -2px;
+}
+
+.pa-day-btn:hover:not(:disabled) {
+  border-color: var(--pa-line-strong);
+}
+
+.pa-day-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.pa-day-btn:disabled {
+  background: var(--pa-surface);
+  border-color: var(--pa-line);
+  color: var(--pa-muted);
+  cursor: default;
+}
+
+.pa-day-btn__num {
+  font-variant-numeric: tabular-nums;
+}
+
+.pa-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-top: 0.9rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--pa-radius-control);
+  background: var(--pa-surface);
+  min-height: 44px;
+}
+
+.pa-detail__text {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--pa-ink);
+}
+
+.pa-detail__hint {
+  font-size: 0.875rem;
+  color: var(--pa-muted);
+}
+
+.pa-detail__action,
+.pa-export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0.5rem 0.95rem;
+  border: 1px solid var(--pa-line);
+  border-radius: 999px;
+  background: var(--pa-card);
+  color: var(--pa-ink);
+  font-family: var(--pa-font-base);
+  font-size: 0.875rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.pa-detail__action:hover:not(:disabled),
+.pa-export-btn:hover:not(:disabled) {
+  background: var(--pa-hover-bg);
+  border-color: var(--pa-line-strong);
+}
+
+.pa-detail__action:active:not(:disabled),
+.pa-export-btn:active:not(:disabled) {
+  background: var(--pa-active-bg);
+  transform: translateY(1px);
+}
+
+.pa-detail__action:disabled,
+.pa-export-btn:disabled {
+  background: var(--pa-surface);
+  border-color: var(--pa-line);
+  color: var(--pa-muted);
+  cursor: not-allowed;
+}
+
+.pa-streaks {
+  list-style: none;
+  margin: 0.85rem 0 0;
+  padding: 0;
+}
+
+.pa-streaks__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 44px;
+  padding: 0.45rem 0;
+}
+
+.pa-streaks__row + .pa-streaks__row {
+  border-top: 1px solid var(--pa-line);
+}
+
+.pa-streaks__name {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.pa-streaks__pill {
+  flex-shrink: 0;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--pa-line);
+  background: var(--pa-surface);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.pa-streaks__pill--strong {
+  background: var(--pa-accent);
+  border-color: var(--pa-accent-border);
+}
+
+.pa-biomarkers {
+  padding-top: 0.4rem;
+  padding-bottom: 0.4rem;
+}
+
+.pa-biomarkers[open] {
+  padding-bottom: clamp(1.1rem, 3vw, 1.45rem);
+}
+
+.pa-biomarkers__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 44px;
+  padding: 0.55rem 0;
+  font-weight: 650;
+  font-size: 0.95rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+.pa-biomarkers__summary::-webkit-details-marker {
+  display: none;
+}
+
+.pa-biomarkers__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--pa-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.pa-biomarkers__count {
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--pa-surface);
+  border: 1px solid var(--pa-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.pa-biomarkers__chevron {
+  transition: transform 0.18s ease;
+}
+
+.pa-biomarkers[open] .pa-biomarkers__chevron {
+  transform: rotate(180deg);
+}
+
+.pa-biomarkers__body {
+  margin-top: 0.6rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--pa-line);
+  display: grid;
+  gap: 0.85rem;
+}
+
+.pa-biomarkers__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.pa-biomarkers__copy,
+.pa-biomarkers__empty {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--pa-muted);
+  line-height: 1.45;
+}
+
+.pa-biomarkers__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--pa-line);
+}
+
+.pa-biomarkers__row {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 0;
+}
+
+.pa-biomarkers__row + .pa-biomarkers__row {
+  border-top: 1px solid var(--pa-line);
+}
+
+.pa-biomarkers__row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+}
+
+.pa-biomarkers__date {
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pa-biomarkers__stats {
+  font-size: 0.85rem;
+  color: var(--pa-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pa-biomarkers__note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--pa-ink);
+}
+
+.pa-root :is(button, summary):focus-visible {
+  outline: 2px solid var(--pa-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .pa-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pa-calendar__grid,
+  .pa-calendar__weekdays {
+    gap: 0.25rem;
+  }
+
+  .pa-biomarkers__bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pa-day-btn,
+  .pa-detail__action,
+  .pa-export-btn,
+  .pa-biomarkers__chevron {
+    transition: none;
+  }
+}
 </style>
