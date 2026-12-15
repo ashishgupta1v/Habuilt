@@ -81,7 +81,7 @@ def check_partner_and_account_privacy(origin, secret, observer_token):
     assert request(origin, settings + "/time-zone", observer_token, {"time_zone": "Pacific/Pago_Pago"})[0] == 200
 
     onboarding_token = token_for(str(uuid4()), secret)
-    assert request(origin, settings + "/time-zone", onboarding_token, {"time_zone": "Asia/Calcutta"})[0] == 200
+    assert request(origin, settings + "/time-zone", onboarding_token, {"time_zone": "Asia/Kolkata"})[0] == 200
     status, initial_row = request(origin, settings, onboarding_token)
     assert status == 200 and initial_row["updated_at"] is None, (status, initial_row)
     assert request(origin, settings, onboarding_token, {

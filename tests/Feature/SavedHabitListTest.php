@@ -324,12 +324,12 @@ final class SavedHabitListTest extends TestCase
         $asUser = fn () => $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt($userId));
 
         $asUser()->postJson('/api/user-settings/time-zone', [
-            'time_zone' => 'Asia/Calcutta',
+            'time_zone' => 'Asia/Kolkata',
         ])->assertOk();
 
         $asUser()->getJson('/api/user-settings')
             ->assertOk()
-            ->assertJsonPath('time_zone', 'Asia/Calcutta')
+            ->assertJsonPath('time_zone', 'Asia/Kolkata')
             ->assertJsonPath('updated_at', null);
 
         $asUser()->postJson('/api/user-settings', [
@@ -343,7 +343,7 @@ final class SavedHabitListTest extends TestCase
             'expected_updated_at' => null,
         ])->assertOk();
 
-        $this->assertSame('Asia/Calcutta', DB::table('user_settings')->where('user_id', $userId)->value('time_zone'));
+        $this->assertSame('Asia/Kolkata', DB::table('user_settings')->where('user_id', $userId)->value('time_zone'));
         $this->assertNotNull(DB::table('user_settings')->where('user_id', $userId)->value('updated_at'));
     }
 }
