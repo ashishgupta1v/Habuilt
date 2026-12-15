@@ -4257,17 +4257,21 @@ onBeforeUnmount(() => {
         :class="[shellTab === 'habits' ? 'mobile-tab-section--active' : '']"
         id="habits"
       >
-        <div v-if="!habitsEditing" class="calm-page__head">
+        <div v-if="!habitsEditing" class="calm-page__head calm-habits-head">
           <div>
             <h1>Habits</h1>
             <p>Manage your list and see past check-ins.</p>
           </div>
-          <div class="section-actions-wrap">
-            <button id="habits-btn-add" type="button" class="btn btn--primary-action" @click="openAddHabitModal('morning')">
-              <Plus class="icon-sm" aria-hidden="true" /> <span>Add a habit</span>
-            </button>
+          <div class="section-actions-wrap calm-habits-head__controls">
+            <div class="habits-views" role="group" aria-label="Habits view">
+              <button type="button" :aria-pressed="habitsView === 'list'" @click="habitsView = 'list'">List</button>
+              <button type="button" :aria-pressed="habitsView === 'calendar'" @click="habitsView = 'calendar'">Calendar</button>
+            </div>
             <button v-if="localHabits.length" id="habits-btn-edit" ref="editListButton" type="button" class="btn btn--secondary" @click="startEditingHabits()">
               <Edit3 class="icon-sm" aria-hidden="true" /> <span>Manage list</span>
+            </button>
+            <button id="habits-btn-add" type="button" class="btn btn--primary-action" @click="openAddHabitModal('morning')">
+              <Plus class="icon-sm" aria-hidden="true" /> <span>Add a habit</span>
             </button>
           </div>
         </div>
@@ -4300,11 +4304,6 @@ onBeforeUnmount(() => {
           >
             Exit Zen Mode (Z)
           </button>
-        </div>
-
-        <div v-if="!habitsEditing" class="habits-views" role="group" aria-label="Habits view">
-          <button type="button" :aria-pressed="habitsView === 'list'" @click="habitsView = 'list'">List</button>
-          <button type="button" :aria-pressed="habitsView === 'calendar'" @click="habitsView = 'calendar'">Calendar</button>
         </div>
 
         <div v-if="!habitsEditing && habitsView === 'list'" ref="habitListPanel" role="region" aria-label="Habit list" tabindex="-1">
@@ -4879,22 +4878,32 @@ onBeforeUnmount(() => {
   padding: 0;
   box-shadow: none;
 }
-.dashboard-flow > #habits { max-width: 45rem; }
-.habits-views {
+.dashboard-flow > #habits { max-width: 52rem; }
+.calm-habits-head {
+  align-items: center;
+  margin-bottom: 1.1rem;
+}
+.calm-habits-head__controls {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.habits-views {
+  display: inline-flex;
   width: fit-content;
-  gap: 4px;
-  padding: 3px;
-  margin-bottom: 16px;
+  gap: 3px;
+  padding: 2px;
+  margin-bottom: 0;
   background: #fff;
   border: 1px solid #dce1d3;
   border-radius: 12px;
 }
 .habits-views button {
   min-height: 44px;
-  padding-inline: 16px;
+  padding-inline: 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: inherit;
   font-weight: 650;

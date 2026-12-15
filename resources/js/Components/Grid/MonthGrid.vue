@@ -79,7 +79,7 @@ function moveDayFocus(event, day) {
 </template>
 
 <style scoped>
-.habit-calendar { width: min(100%, 45rem); margin-inline: auto; color: #0c110d; }
+.habit-calendar { width: min(100%, 52rem); margin-inline: auto; color: #0c110d; }
 .habit-calendar__header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-bottom: 12px; text-align: center; }
 .habit-calendar__header h2 { margin: 0; font-size: clamp(1.125rem, 4vw, 1.5rem); overflow-wrap: anywhere; }
 .habit-calendar__header .btn { min-width: 44px; min-height: 44px; margin: 0; padding: 0; }

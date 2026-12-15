@@ -144,6 +144,13 @@ const availableTimeSlots = computed(() => {
       color: defs[key]?.color || '#D4A03E',
     }));
 });
+
+const dayProgressPct = computed(() => {
+  const total = Number(props.timeSlotCounts?.all) || 0;
+  const done = Number(props.timeSlotCompleted?.all) || 0;
+  if (total <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((done / total) * 100)));
+});
 </script>
 
 <template>
@@ -153,70 +160,82 @@ const availableTimeSlots = computed(() => {
     @touchstart="onTouchStart"
     @touchend="onTouchEnd"
   >
-    <!-- ── Apple/Fitflow 7-Day Horizontal Week Strip ── -->
-    <div class="mobile-week-strip" role="group" aria-label="Choose a day">
-      <button
-        v-for="day in weekStripDays"
-        :key="day.dayNum"
-        type="button"
-        class="mobile-week-strip__pill"
-        :class="{
-          'mobile-week-strip__pill--selected': day.isSelected,
-          'mobile-week-strip__pill--today': day.isToday,
-          'mobile-week-strip__pill--future': day.isFuture
-        }"
-        @click="handleSelectWeekDay(day.dayNum)"
-        :aria-pressed="day.isSelected"
-        :aria-current="day.isToday ? 'date' : undefined"
-        :aria-label="day.label"
-      >
-        <span class="mobile-week-strip__dow">{{ day.dowLetter }}</span>
-        <span class="mobile-week-strip__num">{{ day.dayNum }}</span>
-        <span v-if="day.isToday" class="mobile-week-strip__dot"></span>
-      </button>
-    </div>
+    <div class="habits-day-card">
+      <div class="habits-day-card__top">
+        <div class="habits-day-card__nav">
+          <button
+            type="button"
+            class="habits-day-card__arrow"
+            :disabled="mobileDay <= 1"
+            @click="emit('prev-day')"
+            aria-label="Previous Day"
+          >
+            <ChevronLeft class="icon-sm" aria-hidden="true" />
+          </button>
 
-    <!-- Consolidated Day Navigator & Schedule Mode -->
-    <div class="mobile-daily__nav">
-      <button
-        class="mobile-daily__nav-btn"
-        :disabled="mobileDay <= 1"
-        @click="emit('prev-day')"
-        aria-label="Previous Day"
-      >
-        <ChevronLeft class="icon-sm" />
-      </button>
-      <div class="mobile-daily__nav-center">
-        <div class="mobile-daily__nav-title-row">
-          <span class="mobile-daily__nav-label" :class="{ 'mobile-daily__nav-label--today': mobileDayIsToday }">
-            {{ mobileDayLabel }}
-          </span>
-          <span v-if="mobileDayIsToday" class="mobile-daily__today-badge">Today</span>
-          <button v-else class="mobile-daily__today-link" @click="emit('go-today')">
-            Jump to today
+          <div class="habits-day-card__date-wrap">
+            <span class="habits-day-card__date">{{ mobileDayLabel }}</span>
+            <span v-if="mobileDayIsToday" class="habits-day-card__today">Today</span>
+            <button v-else type="button" class="habits-day-card__jump" @click="emit('go-today')">
+              Jump to today
+            </button>
+          </div>
+
+          <button
+            type="button"
+            class="habits-day-card__arrow"
+            :disabled="mobileDay >= monthDays || mobileDayIsFuture"
+            @click="emit('next-day')"
+            aria-label="Next Day"
+          >
+            <ChevronRight class="icon-sm" aria-hidden="true" />
           </button>
         </div>
-        <!-- Compact Inline Schedule Mode Chip -->
+
+        <div class="habits-day-card__meta">
+          <span class="habits-day-card__count mono-num">
+            <strong>{{ timeSlotCompleted.all || 0 }}/{{ timeSlotCounts.all || 0 }}</strong> kept
+          </span>
+          <button
+            type="button"
+            class="habits-day-card__mode"
+            :class="{ 'is-filtered': scheduleFilterMode === 'scheduled' }"
+            @click="emit('toggle-schedule-filter')"
+            :aria-pressed="scheduleFilterMode === 'all'"
+            aria-label="Show all habits"
+          >
+            <span v-if="scheduleFilterMode === 'scheduled'">{{ scheduledHabitsCount }} scheduled</span>
+            <span v-else>All habits ({{ totalMasterHabitsCount }})</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="habits-day-card__meter" aria-hidden="true">
+        <span class="habits-day-card__meter-fill" :style="{ width: dayProgressPct + '%' }"></span>
+      </div>
+
+      <!-- 7-Day Horizontal Week Strip -->
+      <div class="mobile-week-strip habits-day-card__strip" role="group" aria-label="Choose a day">
         <button
+          v-for="day in weekStripDays"
+          :key="day.dayNum"
           type="button"
-          class="mobile-daily__schedule-chip"
-          :class="{ 'mobile-daily__schedule-chip--active': scheduleFilterMode === 'scheduled' }"
-          @click="emit('toggle-schedule-filter')"
-          :aria-pressed="scheduleFilterMode === 'all'"
-          aria-label="Show all habits"
+          class="mobile-week-strip__pill"
+          :class="{
+            'mobile-week-strip__pill--selected': day.isSelected,
+            'mobile-week-strip__pill--today': day.isToday,
+            'mobile-week-strip__pill--future': day.isFuture
+          }"
+          @click="handleSelectWeekDay(day.dayNum)"
+          :aria-pressed="day.isSelected"
+          :aria-current="day.isToday ? 'date' : undefined"
+          :aria-label="day.label"
         >
-          <span v-if="scheduleFilterMode === 'scheduled'">{{ scheduledHabitsCount }} scheduled</span>
-          <span v-else>All habits ({{ totalMasterHabitsCount }})</span>
+          <span class="mobile-week-strip__dow">{{ day.dowLetter }}</span>
+          <span class="mobile-week-strip__num">{{ day.dayNum }}</span>
+          <span v-if="day.isToday" class="mobile-week-strip__dot" aria-hidden="true"></span>
         </button>
       </div>
-      <button
-        class="mobile-daily__nav-btn"
-        :disabled="mobileDay >= monthDays || mobileDayIsFuture"
-        @click="emit('next-day')"
-        aria-label="Next Day"
-      >
-        <ChevronRight class="icon-sm" />
-      </button>
     </div>
 
     <!-- Future Day Interactive Alert Banner -->
@@ -317,26 +336,234 @@ const availableTimeSlots = computed(() => {
 </template>
 
 <style scoped>
-.mobile-daily { display: block; }
-.mobile-daily .mobile-week-strip {
-  border: 1px solid #dce1d3; background: #fff; box-shadow: none; border-radius: 13px;
+.mobile-daily {
+  display: block;
+  max-width: 100%;
+  margin: 0;
 }
-.mobile-daily .mobile-daily__nav { background: transparent; border: 0; box-shadow: none; padding: 0; }
-.mobile-daily .mobile-daily__nav-center { gap: .1rem; }
-.mobile-daily .mobile-week-strip__pill { min-height: 48px; color: #50594b; border-radius: 8px; }
-.mobile-daily .mobile-week-strip__pill--selected { background: #d9f27a; color: #0c110d; box-shadow: none; }
-.mobile-daily .mobile-daily__nav-btn { border-radius: 10px; color: #354427; }
-.mobile-daily .mobile-daily__schedule-chip, .mobile-daily .time-filter-pill {
-  background: #fff; border: 1px solid #dce1d3; color: #354427; min-height: 44px; box-shadow: none;
+
+.habits-day-card {
+  background: #ffffff;
+  border: 1px solid #dce1d3;
+  border-radius: 18px;
+  padding: 12px 14px 10px;
+  margin-bottom: 12px;
 }
-.mobile-daily .time-filter-pill--active { background: #eaf1d8; border-color: #aab98a; color: #0c110d; }
-.mobile-daily .time-filter-bar { flex-wrap: nowrap; overflow-x: auto; }
-.mobile-daily .time-filter-pill { flex: 0 0 auto; }
-.mobile-daily__slot { display: grid; gap: .45rem; }
-.mobile-daily__slot :deep(.mobile-daily__card) { border: 1px solid #dce1d3 !important; box-shadow: none; border-radius: 12px; }
-.mobile-daily__slot :deep(.mobile-daily__card--up-next) { background: #edf2e4; }
-.mobile-daily__slot :deep(.mobile-daily__card-body) { min-width: 0; }
-.mobile-daily__slot :deep(.mobile-daily__card-name) { overflow-wrap: anywhere; }
-.mobile-daily__slot :deep(.habit-card-edit) { min-width: 44px; min-height: 44px; }
-.mobile-daily button:focus-visible, .mobile-daily :deep(button:focus-visible) { outline: 2px solid #435a1e; outline-offset: 2px; }
+
+.habits-day-card__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.habits-day-card__nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.habits-day-card__arrow {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 1px solid #e4e6dc;
+  background: #f7f8f2;
+  color: #0c110d;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.habits-day-card__arrow:hover:not(:disabled) {
+  background: #eaf1d8;
+  border-color: #aab98a;
+}
+
+.habits-day-card__arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.habits-day-card__date-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-inline: 4px;
+}
+
+.habits-day-card__date {
+  font-size: 0.96rem;
+  font-weight: 750;
+  color: #0c110d;
+  letter-spacing: -0.015em;
+}
+
+.habits-day-card__today {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #d9f27a;
+  color: #0c110d;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.habits-day-card__jump {
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: #354427;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.habits-day-card__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.habits-day-card__count {
+  font-size: 0.84rem;
+  color: #50594b;
+}
+
+.habits-day-card__count strong {
+  color: #0c110d;
+  font-weight: 750;
+}
+
+.habits-day-card__mode {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #dce1d3;
+  background: #f7f8f2;
+  color: #354427;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.habits-day-card__mode:hover {
+  border-color: #0c110d;
+  background: #ffffff;
+}
+
+.habits-day-card__meter {
+  height: 4px;
+  border-radius: 999px;
+  background: #eef1e6;
+  overflow: hidden;
+  margin: 10px 0 8px;
+}
+
+.habits-day-card__meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #9ec23e;
+  transition: width 0.25s ease-out;
+}
+
+.mobile-daily .habits-day-card__strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 0 0;
+  margin: 0;
+}
+
+.mobile-daily .mobile-week-strip__pill {
+  min-height: 46px;
+  padding: 5px 2px;
+  color: #50594b;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+
+.mobile-daily .mobile-week-strip__pill:hover:not(.mobile-week-strip__pill--selected) {
+  background: #f7f8f2;
+  color: #0c110d;
+}
+
+.mobile-daily .mobile-week-strip__pill--selected {
+  background: #d9f27a !important;
+  color: #0c110d !important;
+  border-color: #88a43b;
+  box-shadow: none !important;
+  transform: none;
+}
+
+.mobile-daily .mobile-week-strip__pill--selected .mobile-week-strip__dow,
+.mobile-daily .mobile-week-strip__pill--selected .mobile-week-strip__num {
+  color: #0c110d;
+}
+
+.mobile-daily .mobile-week-strip__dot {
+  background: #435a1e;
+}
+
+.mobile-daily .time-filter-bar {
+  position: static;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  background: transparent !important;
+  padding: 2px 0 6px;
+  margin: 0 0 8px;
+}
+
+.mobile-daily .time-filter-pill {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 14px;
+  background: #ffffff;
+  border: 1px solid #dce1d3;
+  color: #354427;
+  box-shadow: none;
+}
+
+.mobile-daily .time-filter-pill--active {
+  background: #eaf1d8 !important;
+  border-color: #7c973e !important;
+  color: #0c110d !important;
+}
+
+.mobile-daily__slot {
+  display: grid;
+  gap: 6px;
+}
+
+.mobile-daily button:focus-visible,
+.mobile-daily :deep(button:focus-visible) {
+  outline: 2px solid #435a1e;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .habits-day-card__meter-fill {
+    transition: none;
+  }
+}
 </style>

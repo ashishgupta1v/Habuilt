@@ -64,3 +64,22 @@ test('ProtocolWizardModal uses calm theme dialog structure without raw Tailwind 
   assert.doesNotMatch(wizard, /\b(?:bg-\[|grid-cols-|space-y-|text-gold|bg-gold)\b/);
   assert.doesNotMatch(dashboard, /habuilt_onboarded_/);
 });
+
+test('Habits list unifies day card chrome and matching row action targets', () => {
+  const checklist = readFileSync(
+    new URL('../../resources/js/Components/Checklist/TodayChecklist.vue', import.meta.url),
+    'utf8',
+  );
+  const card = readFileSync(
+    new URL('../../resources/js/Components/Checklist/HabitCard.vue', import.meta.url),
+    'utf8',
+  );
+  const dashboard = readFileSync(new URL('../../resources/js/Pages/Dashboard.vue', import.meta.url), 'utf8');
+
+  assert.match(dashboard, /calm-habits-head__controls[\s\S]*habits-views/);
+  assert.match(checklist, /habits-day-card/);
+  assert.match(checklist, /habits-day-card__meter/);
+  assert.doesNotMatch(checklist, /mobile-daily__nav/);
+  assert.match(card, /habit-meta-pill/);
+  assert.match(card, /width:\s*44px\s*!important;\s*height:\s*44px\s*!important;/);
+});

@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import {
   Check,
   Clock,
@@ -154,6 +154,23 @@ const handleCardClick = () => {
   if (isHorizontalDrag || Math.abs(swipeOffset.value) > 10) return;
   handleCheckToggle();
 };
+
+const parsedHabitLabel = computed(() => {
+  const raw = String(props.habit?.name || '').trim();
+  const match = raw.match(/^(\d{1,2}:\d{2})\s+(.+)$/);
+  if (!match) {
+    return { time: '', title: raw };
+  }
+  return { time: match[1], title: match[2] };
+});
+
+const upNextLabel = computed(() => {
+  const badge = props.upNextInfo?.badgeText || 'Up next';
+  if (parsedHabitLabel.value.time && badge.includes(parsedHabitLabel.value.time)) {
+    return 'Next';
+  }
+  return badge;
+});
 </script>
 
 <template>
@@ -209,24 +226,20 @@ const handleCardClick = () => {
 
       <!-- Habit Body Info -->
       <div class="mobile-daily__card-body">
-        <span class="mobile-daily__card-name">{{ habit.name }}</span>
-        <span class="mobile-daily__card-meta">
-          <span v-if="mobileDayIsToday && isUpNext && !isDone" class="mobile-daily__up-next-badge">
-            <Clock class="icon-xs" aria-hidden="true" /> {{ upNextInfo?.badgeText || 'Up next' }}
+        <div class="habit-row__headline">
+          <span v-if="parsedHabitLabel.time" class="habit-row__time mono-num">{{ parsedHabitLabel.time }}</span>
+          <span class="mobile-daily__card-name">{{ parsedHabitLabel.title }}</span>
+        </div>
+        <span
+          v-if="(mobileDayIsToday && isUpNext && !isDone) || (habit.scheduleLabel && scheduleFilterMode === 'all')"
+          class="mobile-daily__card-meta"
+        >
+          <span v-if="mobileDayIsToday && isUpNext && !isDone" class="habit-row__next">
+            <Clock class="icon-xs" aria-hidden="true" /> {{ upNextLabel }}
           </span>
           <span v-if="habit.scheduleLabel && scheduleFilterMode === 'all'" class="habit-schedule-badge">
             {{ habit.scheduleLabel }}
           </span>
-          <button
-            type="button"
-            class="tier-badge tier-badge--inline"
-            :class="tierColorClass(tier)"
-            @click.stop="emit('toggle-tier-detail')"
-            :aria-expanded="tierDetailExpanded"
-            aria-label="Habit scoring options"
-          >
-            T{{ tier }}
-          </button>
         </span>
 
         <!-- Tier Detail Expandable Selector -->
@@ -254,9 +267,19 @@ const handleCardClick = () => {
 
       <!-- Right Meta: Points & Isolated Action Buttons -->
       <div class="mobile-daily__card-right" @click.stop>
-        <span class="mobile-daily__card-pts mono-num">
-          +{{ habit.points }}<small>pt{{ habit.points !== 1 ? 's' : '' }}</small>
-        </span>
+        <button
+          type="button"
+          class="habit-meta-pill mono-num"
+          :class="{ 'is-custom-tier': tier > 1, 'is-open': tierDetailExpanded }"
+          :aria-expanded="tierDetailExpanded"
+          :aria-label="`Habit scoring options for ${habit.name}: +${habit.points} pt, Tier ${tier}`"
+          title="Change tier & points"
+          @click.stop="emit('toggle-tier-detail')"
+        >
+          <span>+{{ habit.points }} pt{{ habit.points !== 1 ? 's' : '' }}</span>
+          <span class="habit-meta-pill__sep" aria-hidden="true">·</span>
+          <span>T{{ tier }}</span>
+        </button>
 
         <button
           type="button"
@@ -281,9 +304,9 @@ const handleCardClick = () => {
           :title="habit.hint ? 'View instructions & daily note' : 'Habit options & notes'"
           :aria-label="'Instructions and notes for ' + habit.name"
         >
-          <Info v-if="habit.hint && !noteValue" class="icon-xs habit-note-btn__icon" />
-          <FileText v-else-if="noteValue" class="icon-xs habit-note-btn__icon" />
-          <MoreVertical v-else class="icon-xs habit-note-btn__icon" />
+          <Info v-if="habit.hint && !noteValue" class="icon-sm habit-note-btn__icon" />
+          <FileText v-else-if="noteValue" class="icon-sm habit-note-btn__icon" />
+          <MoreVertical v-else class="icon-sm habit-note-btn__icon" />
         </button>
       </div>
     </div>
@@ -301,3 +324,263 @@ const handleCardClick = () => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.habit-card-wrapper {
+  border-radius: 14px;
+}
+
+.mobile-daily__card {
+  display: flex !important;
+  align-items: flex-start !important;
+  gap: 10px !important;
+  padding: 6px 10px 6px 8px !important;
+  min-height: 56px;
+  margin-bottom: 0 !important;
+  border: 1px solid #dce1d3 !important;
+  border-radius: 14px !important;
+  background: #ffffff !important;
+  box-shadow: none !important;
+  transition: background-color 0.16s ease, border-color 0.16s ease !important;
+}
+
+.mobile-daily__card:hover {
+  transform: none !important;
+  border-color: #aeb8a0 !important;
+  box-shadow: none !important;
+}
+
+.mobile-daily__card--done {
+  background: #f5faea !important;
+  border-color: #c5d98a !important;
+}
+
+.mobile-daily__card--done .mobile-daily__card-name {
+  color: #5a6554 !important;
+  text-decoration: line-through;
+  text-decoration-color: #9bb556;
+}
+
+.mobile-daily__card--up-next {
+  background: #f5f8ed !important;
+  border-color: #b7cb7b !important;
+  border-left: 3px solid #6b8e23 !important;
+  animation: none !important;
+  box-shadow: none !important;
+}
+
+.mobile-daily__card-check-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  padding: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.mobile-daily__card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 11px;
+  padding-bottom: 10px;
+}
+
+.habit-row__headline {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.habit-row__time {
+  flex: 0 0 3.1rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #5c6756;
+  letter-spacing: 0.01em;
+}
+
+.mobile-daily__card-name {
+  font-size: 0.9rem !important;
+  font-weight: 600 !important;
+  color: #0c110d !important;
+  line-height: 1.35 !important;
+  letter-spacing: -0.01em !important;
+  overflow-wrap: anywhere;
+}
+
+.mobile-daily__card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.habit-row__next {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #e5efd0;
+  color: #2f4219;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.mobile-daily__card-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.habit-meta-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 9px;
+  margin-right: 2px;
+  border-radius: 999px;
+  border: 1px solid #e4e6dc;
+  background: #f7f8f2;
+  color: #3a4338;
+  font-size: 0.75rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.habit-meta-pill::after {
+  content: '';
+  position: absolute;
+  inset: -6px 0;
+}
+
+.habit-meta-pill:hover,
+.habit-meta-pill.is-open {
+  background: #eaf1d8;
+  border-color: #88a43b;
+  color: #0c110d;
+}
+
+.habit-meta-pill.is-custom-tier {
+  background: #eef4df;
+  border-color: #b7cb7b;
+  color: #2f4219;
+}
+
+.habit-meta-pill__sep {
+  opacity: 0.45;
+}
+
+.habit-action-btn {
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px !important;
+  min-height: 44px !important;
+  padding: 0 !important;
+  border: 1px solid transparent !important;
+  border-radius: 10px !important;
+  background: transparent !important;
+  color: #50594b !important;
+  box-shadow: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer;
+  flex-shrink: 0;
+  transform: none !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
+}
+
+.habit-action-btn:hover {
+  background: #f2f4ec !important;
+  border-color: #dce1d3 !important;
+  color: #0c110d !important;
+  transform: none !important;
+}
+
+.habit-note-btn--has {
+  background: #eef4df !important;
+  border-color: #c5d98a !important;
+  color: #2f4219 !important;
+  box-shadow: none !important;
+}
+
+.habit-note-btn--open {
+  background: #d9f27a !important;
+  border-color: #88a43b !important;
+  color: #0c110d !important;
+  box-shadow: none !important;
+}
+
+.tier-detail-expand {
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background: #f7f8f2;
+  border: 1px solid #e4e6dc;
+}
+
+.habit-note-input {
+  margin-top: 6px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1px solid #dce1d3;
+  border-radius: 12px;
+}
+
+.habit-note-input :deep(.habit-note-guidance) {
+  background: #f7f8f2;
+  border-color: #e4e6dc;
+  color: #3a4338;
+}
+
+@media (max-width: 639px) {
+  .mobile-daily__card {
+    align-items: flex-start !important;
+    flex-wrap: wrap;
+    padding: 8px 8px 8px 6px !important;
+  }
+
+  .mobile-daily__card-body {
+    flex: 1 1 calc(100% - 56px);
+    padding-top: 6px;
+  }
+
+  .habit-row__headline {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .habit-row__time {
+    flex: none;
+    font-size: 0.72rem;
+  }
+
+  .mobile-daily__card-right {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 2px;
+  }
+
+  .habit-meta-pill {
+    margin-right: auto;
+    margin-left: 44px;
+  }
+}
+</style>
