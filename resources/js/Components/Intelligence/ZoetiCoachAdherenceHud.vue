@@ -1445,4 +1445,21 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
+
+.w-3 { width: 12px; }
+.h-3 { height: 12px; }
+.w-3\.5 { width: 14px; }
+.h-3\.5 { height: 14px; }
+.w-4 { width: 16px; }
+.h-4 { height: 16px; }
+.w-5 { width: 20px; }
+.h-5 { height: 20px; }
+.flex-shrink-0 { flex-shrink: 0; }
+.inline { display: inline-block; vertical-align: -0.15em; }
+.mr-1 { margin-right: 0.25rem; }
+.text-amber-300 { color: #b45309; }
+.text-amber-400 { color: #d97706; }
+.text-emerald-400 { color: #2F6B3A; }
+.text-sky-400 { color: #0369a1; }
+.text-slate-400 { color: #64748b; }
 </style>

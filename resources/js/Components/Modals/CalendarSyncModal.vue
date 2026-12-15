@@ -339,7 +339,7 @@ const copyEventDetails = async (evt) => {
       <!-- Modal Footer -->
       <div class="modal-footer">
         <div class="calendar-sync-tips">
-          <Sparkles class="icon-xs icon-amber flex-shrink-0" />
+          <Sparkles class="icon-xs icon-amber" />
           <span>
             <strong>Pro Tip:</strong> Importing the <code>.ics</code> automatically sets 10-minute pre-focus alarms to get your hydration & notes ready.
           </span>
@@ -356,3 +356,9 @@ const copyEventDetails = async (evt) => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.icon-amber {
+  color: #d97706;
+}
+</style>

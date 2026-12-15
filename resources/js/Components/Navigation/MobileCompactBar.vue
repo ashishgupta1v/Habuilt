@@ -745,6 +745,10 @@ const autoProtocolBadge = computed(() => {
   background: rgba(0, 0, 0, 0.04);
 }
 
+.text-rose-400 { color: #e11d48; }
+.text-amber-400 { color: #d97706; }
+.text-slate-400 { color: #64748b; }
+
 /* Animations */
 .hud-slide-enter-active,
 .hud-slide-leave-active {

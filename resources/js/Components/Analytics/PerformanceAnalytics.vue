@@ -246,5 +246,6 @@ onUnmounted(() => {
 .analytics-heatmap-detail-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem 1rem; }
 .analytics-view-day { padding: .45rem .65rem; min-height: 44px; border: 1px solid #c9d1be; border-radius: 8px; background: #fff; color: #0c110d; font: inherit; font-weight: 650; cursor: pointer; }
 .analytics-dashboard button:focus-visible { outline: 2px solid #435a1e; outline-offset: 2px; }
+.mt-6 { margin-top: 1.5rem; }
 @media (max-width: 359px) { .analytics-heatmap-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 </style>

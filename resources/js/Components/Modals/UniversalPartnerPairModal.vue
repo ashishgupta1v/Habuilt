@@ -357,3 +357,14 @@ const handleDisconnect = async () => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.text-rose-500 { color: #e11d48; }
+.fill-rose-100 { fill: #ffe4e6; }
+.fill-current { fill: currentColor; }
+.animate-spin { animation: partner-spin 1s linear infinite; }
+@keyframes partner-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+</style>

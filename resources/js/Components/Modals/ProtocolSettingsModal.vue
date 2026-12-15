@@ -3507,9 +3507,53 @@ const handlePurgeTelemetryBuffer = () => {
 .proto-settings-body .leading-relaxed { line-height: 1.45; }
 .proto-settings-body .shrink-0 { flex-shrink: 0; }
 .proto-settings-body .max-h-36 { max-height: 9rem; }
+.proto-settings-body .max-h-\[70vh\] { max-height: 70vh; }
 .proto-settings-body .overflow-y-auto { overflow-y: auto; }
 .proto-settings-body .block { display: block; }
 .proto-settings-body .w-full { width: 100%; }
+.proto-settings-body .max-w-lg { max-width: 32rem; }
+.proto-settings-body .max-w-md { max-width: 28rem; }
+.proto-settings-body .max-w-none { max-width: none; }
+.proto-settings-body .grid-cols-1 { grid-template-columns: minmax(0, 1fr); }
+.proto-settings-body .grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.proto-settings-body .space-y-3 > * + * { margin-top: 0.75rem; }
+.proto-settings-body .mt-0\.5 { margin-top: 0.125rem; }
+.proto-settings-body .mt-2\.5 { margin-top: 0.625rem; }
+.proto-settings-body .mt-3 { margin-top: 0.75rem; }
+.proto-settings-body .mt-auto { margin-top: auto; }
+.proto-settings-body .mb-0\.5 { margin-bottom: 0.125rem; }
+.proto-settings-body .mb-3 { margin-bottom: 0.75rem; }
+.proto-settings-body .mr-2 { margin-right: 0.5rem; }
+.proto-settings-body .pt-2 { padding-top: 0.5rem; }
+.proto-settings-body .pt-3 { padding-top: 0.75rem; }
+.proto-settings-body .pb-3 { padding-bottom: 0.75rem; }
+.proto-settings-body .pr-1 { padding-right: 0.25rem; }
+.proto-settings-body .px-1 { padding-left: 0.25rem; padding-right: 0.25rem; }
+.proto-settings-body .py-0\.5 { padding-top: 0.125rem; padding-bottom: 0.125rem; }
+.proto-settings-body .p-3\.5 { padding: 0.875rem; }
+.proto-settings-body .border-b { border-bottom-width: 1px; border-bottom-style: solid; }
+.proto-settings-body .border-slate-200 { border-color: #e4e6dc; }
+.proto-settings-body .last\:border-0:last-child { border-bottom-width: 0; border-width: 0; }
+.proto-settings-body .text-xs { font-size: 0.75rem; line-height: 1.4; }
+.proto-settings-body .text-\[10px\] { font-size: 10px; line-height: 1.35; }
+.proto-settings-body .text-\[9px\] { font-size: 9px; line-height: 1.2; }
+.proto-settings-body .font-black { font-weight: 800; }
+.proto-settings-body .font-mono { font-family: var(--font-mono, monospace); }
+.proto-settings-body .leading-tight { line-height: 1.25; }
+.proto-settings-body .tracking-wider { letter-spacing: 0.05em; }
+.proto-settings-body .uppercase { text-transform: uppercase; }
+.proto-settings-body .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proto-settings-body .text-sky-400 { color: #0369a1; }
+.proto-settings-body .animate-fadeIn { animation: proto-fade-in 0.16s ease-out; }
+.proto-settings-body .animate-spin { animation: proto-spin 1s linear infinite; }
+@keyframes proto-fade-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes proto-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
 @media (max-width: 767px) {
   .proto-settings-body .grid-cols-2,
   .proto-settings-body .grid-cols-4 { grid-template-columns: 1fr; }
@@ -3517,6 +3561,10 @@ const handlePurgeTelemetryBuffer = () => {
     grid-template-columns: repeat(4, minmax(44px, 1fr));
     max-height: 180px;
   }
+}
+@media (min-width: 640px) {
+  .proto-settings-body .sm\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .proto-settings-body .sm\:grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 .proto-body { color: #243026; font-size: 0.875rem; line-height: 1.45; }

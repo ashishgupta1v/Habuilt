@@ -1010,16 +1010,7 @@ onMounted(async () => {
     }
   }
 
-  // If first-time user / guest, trigger onboarding wizard
-  if (!localHabits.value || localHabits.value.length === 0) {
-    const onboarded = localStorage.getItem(`habuilt_onboarded_${effectiveUserId.value}`);
-    if (!onboarded) {
-      setTimeout(() => {
-        isProtocolWizardOpen.value = true;
-        localStorage.setItem(`habuilt_onboarded_${effectiveUserId.value}`, 'true');
-      }, 1000);
-    }
-  }
+  // Empty lists stay visible in TodayChecklist with Browse routines / Restore starter habits controls.
 
   // Global event listener for opening Protocol & Routine Settings modal
   window.addEventListener('habuilt:open-protocol-settings', handleOpenProtocolSettingsEvent);

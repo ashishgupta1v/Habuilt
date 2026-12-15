@@ -778,4 +778,27 @@ onBeforeUnmount(() => {
     padding: 6px 8px;
   }
 }
+
+.flex { display: flex; }
+.items-center { align-items: center; }
+.gap-1 { gap: 0.25rem; }
+.ml-auto { margin-left: auto; }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-1\.5 { width: 6px; }
+.h-1\.5 { height: 6px; }
+.rounded-full { border-radius: 9999px; }
+.bg-emerald-400 { background-color: #10b981; }
+.animate-pulse { animation: hero-pulse-dot 1.8s ease-in-out infinite; }
+.text-emerald-400 { color: #15803d; }
+.text-orange-400 { color: #ea580c; }
+.text-amber-400 { color: #d97706; }
+.text-rose-400 { color: #e11d48; }
+.text-rose-500 { color: #e11d48; }
+.text-rose-600 { color: #be123c; }
+.text-slate-400 { color: #64748b; }
+
+@keyframes hero-pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
 </style>

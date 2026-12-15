@@ -21,6 +21,7 @@ test('restyled surfaces drop teal and navy', () => {
     '../../resources/js/Components/Legal/CookieConsentBanner.vue',
     '../../resources/js/Components/Modals/AppInstallModal.vue',
     '../../resources/js/Components/Modals/ProtocolSettingsModal.vue',
+    '../../resources/js/Components/Modals/ProtocolWizardModal.vue',
     '../../resources/js/Components/Modals/HabitFormModal.vue',
     '../../resources/js/Components/Focus/DeepWorkStation.vue',
     '../../resources/js/Components/Intelligence/ZoetiCoachAdherenceHud.vue',
@@ -45,4 +46,21 @@ test('restyled surfaces drop teal and navy', () => {
   assert.ok(pill, 'offline pill exists');
   assert.match(pill[0], /bottom:/);
   assert.doesNotMatch(pill[0], /top:\s*calc/);
+});
+
+test('ProtocolWizardModal uses calm theme dialog structure without raw Tailwind classes or auto-popup', () => {
+  const wizard = readFileSync(
+    new URL('../../resources/js/Components/Modals/ProtocolWizardModal.vue', import.meta.url),
+    'utf8',
+  );
+  const dashboard = readFileSync(new URL('../../resources/js/Pages/Dashboard.vue', import.meta.url), 'utf8');
+
+  assert.match(wizard, /role="dialog"/);
+  assert.match(wizard, /aria-modal="true"/);
+  assert.match(wizard, /useDialogFocus/);
+  assert.match(wizard, /\.calm-wizard__head\b/);
+  assert.match(wizard, /\.calm-wizard__body\b/);
+  assert.match(wizard, /\.calm-wizard__foot\b/);
+  assert.doesNotMatch(wizard, /\b(?:bg-\[|grid-cols-|space-y-|text-gold|bg-gold)\b/);
+  assert.doesNotMatch(dashboard, /habuilt_onboarded_/);
 });
