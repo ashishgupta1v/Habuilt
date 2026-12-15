@@ -12,7 +12,6 @@ import {
   RotateCcw,
   Briefcase,
   Heart,
-  Crown,
   Activity,
   Layers,
   Save,
@@ -26,15 +25,11 @@ import {
   Compass,
   Sun,
   Moon,
-  Lock,
-  Unlock,
-  KeyRound,
-  Smartphone,
   Navigation,
   Tag,
+  ArrowLeft,
   ArrowUp,
   ArrowDown,
-  GripVertical,
   Dumbbell,
   Apple,
   Bed,
@@ -49,9 +44,10 @@ import {
   Download,
   Upload,
   Share2,
-  FileText,
   AlertTriangle,
   Bug,
+  Crown,
+  ChevronDown,
 } from 'lucide-vue-next';
 import { callLocalApi, purgeUserAccount } from '@/lib/apiClient';
 import { clearBrowserSession } from '@/lib/browserSession';
@@ -66,7 +62,6 @@ import {
 import { PROTOCOL_ARCHETYPES, useDynamicProtocols } from '@/Composables/useDynamicProtocols';
 import {
   useCategoryTaxonomy,
-  DEFAULT_CATEGORIES,
   CATEGORY_ICON_OPTIONS,
   COLOR_PALETTE_PRESETS,
 } from '@/Composables/useCategoryTaxonomy';
@@ -116,45 +111,79 @@ const emit = defineEmits([
   'toggle-notifications',
 ]);
 
-const activeTab = ref('reminders');
-const advancedTab = ref('scoring');
-const showingAdvanced = computed(() => activeTab.value === 'advanced');
-const currentSection = computed(() => showingAdvanced.value ? advancedTab.value : activeTab.value);
-const settingsSections = [
-  { id: 'reminders', label: 'Reminders', icon: Bell },
-  { id: 'audio', label: 'Sound', icon: Volume2 },
-  { id: 'security', label: 'Account', icon: Shield },
-  { id: 'advanced', label: 'Advanced', icon: Sliders },
+const activeSection = ref('reminders');
+
+const navGroups = [
+  {
+    id: 'prefs',
+    label: 'Preferences',
+    items: [
+      { id: 'reminders', label: 'Reminders', icon: Bell },
+      { id: 'audio', label: 'Sound', icon: Volume2 },
+      { id: 'scoring', label: 'Daily goals', icon: Trophy },
+      { id: 'schedule', label: 'Schedule & daylight', icon: Clock },
+    ],
+  },
+  {
+    id: 'lists',
+    label: 'Lists & account',
+    items: [
+      { id: 'presets', label: 'Starter routines', icon: Layers },
+      { id: 'taxonomy', label: 'Categories & order', icon: Tag },
+      { id: 'security', label: 'Account', icon: Shield },
+    ],
+  },
 ];
-const advancedSections = [
-  { id: 'scoring', label: 'Tiers', icon: Trophy },
-  { id: 'slots', label: 'Times', icon: Clock },
-  { id: 'solar', label: 'Solar timing', icon: Sun },
-  { id: 'presets', label: 'Lists', icon: Layers },
-  { id: 'taxonomy', label: 'Categories & Order', icon: Tag },
-];
+
+const allNavItems = navGroups.flatMap((g) => g.items);
+
+const sectionMeta = {
+  reminders: { title: 'Reminders', subtitle: 'Choose whether this device notifies you when a scheduled habit starts.' },
+  audio: { title: 'Sound', subtitle: 'Adjust optional chime feedback when marking habits kept.' },
+  scoring: { title: 'Daily goals', subtitle: 'Set daily point milestones that shape your baseline and steady-day progress.' },
+  schedule: { title: 'Schedule & daylight', subtitle: 'Customize daily time blocks and optional daylight timing on this device.' },
+  presets: { title: 'Starter routines', subtitle: 'Switch blueprints, build a custom routine, or export and share JSON.' },
+  taxonomy: { title: 'Categories & order', subtitle: 'Organize habit categories and adjust the order items appear in your checklist.' },
+  security: { title: 'Account', subtitle: 'Export your personal record, review sign-in privacy, or delete your account.' },
+};
+
 const reminderBlocked = computed(() => props.notificationPermission === 'denied');
 const remindersOn = computed(() => props.notificationsEnabled && props.notificationPermission === 'granted');
 const { dialog, initialFocus, keepTabInside } = useDialogFocus(() => props.isOpen, () => props.focusReturnTarget);
 
-// ── PROCEDURAL AUDIO & HAPTICS STATE ──
+const sectionHasBufferedSave = computed(() => activeSection.value === 'scoring' || activeSection.value === 'schedule');
+
+// ── SOUND STATE ──
 const soundEnabled = ref(true);
 const soundVolume = ref(75);
-const soundProfile = ref('epic'); // 'epic' | 'zen' | 'minimal'
+const soundProfile = ref('epic');
 const activeAuditionCue = ref(null);
 
-// ── SCORING & TIERS STATE ──
-const scoringMode = ref('percent'); // 'percent' | 'fixed'
+// ── DAILY GOALS STATE (BUFFERED) ──
+const scoringMode = ref('percent');
 const floorPct = ref(25);
 const halfPct = ref(50);
 const fullPct = ref(100);
-
 const fixedFloor = ref(4);
 const fixedHalf = ref(8);
 const fixedFull = ref(15);
 
-// ── CUSTOM TIME SLOTS STATE ──
+// ── SCHEDULE TIME BLOCKS STATE (BUFFERED) ──
 const localSlots = ref({});
+const initialDraftSnapshot = ref('');
+
+const currentDraftSnapshot = () => JSON.stringify({
+  scoringMode: scoringMode.value,
+  floorPct: floorPct.value,
+  halfPct: halfPct.value,
+  fullPct: fullPct.value,
+  fixedFloor: fixedFloor.value,
+  fixedHalf: fixedHalf.value,
+  fixedFull: fixedFull.value,
+  localSlots: localSlots.value,
+});
+
+const hasBufferedChanges = computed(() => initialDraftSnapshot.value !== '' && currentDraftSnapshot() !== initialDraftSnapshot.value);
 
 const {
   solarCalculationMode,
@@ -171,21 +200,20 @@ const localLon = ref(userCoordinates.value?.lon || 76.7794);
 const localCity = ref(userCoordinates.value?.city || 'Chandigarh / Punjab');
 const isGpsLocating = ref(false);
 
-// ── TAXONOMY & REORDERING ENGINE ──
-const taxonomySubTab = ref('categories'); // 'categories' | 'order'
+// ── CATEGORIES & ORDER STATE ──
+const taxonomySubTab = ref('categories');
 const {
   categories: taxonomyCategories,
   reloadCategories: reloadTaxonomyCategories,
   saveCategory: saveTaxonomyCategory,
   deleteCategory: deleteTaxonomyCategory,
   resetToDefaults: resetTaxonomyDefaults,
-  getCategoryMeta,
   applyHabitOrder,
   moveHabitUp,
   moveHabitDown,
 } = useCategoryTaxonomy(
   () => props.activeProtocolId || props.activeProtocol?.id || 'default',
-  () => props.userId || 'guest'
+  () => props.userId || 'guest',
 );
 
 const localHabitList = ref([]);
@@ -201,7 +229,7 @@ watch(
       }
     }
   },
-  { immediate: true, deep: true }
+  { immediate: true, deep: true },
 );
 
 const isEditingCategory = ref(false);
@@ -215,9 +243,24 @@ const editingCategory = ref({
 });
 
 const ICON_MAP = {
-  Dumbbell, Apple, Briefcase, Heart, Bed, Activity,
-  Zap, Sun, Moon, Book, Shield, Flame, Sparkles,
-  Compass, Crown, Target, Coffee, Users
+  Dumbbell,
+  Apple,
+  Briefcase,
+  Heart,
+  Bed,
+  Activity,
+  Zap,
+  Sun,
+  Moon,
+  Book,
+  Shield,
+  Flame,
+  Sparkles,
+  Compass,
+  Crown,
+  Target,
+  Coffee,
+  Users,
 };
 const resolveCategoryIconComponent = (iconName) => ICON_MAP[iconName] || Activity;
 
@@ -241,22 +284,22 @@ const openEditCategoryForm = (cat) => {
 
 const handleSaveCategory = () => {
   if (!editingCategory.value.label.trim()) {
-    emit('toast', '⚠️ Category name cannot be empty');
+    emit('toast', 'Category name cannot be empty.');
     return;
   }
   saveTaxonomyCategory(editingCategory.value);
   isCategoryFormOpen.value = false;
-  emit('toast', `✅ Category "${editingCategory.value.label}" saved!`);
+  emit('toast', `Saved category “${editingCategory.value.label.trim()}”.`);
 };
 
 const handleDeleteCategory = (catId) => {
   deleteTaxonomyCategory(catId);
-  emit('toast', '🗑️ Category removed');
+  emit('toast', 'Category removed.');
 };
 
 const handleResetCategories = () => {
   resetTaxonomyDefaults();
-  emit('toast', '🔄 Categories reset to system defaults');
+  emit('toast', 'Categories restored to defaults.');
 };
 
 const handleMoveHabitUp = (habitId) => {
@@ -270,26 +313,26 @@ const handleMoveHabitDown = (habitId) => {
 };
 
 const handleHabitCategoryChange = (habitId, newCatId) => {
-  const idx = localHabitList.value.findIndex(h => String(h.id) === String(habitId));
+  const idx = localHabitList.value.findIndex((h) => String(h.id) === String(habitId));
   if (idx >= 0) {
     localHabitList.value[idx].category = newCatId;
     localHabitList.value = [...localHabitList.value];
     emit('update-habits', localHabitList.value);
-    emit('toast', `🏷️ Category updated to ${newCatId}`);
+    emit('toast', 'Category updated.');
   }
 };
 
-// ── PROTOCOL STUDIO & INTEROPERABILITY ENGINE ──
+// ── STARTER ROUTINES & INLINE SUB-VIEWS ──
 const {
   exportProtocolJson,
   generateShareableProtocolUrl,
 } = useDynamicProtocols(() => props.userId || 'guest');
 
-const isStudioEditorOpen = ref(false);
+const studioView = ref('list'); // 'list' | 'editor' | 'share'
 const editingStudioProtocol = ref({
   id: '',
   name: '',
-  badge: '👤 Custom Protocol',
+  badge: 'Custom',
   icon: 'award',
   tagline: '',
   description: '',
@@ -302,7 +345,6 @@ const editingStudioProtocol = ref({
 const starterHabitOption = ref('current');
 const presetToCloneId = ref('archetype-founder');
 
-const isShareModalOpen = ref(false);
 const shareModalMode = ref('export'); // 'export' | 'import'
 const exportTargetProtocol = ref(null);
 const exportJsonString = ref('');
@@ -336,16 +378,16 @@ const resolvedAllProtocols = computed(() => {
     PROTOCOL_ARCHETYPES.longevity,
     PROTOCOL_ARCHETYPES.postpartum,
     PROTOCOL_ARCHETYPES.athlete,
-    ...(props.customProtocols || [])
+    ...(props.customProtocols || []),
   ];
 });
 
 const computedEditorWindows = computed(() => {
   const p = editingStudioProtocol.value;
   return {
-    morning: `${p.wakeTime || '05:30'}–${p.workStart || '08:30'}`,
-    work: `${p.workStart || '08:30'}–${p.workEnd || '18:00'}`,
-    evening: `${p.workEnd || '18:00'}–${p.sleepTime || '22:00'}`,
+    morning: `${p.wakeTime || '05:30'} to ${p.workStart || '08:30'}`,
+    work: `${p.workStart || '08:30'} to ${p.workEnd || '18:00'}`,
+    evening: `${p.workEnd || '18:00'} to ${p.sleepTime || '22:00'}`,
   };
 });
 
@@ -353,10 +395,10 @@ const openCreateProtocol = () => {
   starterHabitOption.value = 'current';
   editingStudioProtocol.value = {
     id: '',
-    name: 'My Custom Protocol',
-    badge: '👤 Custom',
+    name: 'My Custom Routine',
+    badge: 'Custom',
     icon: 'award',
-    tagline: 'Personal daily circadian rhythm & habits',
+    tagline: 'Personal daily schedule and habits',
     description: '',
     wakeTime: '05:30',
     workStart: '08:30',
@@ -365,14 +407,14 @@ const openCreateProtocol = () => {
     habits: Array.isArray(props.habits) && props.habits.length > 0
       ? JSON.parse(JSON.stringify(props.habits))
       : [
-          { id: `c-${Date.now()}-1`, name: 'Morning Sunlight & Hydration', points: 1, category: 'nutrition', timeSlot: 'morning' },
-          { id: `c-${Date.now()}-2`, name: 'Spinal Mobility & Movement', points: 2, category: 'fitness', timeSlot: 'morning' },
-          { id: `c-${Date.now()}-3`, name: 'Deep Architecture Focus Block', points: 3, category: 'work', timeSlot: 'work' },
-          { id: `c-${Date.now()}-4`, name: 'Family & Evening Disconnect', points: 2, category: 'family', timeSlot: 'evening' },
-          { id: `c-${Date.now()}-5`, name: 'Target Lights Out Recovery', points: 2, category: 'rest', timeSlot: 'evening' },
+          { id: `c-${Date.now()}-1`, name: 'Morning sunlight and hydration', points: 1, category: 'nutrition', timeSlot: 'morning' },
+          { id: `c-${Date.now()}-2`, name: 'Morning mobility and movement', points: 2, category: 'fitness', timeSlot: 'morning' },
+          { id: `c-${Date.now()}-3`, name: 'Focused work block', points: 3, category: 'work', timeSlot: 'work' },
+          { id: `c-${Date.now()}-4`, name: 'Evening walk and family time', points: 2, category: 'family', timeSlot: 'evening' },
+          { id: `c-${Date.now()}-5`, name: 'Lights out on schedule', points: 2, category: 'rest', timeSlot: 'evening' },
         ],
   };
-  isStudioEditorOpen.value = true;
+  studioView.value = 'editor';
 };
 
 const openCloneProtocol = (proto) => {
@@ -381,7 +423,7 @@ const openCloneProtocol = (proto) => {
   editingStudioProtocol.value = {
     id: '',
     name: `${proto.name} (Custom)`,
-    badge: '👤 Custom',
+    badge: 'Custom',
     icon: proto.icon || 'award',
     tagline: proto.tagline || '',
     description: proto.description || '',
@@ -391,7 +433,7 @@ const openCloneProtocol = (proto) => {
     sleepTime: proto.sleepTime || '22:00',
     habits: Array.isArray(proto.habits) ? JSON.parse(JSON.stringify(proto.habits)) : [],
   };
-  isStudioEditorOpen.value = true;
+  studioView.value = 'editor';
 };
 
 const handleStarterOptionChange = (option) => {
@@ -400,14 +442,14 @@ const handleStarterOptionChange = (option) => {
     editingStudioProtocol.value.habits = Array.isArray(props.habits) ? JSON.parse(JSON.stringify(props.habits)) : [];
   } else if (option === 'blank') {
     editingStudioProtocol.value.habits = [
-      { id: `c-${Date.now()}-1`, name: 'Morning Water & Sunlight', points: 1, category: 'nutrition', timeSlot: 'morning' },
-      { id: `c-${Date.now()}-2`, name: 'Daily Movement (30 min)', points: 2, category: 'fitness', timeSlot: 'morning' },
-      { id: `c-${Date.now()}-3`, name: 'Primary Focus Sprints', points: 3, category: 'work', timeSlot: 'work' },
-      { id: `c-${Date.now()}-4`, name: 'Evening Walk / Disconnect', points: 1, category: 'family', timeSlot: 'evening' },
-      { id: `c-${Date.now()}-5`, name: 'Target Sleep Lights Out', points: 2, category: 'rest', timeSlot: 'evening' },
+      { id: `c-${Date.now()}-1`, name: 'Morning water and light', points: 1, category: 'nutrition', timeSlot: 'morning' },
+      { id: `c-${Date.now()}-2`, name: 'Daily movement (30 min)', points: 2, category: 'fitness', timeSlot: 'morning' },
+      { id: `c-${Date.now()}-3`, name: 'Primary work block', points: 3, category: 'work', timeSlot: 'work' },
+      { id: `c-${Date.now()}-4`, name: 'Evening walk', points: 1, category: 'family', timeSlot: 'evening' },
+      { id: `c-${Date.now()}-5`, name: 'Sleep wind-down', points: 2, category: 'rest', timeSlot: 'evening' },
     ];
   } else if (option === 'preset') {
-    const found = (resolvedAllProtocols.value || []).find(p => p.id === presetToCloneId.value || p.key === presetToCloneId.value);
+    const found = (resolvedAllProtocols.value || []).find((p) => p.id === presetToCloneId.value || p.key === presetToCloneId.value);
     if (found && Array.isArray(found.habits)) {
       editingStudioProtocol.value.habits = JSON.parse(JSON.stringify(found.habits));
     }
@@ -416,17 +458,17 @@ const handleStarterOptionChange = (option) => {
 
 const handleSaveStudioProtocol = () => {
   if (!editingStudioProtocol.value.name.trim()) {
-    emit('toast', '⚠️ Protocol name is required');
+    emit('toast', 'Routine name is required.');
     return;
   }
   emit('create-protocol', editingStudioProtocol.value);
-  isStudioEditorOpen.value = false;
-  emit('toast', `✨ Protocol "${editingStudioProtocol.value.name}" Saved & Activated!`);
+  studioView.value = 'list';
+  emit('toast', `Routine “${editingStudioProtocol.value.name.trim()}” saved and activated.`);
 };
 
 const handleDeleteStudioProtocol = (protoId) => {
   emit('delete-protocol', protoId);
-  emit('toast', '🗑️ Custom Protocol Removed');
+  emit('toast', 'Custom routine removed.');
 };
 
 const openExportProtocol = (proto) => {
@@ -435,7 +477,7 @@ const openExportProtocol = (proto) => {
   exportShareUrl.value = generateShareableProtocolUrl(proto);
   shareModalMode.value = 'export';
   copySuccessType.value = null;
-  isShareModalOpen.value = true;
+  studioView.value = 'share';
 };
 
 const openImportProtocolModal = () => {
@@ -443,17 +485,17 @@ const openImportProtocolModal = () => {
   importValidationError.value = '';
   shareModalMode.value = 'import';
   copySuccessType.value = null;
-  isShareModalOpen.value = true;
+  studioView.value = 'share';
 };
 
 const handleCopyJson = async () => {
   try {
     await navigator.clipboard.writeText(exportJsonString.value);
     copySuccessType.value = 'json';
-    emit('toast', '📋 JSON copied to clipboard!');
+    emit('toast', 'JSON copied to clipboard.');
     setTimeout(() => { copySuccessType.value = null; }, 2000);
-  } catch (e) {
-    emit('toast', '⚠️ Copy failed');
+  } catch {
+    emit('toast', 'Copy failed.');
   }
 };
 
@@ -461,16 +503,16 @@ const handleCopyShareUrl = async () => {
   try {
     await navigator.clipboard.writeText(exportShareUrl.value);
     copySuccessType.value = 'url';
-    emit('toast', '🔗 Shareable link copied!');
+    emit('toast', 'Share link copied.');
     setTimeout(() => { copySuccessType.value = null; }, 2000);
-  } catch (e) {
-    emit('toast', '⚠️ Copy failed');
+  } catch {
+    emit('toast', 'Copy failed.');
   }
 };
 
 const handleDownloadJson = () => {
   try {
-    const protoName = (exportTargetProtocol.value?.name || 'custom-protocol').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const protoName = (exportTargetProtocol.value?.name || 'custom-routine').toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const blob = new Blob([exportJsonString.value], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -480,9 +522,9 @@ const handleDownloadJson = () => {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    emit('toast', '💾 Protocol JSON downloaded!');
-  } catch (e) {
-    emit('toast', '⚠️ Download failed');
+    emit('toast', 'Routine JSON downloaded.');
+  } catch {
+    emit('toast', 'Download failed.');
   }
 };
 
@@ -498,64 +540,30 @@ const handleImportFileUpload = (event) => {
 
 const handleSubmitImport = () => {
   if (!importJsonInput.value.trim()) {
-    importValidationError.value = 'Please paste JSON payload or choose a file.';
+    importValidationError.value = 'Paste a JSON payload or choose a file.';
     return;
   }
   try {
     const parsed = JSON.parse(importJsonInput.value);
     const proto = parsed.protocol || parsed;
     if (!proto.name) {
-      importValidationError.value = 'Invalid format: protocol name is missing.';
+      importValidationError.value = 'Invalid format: routine name is missing.';
       return;
     }
     emit('import-protocol', parsed);
-    isShareModalOpen.value = false;
-    emit('toast', `📥 Protocol "${proto.name}" Imported & Activated!`);
-  } catch (err) {
-    importValidationError.value = 'Syntax error: Invalid JSON syntax.';
+    studioView.value = 'list';
+    emit('toast', `Routine “${proto.name}” imported and activated.`);
+  } catch {
+    importValidationError.value = 'Invalid JSON syntax.';
   }
 };
 
-// Sync state on open
-watch(
-  () => props.isOpen,
-  (open) => {
-    if (open) {
-      activeTab.value = 'reminders';
-      advancedTab.value = 'scoring';
-      const custom = props.progressiveSettings?.customTiers || {};
-      if (custom.isFixed) {
-        scoringMode.value = 'fixed';
-        fixedFloor.value = custom.floor || 4;
-        fixedHalf.value = custom.half || 8;
-        fixedFull.value = custom.full || 15;
-      } else {
-        scoringMode.value = 'percent';
-        floorPct.value = custom.floorPct !== undefined ? custom.floorPct : 25;
-        halfPct.value = custom.halfPct !== undefined ? custom.halfPct : 50;
-        fullPct.value = custom.fullPct !== undefined ? custom.fullPct : 100;
-      }
+const selectSection = (sectionId) => {
+  activeSection.value = sectionId;
+  studioView.value = 'list';
+  isCategoryFormOpen.value = false;
+};
 
-      // Clone slot definitions
-      const currentDefs = props.progressiveSettings?.customTimeSlots || props.timeSlotDefinitions || {};
-      localSlots.value = JSON.parse(JSON.stringify(currentDefs));
-
-      // Hydrate audio synthesis settings
-      soundEnabled.value = isSoundEnabled();
-      soundVolume.value = Math.round(getSoundVolume() * 100);
-      soundProfile.value = getSoundProfile();
-
-      if (userCoordinates.value) {
-        localLat.value = userCoordinates.value.lat || 30.7333;
-        localLon.value = userCoordinates.value.lon || 76.7794;
-        localCity.value = userCoordinates.value.city || 'Chandigarh / Punjab';
-      }
-    }
-  },
-  { immediate: true }
-);
-
-// Preview calculated points for percent mode
 const previewPoints = computed(() => {
   const target = props.todayPossibleDailyPoints || 15;
   if (scoringMode.value === 'fixed') {
@@ -577,29 +585,25 @@ const previewPoints = computed(() => {
   };
 });
 
-// Reset tiers to standard 25 / 50 / 100
 const resetTiersToDefault = () => {
   scoringMode.value = 'percent';
   floorPct.value = 25;
   halfPct.value = 50;
   fullPct.value = 100;
-  emit('toast', 'Reset to recommended 25% / 50% / 100% percentages');
+  emit('toast', 'Reset goals to 25% / 50% / 100%.');
 };
 
-// Reset slots to protocol baseline
 const resetSlotsToDefault = () => {
   localSlots.value = JSON.parse(JSON.stringify(props.timeSlotDefinitions || {}));
-  emit('toast', 'Time slots reset to protocol defaults');
+  emit('toast', 'Time blocks reset to routine defaults.');
 };
 
-// Add custom slot
 const addCustomSlot = () => {
   const newKey = `slot_${Date.now()}`;
   localSlots.value[newKey] = {
-    label: 'Custom Routine Window',
-    time: '12:00–14:00',
-    emoji: '⭐',
-    color: '#D4A03E',
+    label: 'Custom window',
+    time: '12:00 to 14:00',
+    icon: 'Clock',
   };
 };
 
@@ -609,29 +613,23 @@ const removeCustomSlot = (slotKey) => {
   localSlots.value = updated;
 };
 
-// Save all settings
 const handleSaveAll = () => {
-  let customTiersPayload = null;
-
-  if (scoringMode.value === 'fixed') {
-    customTiersPayload = {
-      isFixed: true,
-      floor: Number(fixedFloor.value) || 4,
-      half: Number(fixedHalf.value) || 8,
-      full: Number(fixedFull.value) || 15,
-    };
-  } else {
-    // If customized percentage or standard
-    customTiersPayload = {
-      isFixed: false,
-      floorPct: Number(floorPct.value) || 25,
-      halfPct: Number(halfPct.value) || 50,
-      fullPct: Number(fullPct.value) || 100,
-      floor: previewPoints.value.floor,
-      half: previewPoints.value.half,
-      full: previewPoints.value.full,
-    };
-  }
+  const customTiersPayload = scoringMode.value === 'fixed'
+    ? {
+        isFixed: true,
+        floor: Number(fixedFloor.value) || 4,
+        half: Number(fixedHalf.value) || 8,
+        full: Number(fixedFull.value) || 15,
+      }
+    : {
+        isFixed: false,
+        floorPct: Number(floorPct.value) || 25,
+        halfPct: Number(halfPct.value) || 50,
+        fullPct: Number(fullPct.value) || 100,
+        floor: previewPoints.value.floor,
+        half: previewPoints.value.half,
+        full: previewPoints.value.full,
+      };
 
   const updatedSettings = {
     ...props.progressiveSettings,
@@ -639,7 +637,6 @@ const handleSaveAll = () => {
     customTimeSlots: localSlots.value,
   };
 
-  // Persist procedural sound settings
   setSoundEnabled(soundEnabled.value);
   setSoundVolume(soundVolume.value / 100);
   setSoundProfile(soundProfile.value);
@@ -648,7 +645,8 @@ const handleSaveAll = () => {
   if (localHabitList.value.length > 0) {
     emit('update-habits', localHabitList.value);
   }
-  emit('toast', '⚡ Protocol, Scoring & Taxonomy saved!');
+  initialDraftSnapshot.value = currentDraftSnapshot();
+  emit('toast', 'Settings saved.');
   emit('close');
 };
 
@@ -667,7 +665,7 @@ const handleSetProfile = (profile) => {
   setSoundProfile(profile);
   testSoundEffect('anchor');
   const soundNames = { epic: 'Bright', zen: 'Quiet', minimal: 'Short' };
-  emit('toast', `Sound: ${soundNames[profile] || 'Custom'}`);
+  emit('toast', `Chime style: ${soundNames[profile] || 'Custom'}.`);
 };
 
 const auditionCue = (cueType) => {
@@ -688,24 +686,23 @@ const handleOpenWizard = () => {
   emit('open-wizard');
 };
 
-// ── TAB 5: VAULT & SOLAR EPHEMERIS HANDLERS ──
 const handleApplyCityPreset = (preset) => {
   localLat.value = preset.lat;
   localLon.value = preset.lon;
   localCity.value = preset.city;
   setCoordinates(preset.lat, preset.lon, preset.city);
-  emit('toast', `📍 Solar Coordinates: ${preset.city}`);
+  emit('toast', `Daylight location: ${preset.city}.`);
 };
 
 const handleSaveCustomCoords = () => {
   const lat = parseFloat(localLat.value);
   const lon = parseFloat(localLon.value);
   if (isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-    emit('toast', '⚠️ Invalid coordinates. Lat: -90..90, Lon: -180..180');
+    emit('toast', 'Enter a valid latitude (-90 to 90) and longitude (-180 to 180).');
     return;
   }
-  setCoordinates(lat, lon, localCity.value || 'Custom Coordinates');
-  emit('toast', `📍 Coordinates updated (${lat.toFixed(4)}°, ${lon.toFixed(4)}°)`);
+  setCoordinates(lat, lon, localCity.value || 'Custom coordinates');
+  emit('toast', `Coordinates updated (${lat.toFixed(4)}, ${lon.toFixed(4)}).`);
 };
 
 const handleDetectGps = async () => {
@@ -715,9 +712,9 @@ const handleDetectGps = async () => {
     localLat.value = res.lat;
     localLon.value = res.lon;
     localCity.value = res.city;
-    emit('toast', `🛰️ GPS Detected: ${res.lat}°, ${res.lon}°`);
+    emit('toast', `Location detected (${res.lat}, ${res.lon}).`);
   } catch (err) {
-    emit('toast', `⚠️ GPS Error: ${err.message || 'Location unavailable'}`);
+    emit('toast', `Location unavailable: ${err.message || 'permission needed'}.`);
   } finally {
     isGpsLocating.value = false;
   }
@@ -725,10 +722,10 @@ const handleDetectGps = async () => {
 
 const handleToggleSolarMode = (mode) => {
   setSolarCalculationMode(mode);
-  emit('toast', mode === 'astronomical' ? '☀️ NOAA Solar Ephemeris Active' : '⏰ Fixed Schedule Active');
+  emit('toast', mode === 'astronomical' ? 'Sunlight hours active.' : 'Fixed schedule active.');
 };
 
-// ── ACCOUNT & DATA MANAGEMENT (Apple 5.1.1(v) & GDPR) ──
+// ── ACCOUNT & DATA MANAGEMENT ──
 const isDeleteConfirmOpen = ref(false);
 const deleteConfirmText = ref('');
 const deleteTrigger = ref(null);
@@ -740,7 +737,9 @@ async function setDeleteConfirmation(open) {
   await nextTick();
   (open ? deleteInput.value : deleteTrigger.value)?.focus();
 }
+
 const isDeletingAccount = ref(false);
+const deleteConfirmMatches = computed(() => deleteConfirmText.value.trim().toLowerCase() === 'delete');
 
 const handleExportAllUserData = async () => {
   try {
@@ -764,15 +763,15 @@ const handleExportAllUserData = async () => {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    emit('toast', '📦 All personal data exported to JSON.');
+    emit('toast', 'Personal data exported to JSON.');
   } catch (err) {
-    emit('toast', `⚠️ Export failed: ${err.message}`);
+    emit('toast', `Export failed: ${err.message}`);
   }
 };
 
 const handleConfirmAccountDeletion = async () => {
-  if (deleteConfirmText.value !== 'DELETE') {
-    emit('toast', '⚠️ Type DELETE in uppercase to confirm.');
+  if (!deleteConfirmMatches.value) {
+    emit('toast', 'Type “delete” to confirm.');
     return;
   }
   isDeletingAccount.value = true;
@@ -791,8 +790,8 @@ const handleConfirmAccountDeletion = async () => {
       await clearNativeWidgetSession({ wipeDisplay: true });
     } catch {}
     if (typeof localStorage !== 'undefined') {
-      const keysToRemove = Object.keys(localStorage).filter(k => k.startsWith('habuilt_'));
-      keysToRemove.forEach(k => localStorage.removeItem(k));
+      const keysToRemove = Object.keys(localStorage).filter((k) => k.startsWith('habuilt_'));
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
     }
     emit('toast', result.auth_user_deleted
       ? 'App data and your account were deleted.'
@@ -801,13 +800,13 @@ const handleConfirmAccountDeletion = async () => {
       window.location.href = '/auth';
     }, 1600);
   } catch (e) {
-    emit('toast', `⚠️ Deletion error: ${e.message}`);
+    emit('toast', `Deletion error: ${e.message}`);
   } finally {
     isDeletingAccount.value = false;
   }
 };
 
-// ── Sentry & Continuous Error Telemetry Diagnostics ──
+// ── OPTIONAL DIAGNOSTICS ──
 const telemetryStatus = ref(getTelemetryStatus());
 const isSendingTestTelemetry = ref(false);
 const testTelemetryMessage = ref('');
@@ -833,11 +832,11 @@ const handleSendTestTelemetry = async () => {
   try {
     const res = await sendTestException('settings_vault_probe');
     refreshTelemetryStatus();
-    const upstreamNote = telemetryStatus.value.sentryDsnConfigured ? ' (Sentry Upstream Relayed)' : ' (Sovereign Buffer)';
-    testTelemetryMessage.value = `✅ Anomaly (${res.id}) routed to tunnel${upstreamNote}`;
-    emit('toast', '🚀 Test exception delivered through Sentry tunnel.');
+    const upstreamNote = telemetryStatus.value.sentryDsnConfigured ? ' (relayed)' : ' (local buffer)';
+    testTelemetryMessage.value = `Test report ${res.id} recorded${upstreamNote}.`;
+    emit('toast', 'Test report recorded.');
   } catch (err) {
-    testTelemetryMessage.value = `⚠️ Error: ${err.message}`;
+    testTelemetryMessage.value = `Report failed: ${err.message}`;
   } finally {
     isSendingTestTelemetry.value = false;
   }
@@ -845,2727 +844,2292 @@ const handleSendTestTelemetry = async () => {
 
 const handleExportDiagnosticsArchive = () => {
   exportDiagnostics();
-  emit('toast', '📦 Diagnostic dump exported to JSON.');
+  emit('toast', 'Diagnostics log exported.');
 };
 
 const handlePurgeTelemetryBuffer = () => {
   telemetry.clearBuffer();
   refreshTelemetryStatus();
-  emit('toast', '🧹 Local telemetry buffer purged.');
+  emit('toast', 'Local error log cleared.');
 };
+
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (open) {
+      activeSection.value = 'reminders';
+      studioView.value = 'list';
+      isCategoryFormOpen.value = false;
+      isDeleteConfirmOpen.value = false;
+
+      const custom = props.progressiveSettings?.customTiers || {};
+      if (custom.isFixed) {
+        scoringMode.value = 'fixed';
+        fixedFloor.value = custom.floor || 4;
+        fixedHalf.value = custom.half || 8;
+        fixedFull.value = custom.full || 15;
+      } else {
+        scoringMode.value = 'percent';
+        floorPct.value = custom.floorPct !== undefined ? custom.floorPct : 25;
+        halfPct.value = custom.halfPct !== undefined ? custom.halfPct : 50;
+        fullPct.value = custom.fullPct !== undefined ? custom.fullPct : 100;
+      }
+
+      const currentDefs = props.progressiveSettings?.customTimeSlots || props.timeSlotDefinitions || {};
+      localSlots.value = JSON.parse(JSON.stringify(currentDefs));
+      initialDraftSnapshot.value = currentDraftSnapshot();
+
+      soundEnabled.value = isSoundEnabled();
+      soundVolume.value = Math.round(getSoundVolume() * 100);
+      soundProfile.value = getSoundProfile();
+
+      if (userCoordinates.value) {
+        localLat.value = userCoordinates.value.lat || 30.7333;
+        localLon.value = userCoordinates.value.lon || 76.7794;
+        localCity.value = userCoordinates.value.city || 'Chandigarh / Punjab';
+      }
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
-  <div v-if="isOpen" class="modal-backdrop" @click.self="emit('close')">
-    <div ref="dialog" class="modal-card modal-card--lg proto-settings-modal modal-card--protocol-settings"
-      role="dialog" aria-modal="true" aria-labelledby="habuilt-settings-title"
-      @keydown.stop @keydown.tab="keepTabInside" @keydown.escape.prevent="emit('close')">
-      <!-- Modal Header -->
-      <div class="modal-header">
-        <div class="modal-title-wrap">
-          <div class="modal-icon-badge">
-            <Sliders class="icon-md icon-gold" />
-          </div>
-          <div>
-            <h3 id="habuilt-settings-title" class="modal-title">Settings</h3>
-          </div>
+  <div v-if="isOpen" class="pset-backdrop" @click.self="emit('close')">
+    <div
+      ref="dialog"
+      class="pset-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="habuilt-settings-title"
+      @keydown.stop
+      @keydown.tab="keepTabInside"
+      @keydown.escape.prevent="emit('close')"
+    >
+      <header class="pset-header">
+        <div class="pset-header__title-wrap">
+          <h3 id="habuilt-settings-title" class="pset-title">Settings</h3>
+          <p class="pset-subtitle">{{ sectionMeta[activeSection]?.subtitle }}</p>
         </div>
-        <button ref="initialFocus" type="button" class="modal-close-btn" @click="emit('close')" aria-label="Close">
-          <X class="icon-sm" />
+        <button
+          ref="initialFocus"
+          type="button"
+          class="pset-close"
+          aria-label="Close settings"
+          @click="emit('close')"
+        >
+          <X :size="18" aria-hidden="true" />
         </button>
-      </div>
+      </header>
 
-      <div class="proto-settings-tabs" role="group" aria-label="Settings sections">
-        <button v-for="section in settingsSections" :key="section.id" type="button"
-          class="proto-settings-tab" :class="{ 'proto-settings-tab--active': activeTab === section.id }"
-          :aria-pressed="activeTab === section.id" @click="activeTab = section.id">
-          <component :is="section.icon" class="icon-xs" aria-hidden="true" />
-          <span>{{ section.label }}</span>
-        </button>
-      </div>
-      <div v-if="showingAdvanced" class="proto-settings-tabs proto-settings-tabs--advanced" role="group" aria-label="Advanced settings sections">
-        <button v-for="section in advancedSections" :key="section.id" type="button"
-          class="proto-settings-tab" :class="{ 'proto-settings-tab--active': advancedTab === section.id }"
-          :aria-pressed="advancedTab === section.id" @click="advancedTab = section.id">
-          <component :is="section.icon" class="icon-xs" aria-hidden="true" />
-          <span>{{ section.label }}</span>
-        </button>
-      </div>
-
-      <!-- Modal Body -->
-      <div class="modal-body proto-settings-body">
-        <!-- ── TAB 1: MILESTONE SCORING TIERS ── -->
-        <section v-if="currentSection === 'reminders'" class="proto-section" aria-labelledby="habuilt-reminders-title">
-          <div class="proto-card proto-reminders">
-            <h4 id="habuilt-reminders-title">Habit reminders</h4>
-            <p class="proto-muted">Get a notification on this device when a scheduled habit starts.</p>
-            <div aria-live="polite">
-              <p v-if="!notificationsSupported">Notifications are unavailable on this device.</p>
-              <template v-else-if="reminderBlocked">
-                <p>Notifications are blocked</p>
-                <p class="proto-muted">Allow notifications for Habuilt in your browser or device settings, then return here.</p>
-              </template>
-              <p v-else>{{ remindersOn ? 'Reminders are on' : 'Reminders are paused' }}</p>
-            </div>
-            <button v-if="notificationsSupported && !reminderBlocked" type="button" class="btn btn--secondary"
-              @click="emit('toggle-notifications')">{{ remindersOn ? 'Pause reminders' : 'Enable reminders' }}</button>
-          </div>
-        </section>
-        <div v-else-if="currentSection === 'scoring'" class="proto-section">
-          <div class="proto-info-banner">
-            <Sparkles class="icon-sm icon-gold" />
-            <p>
-              Habuilt dynamically scales milestones against your scheduled daily points
-              <strong>({{ todayPossibleDailyPoints }} pts today)</strong>. Adjust percentages or set fixed point overrides.
-            </p>
-          </div>
-
-          <!-- Mode Toggle -->
-          <div class="proto-mode-selector">
-            <button
-              type="button"
-              class="proto-mode-btn"
-              :class="{ 'proto-mode-btn--active': scoringMode === 'percent' }"
-              @click="scoringMode = 'percent'"
-            >
-              <span>Dynamic Percentage (%)</span>
-              <small>Auto-scales to your daily habits</small>
-            </button>
-            <button
-              type="button"
-              class="proto-mode-btn"
-              :class="{ 'proto-mode-btn--active': scoringMode === 'fixed' }"
-              @click="scoringMode = 'fixed'"
-            >
-              <span>Fixed Points (pts)</span>
-              <small>Hardcoded absolute thresholds</small>
-            </button>
-          </div>
-
-          <!-- Dynamic Percent Controls -->
-          <div v-if="scoringMode === 'percent'" class="proto-sliders-grid">
-            <!-- Floor -->
-            <div class="proto-tier-control proto-tier-control--floor">
-              <div class="proto-tier-control__head">
-                <div class="proto-tier-control__label">
-                  <Shield class="icon-xs proto-ink" />
-                  <strong>Floor Tier (Safety Net)</strong>
-                </div>
-                <div class="proto-tier-control__value">
-                  <span class="mono-num">{{ floorPct }}%</span>
-                  <span class="proto-pts-chip mono-num">≈ {{ previewPoints.floor }} pts</span>
-                </div>
-              </div>
-              <input
-                type="range"
-                min="10"
-                max="40"
-                step="5"
-                v-model.number="floorPct"
-                class="proto-slider proto-slider--floor"
-              />
-              <p class="proto-tier-control__desc">Minimum baseline to protect momentum and streaks on low-energy days.</p>
-            </div>
-
-            <!-- Half -->
-            <div class="proto-tier-control proto-tier-control--half">
-              <div class="proto-tier-control__head">
-                <div class="proto-tier-control__label">
-                  <Zap class="icon-xs text-sky-400" />
-                  <strong>Half Protocol (Solid Rhythm)</strong>
-                </div>
-                <div class="proto-tier-control__value">
-                  <span class="mono-num">{{ halfPct }}%</span>
-                  <span class="proto-pts-chip mono-num">≈ {{ previewPoints.half }} pts</span>
-                </div>
-              </div>
-              <input
-                type="range"
-                min="35"
-                max="75"
-                step="5"
-                v-model.number="halfPct"
-                class="proto-slider proto-slider--half"
-              />
-              <p class="proto-tier-control__desc">Represents solid day execution when office or travel compresses your schedule.</p>
-            </div>
-
-            <!-- Full -->
-            <div class="proto-tier-control proto-tier-control--full">
-              <div class="proto-tier-control__head">
-                <div class="proto-tier-control__label">
-                  <Trophy class="icon-xs proto-ink" />
-                  <strong>Full Target (Peak Performance)</strong>
-                </div>
-                <div class="proto-tier-control__value">
-                  <span class="mono-num">{{ fullPct }}%</span>
-                  <span class="proto-pts-chip mono-num">≈ {{ previewPoints.full }} pts</span>
-                </div>
-              </div>
-              <input
-                type="range"
-                min="80"
-                max="120"
-                step="5"
-                v-model.number="fullPct"
-                class="proto-slider proto-slider--full"
-              />
-              <p class="proto-tier-control__desc">Your daily peak goal for maximum wallet points and XP velocity.</p>
-            </div>
-          </div>
-
-          <!-- Fixed Points Controls -->
-          <div v-else class="proto-fixed-grid">
-            <div class="proto-fixed-item">
-              <label><Shield class="icon-xs proto-ink" /> Floor Threshold</label>
-              <div class="proto-input-wrap">
-                <input type="number" min="1" max="100" v-model.number="fixedFloor" class="proto-num-input" />
-                <span>pts</span>
-              </div>
-            </div>
-            <div class="proto-fixed-item">
-              <label><Zap class="icon-xs text-sky-400" /> Half Threshold</label>
-              <div class="proto-input-wrap">
-                <input type="number" min="1" max="100" v-model.number="fixedHalf" class="proto-num-input" />
-                <span>pts</span>
-              </div>
-            </div>
-            <div class="proto-fixed-item">
-              <label><Trophy class="icon-xs proto-ink" /> Full Threshold</label>
-              <div class="proto-input-wrap">
-                <input type="number" min="1" max="100" v-model.number="fixedFull" class="proto-num-input" />
-                <span>pts</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Live Milestone Preview Deck -->
-          <div class="proto-preview-deck">
-            <span class="proto-preview-tag">LIVE PREVIEW ON TODAY'S GAUGE</span>
-            <div class="proto-preview-grid">
-              <div class="proto-preview-box">
-                <span class="proto-preview-title">Floor</span>
-                <span class="proto-preview-val mono-num">{{ previewPoints.floor }} pts</span>
-              </div>
-              <div class="proto-preview-box">
-                <span class="proto-preview-title">Half</span>
-                <span class="proto-preview-val mono-num">{{ previewPoints.half }} pts</span>
-              </div>
-              <div class="proto-preview-box">
-                <span class="proto-preview-title">Full Target</span>
-                <span class="proto-preview-val mono-num">{{ previewPoints.full }} pts</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="proto-section-actions">
-            <button type="button" class="btn btn--ghost btn--sm" @click="resetTiersToDefault">
-              <RotateCcw class="icon-xs" /> <span>Reset to Defaults (25% / 50% / 100%)</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- ── TAB 2: TIME SLOT WINDOWS ── -->
-        <div v-else-if="currentSection === 'slots'" class="proto-section">
-          <div class="proto-info-banner">
-            <Clock class="icon-sm icon-gold" />
-            <p>
-              Customize your circadian time slot labels and hours. Habits mapped to these keys will
-              group automatically in your checklist.
-            </p>
-          </div>
-
-          <div class="proto-slots-list">
-            <div
-              v-for="(slot, key) in localSlots"
-              :key="key"
-              class="proto-slot-row"
-            >
-              <div class="proto-slot-emoji">
-                <input
-                  type="text"
-                  v-model="slot.emoji"
-                  maxlength="2"
-                  class="proto-emoji-input"
-                  title="Emoji Icon"
-                />
-              </div>
-              <div class="proto-slot-fields">
-                <div class="proto-slot-field">
-                  <label>Slot Label</label>
-                  <input type="text" v-model="slot.label" class="proto-text-input" placeholder="e.g. Morning Routine" />
-                </div>
-                <div class="proto-slot-field proto-slot-field--time">
-                  <label>Time Window</label>
-                  <input type="text" v-model="slot.time" class="proto-text-input" placeholder="e.g. 05:00–08:30" />
-                </div>
-              </div>
-              <button
-                v-if="!['morning', 'work', 'evening'].includes(key)"
-                type="button"
-                class="proto-slot-del-btn"
-                @click="removeCustomSlot(key)"
-                title="Remove slot"
-              >
-                <Trash2 class="icon-xs proto-ink" />
-              </button>
-            </div>
-          </div>
-
-          <div class="proto-slots-actions">
-            <button type="button" class="btn btn--secondary btn--sm" @click="addCustomSlot">
-              <Plus class="icon-xs" /> <span>Add Custom Window</span>
-            </button>
-            <button type="button" class="btn btn--ghost btn--sm" @click="resetSlotsToDefault">
-              <RotateCcw class="icon-xs" /> <span>Reset to Protocol Defaults</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- ── TAB 3: PROTOCOL STUDIO & ARCHETYPES ── -->
-        <div v-else-if="currentSection === 'presets'" class="proto-section proto-section--studio animate-fadeIn">
-          <div class="proto-studio-header flex items-center justify-between mb-3 pb-3 border-b border-slate-200">
-            <div>
-              <h3 class="proto-strong flex items-center gap-2">
-                <Layers class="icon-xs icon-gold" />
-                <span>Protocol Studio &amp; Archetypes</span>
-              </h3>
-              <p class="proto-muted mt-0.5">
-                Design custom protocols, clone blueprints, or export and share your routine.
-              </p>
-            </div>
-            <div class="flex items-center gap-2">
-              <button
-                type="button"
-                class="btn btn--secondary btn--xs"
-                @click="openImportProtocolModal"
-                id="proto-studio-import-btn"
-                title="Import protocol from JSON or share link"
-              >
-                <Upload class="icon-xs" />
-                <span>Import JSON</span>
-              </button>
-              <button
-                type="button"
-                class="btn btn--primary-action btn--xs"
-                @click="openCreateProtocol"
-                id="proto-studio-create-btn"
-              >
-                <Plus class="icon-xs" />
-                <span>+ Create Protocol</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="proto-presets-grid">
-            <div
-              v-for="proto in (resolvedAllProtocols || [])"
-              :key="proto.id"
-              class="proto-preset-card"
-              :class="{ 'proto-preset-card--active': activeProtocolId === proto.id || activeProtocol?.id === proto.id }"
-              :id="`proto-card-${proto.id}`"
-            >
-              <div class="proto-preset-card__head">
-                <div class="proto-preset-card__icon">
-                  <component :is="resolveProtocolIconComponent(proto.icon)" class="icon-sm" />
-                </div>
-                <div class="proto-preset-card__info">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <h4 class="proto-preset-card__title">{{ proto.name }}</h4>
-                    <span v-if="proto.id.startsWith('custom-') || proto.isRemote" class="proto-cat-custom-pill">Custom</span>
-                  </div>
-                  <span class="proto-preset-card__badge">
-                    {{ (proto.habits || []).length }} Habits • {{ proto.badge || 'Blueprint' }}
-                  </span>
-                </div>
-              </div>
-
-              <p class="proto-preset-card__desc">{{ proto.tagline || proto.description }}</p>
-
-              <!-- Circadian Anchors Pill -->
-              <div class="proto-circadian-pill mono-num proto-muted proto-panel proto-line px-2 py-1.5 rounded-lg mb-2 flex items-center justify-between">
-                <span>🌅 {{ proto.wakeTime || '05:00' }}</span>
-                <span>⚡ {{ proto.workStart || '08:30' }}–{{ proto.workEnd || '18:00' }}</span>
-                <span>🌙 {{ proto.sleepTime || '22:00' }}</span>
-              </div>
-
-              <!-- Action Bar -->
-              <div class="proto-card-actions-row flex items-center gap-2 mt-auto">
+      <div class="pset-layout">
+        <aside class="pset-sidebar" aria-label="Settings navigation">
+          <div v-for="group in navGroups" :key="group.id" class="pset-nav-group">
+            <span class="pset-nav-group__label">{{ group.label }}</span>
+            <ul class="pset-nav-list">
+              <li v-for="item in group.items" :key="item.id">
                 <button
                   type="button"
-                  class="btn btn--sm flex-1"
-                  :class="(activeProtocolId === proto.id || activeProtocol?.id === proto.id) ? 'btn--secondary' : 'btn--primary-action'"
-                  :id="`proto-switch-btn-${proto.id}`"
-                  @click="handleSelectProtocol(proto.id)"
+                  class="pset-nav-btn"
+                  :class="{ 'pset-nav-btn--active': activeSection === item.id }"
+                  :aria-current="activeSection === item.id ? 'page' : undefined"
+                  @click="selectSection(item.id)"
                 >
-                  <Check v-if="activeProtocolId === proto.id || activeProtocol?.id === proto.id" class="icon-xs" />
-                  <span>{{ (activeProtocolId === proto.id || activeProtocol?.id === proto.id) ? 'Active' : 'Activate' }}</span>
+                  <component :is="item.icon" :size="16" class="pset-nav-btn__icon" aria-hidden="true" />
+                  <span>{{ item.label }}</span>
                 </button>
+              </li>
+            </ul>
+          </div>
+        </aside>
 
+        <nav class="pset-mobile-nav" aria-label="Settings sections">
+          <button
+            v-for="item in allNavItems"
+            :key="'mob-' + item.id"
+            type="button"
+            class="pset-pill-tab"
+            :class="{ 'pset-pill-tab--active': activeSection === item.id }"
+            :aria-pressed="activeSection === item.id"
+            @click="selectSection(item.id)"
+          >
+            <component :is="item.icon" :size="15" aria-hidden="true" />
+            <span>{{ item.label }}</span>
+          </button>
+        </nav>
+
+        <div class="pset-body">
+          <!-- ── REMINDERS ── -->
+          <section v-if="activeSection === 'reminders'" class="pset-pane" aria-labelledby="habuilt-reminders-title">
+            <div class="pset-panel">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 id="habuilt-reminders-title" class="pset-h4">Habit reminders</h4>
+                  <p class="pset-muted">Get a notification on this device when a scheduled habit starts.</p>
+                </div>
+                <span class="pset-status-pill" :class="{ 'pset-status-pill--active': remindersOn }">
+                  {{ !notificationsSupported ? 'Unavailable' : reminderBlocked ? 'Blocked' : remindersOn ? 'On' : 'Paused' }}
+                </span>
+              </div>
+
+              <div class="pset-panel__row" aria-live="polite">
+                <p v-if="!notificationsSupported" class="pset-muted">
+                  Notifications are not supported in this browser or device view.
+                </p>
+                <p v-else-if="reminderBlocked" class="pset-muted">
+                  Notifications are blocked. Allow notifications for Habuilt in your browser or system settings, then return here.
+                </p>
+                <p v-else class="pset-muted">
+                  {{ remindersOn ? 'Scheduled habits will notify you at their saved start times.' : 'Reminders are currently paused on this device.' }}
+                </p>
+              </div>
+
+              <div v-if="notificationsSupported && !reminderBlocked" class="pset-actions-start">
+                <button type="button" class="pset-btn pset-btn--secondary" @click="emit('toggle-notifications')">
+                  <Bell :size="16" aria-hidden="true" />
+                  <span>{{ remindersOn ? 'Pause reminders' : 'Enable reminders' }}</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ── SOUND ── -->
+          <section v-else-if="activeSection === 'audio'" class="pset-pane" aria-labelledby="pset-sound-title">
+            <div class="pset-panel">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 id="pset-sound-title" class="pset-h4">Check-in chime</h4>
+                  <p class="pset-muted">Play a gentle offline Web Audio chime when you mark a habit kept.</p>
+                </div>
                 <button
+                  id="proto-audio-toggle-btn"
                   type="button"
-                  class="btn-icon btn-icon--subtle"
-                  title="Clone as Custom Protocol"
-                  :id="`proto-clone-btn-${proto.id}`"
-                  @click="openCloneProtocol(proto)"
+                  class="pset-btn"
+                  :class="soundEnabled ? 'pset-btn--primary' : 'pset-btn--secondary'"
+                  :aria-pressed="soundEnabled"
+                  @click="handleToggleSound"
                 >
-                  <Copy class="icon-xs" />
-                </button>
-
-                <button
-                  type="button"
-                  class="btn-icon btn-icon--subtle"
-                  title="Export / Share Protocol"
-                  :id="`proto-export-btn-${proto.id}`"
-                  @click="openExportProtocol(proto)"
-                >
-                  <Share2 class="icon-xs" />
-                </button>
-
-                <button
-                  v-if="proto.id.startsWith('custom-') || proto.isRemote"
-                  type="button"
-                  class="btn-icon btn-icon--danger"
-                  title="Delete Custom Protocol"
-                  :id="`proto-del-btn-${proto.id}`"
-                  @click="handleDeleteStudioProtocol(proto.id)"
-                >
-                  <Trash2 class="icon-xs" />
+                  <Volume2 v-if="soundEnabled" :size="16" aria-hidden="true" />
+                  <VolumeX v-else :size="16" aria-hidden="true" />
+                  <span>{{ soundEnabled ? 'Sound on' : 'Muted' }}</span>
                 </button>
               </div>
             </div>
-          </div>
 
-          <div class="proto-wizard-launch-strip mt-4">
-            <div>
-              <strong>Looking for guided protocol generation?</strong>
-              <p>Run the 4-step interactive Archetype Quiz to tailor circadian windows and habits.</p>
-            </div>
-            <button type="button" class="btn btn--secondary btn--sm" @click="handleOpenWizard">
-              <Sparkles class="icon-xs icon-gold" /> <span>Launch Archetype Wizard</span>
-            </button>
-          </div>
-
-          <!-- ── SUB-MODAL 1: PROTOCOL STUDIO BUILDER / EDITOR ── -->
-          <div v-if="isStudioEditorOpen" class="proto-cat-form-overlay" id="proto-studio-editor-modal">
-            <div class="proto-cat-form-card max-w-lg">
-              <div class="proto-cat-form-head flex items-center justify-between pb-3 border-b border-slate-200 mb-3">
-                <h4 class="proto-strong flex items-center gap-2">
-                  <Layers class="icon-xs icon-gold" />
-                  <span>Custom Protocol Studio</span>
-                </h4>
-                <button type="button" class="btn-icon" @click="isStudioEditorOpen = false">
-                  <X class="icon-xs" />
-                </button>
+            <div class="pset-panel">
+              <div class="pset-panel__head">
+                <label for="proto-audio-volume-slider" class="pset-label">Volume</label>
+                <span class="pset-value mono-num">{{ soundVolume }}%</span>
               </div>
-
-              <div class="proto-cat-form-body space-y-3 max-h-[70vh] overflow-y-auto pr-1">
-                <div>
-                  <label class="block proto-label mb-1">Protocol Name</label>
-                  <input
-                    type="text"
-                    v-model="editingStudioProtocol.name"
-                    id="proto-editor-name-input"
-                    placeholder="e.g. Deep Work & Biohacking"
-                    class="proto-text-input"
-                  />
-                </div>
-
-                <div class="grid grid-cols-2 gap-2">
-                  <div>
-                    <label class="block proto-label mb-1">Badge Pill</label>
-                    <input
-                      type="text"
-                      v-model="editingStudioProtocol.badge"
-                      id="proto-editor-badge-input"
-                      placeholder="e.g. ⚡ Performance"
-                      class="proto-text-input"
-                    />
-                  </div>
-                  <div>
-                    <label class="block proto-label mb-1">Tagline</label>
-                    <input
-                      type="text"
-                      v-model="editingStudioProtocol.tagline"
-                      id="proto-editor-tagline-input"
-                      placeholder="e.g. Daily sprint routine"
-                      class="proto-text-input"
-                    />
-                  </div>
-                </div>
-
-                <!-- Circadian Anchors -->
-                <div class="proto-panel proto-line rounded-lg p-2.5">
-                  <span class="block proto-label mb-2">Circadian Schedule Anchors</span>
-                  <div class="grid grid-cols-2 gap-2 text-xs">
-                    <div>
-                      <span class="proto-muted block mb-0.5">🌅 Wake-Up Target</span>
-                      <input
-                        type="time"
-                        v-model="editingStudioProtocol.wakeTime"
-                        id="proto-editor-wake-input"
-                        class="proto-text-input mono-num"
-                      />
-                    </div>
-                    <div>
-                      <span class="proto-muted block mb-0.5">🌙 Sleep / Lights Out</span>
-                      <input
-                        type="time"
-                        v-model="editingStudioProtocol.sleepTime"
-                        id="proto-editor-sleep-input"
-                        class="proto-text-input mono-num"
-                      />
-                    </div>
-                    <div>
-                      <span class="proto-muted block mb-0.5">⚡ Work Block Start</span>
-                      <input
-                        type="time"
-                        v-model="editingStudioProtocol.workStart"
-                        id="proto-editor-work-start-input"
-                        class="proto-text-input mono-num"
-                      />
-                    </div>
-                    <div>
-                      <span class="proto-muted block mb-0.5">🏁 Work Block End</span>
-                      <input
-                        type="time"
-                        v-model="editingStudioProtocol.workEnd"
-                        id="proto-editor-work-end-input"
-                        class="proto-text-input mono-num"
-                      />
-                    </div>
-                  </div>
-                  <div class="mt-2 pt-2 proto-line proto-muted mono-num flex items-center justify-between">
-                    <span>Morning: {{ computedEditorWindows.morning }}</span>
-                    <span>Work: {{ computedEditorWindows.work }}</span>
-                    <span>Evening: {{ computedEditorWindows.evening }}</span>
-                  </div>
-                </div>
-
-                <!-- Starter Habit Source Selector -->
-                <div>
-                  <label class="block proto-label mb-1.5">Starter Habits Source</label>
-                  <div class="grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      class="btn btn--xs"
-                      :class="starterHabitOption === 'current' ? 'btn--primary-action' : 'btn--secondary'"
-                      @click="handleStarterOptionChange('current')"
-                    >
-                      Current ({{ (habits || []).length }})
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn--xs"
-                      :class="starterHabitOption === 'blank' ? 'btn--primary-action' : 'btn--secondary'"
-                      @click="handleStarterOptionChange('blank')"
-                    >
-                      Blank Canvas (5)
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn--xs"
-                      :class="starterHabitOption === 'preset' ? 'btn--primary-action' : 'btn--secondary'"
-                      @click="handleStarterOptionChange('preset')"
-                    >
-                      From Blueprint
-                    </button>
-                  </div>
-                  <div v-if="starterHabitOption === 'preset'" class="mt-2">
-                    <select
-                      v-model="presetToCloneId"
-                      @change="handleStarterOptionChange('preset')"
-                      class="proto-cat-select w-full max-w-none"
-                    >
-                      <option v-for="p in resolvedAllProtocols" :key="p.id" :value="p.id">
-                        {{ p.name }} ({{ (p.habits || []).length }} habits)
-                      </option>
-                    </select>
-                  </div>
-                </div>
-
-                <!-- Included Habits Preview -->
-                <div>
-                  <div class="flex items-center justify-between mb-1">
-                    <span class="proto-label">
-                      Included Habits ({{ (editingStudioProtocol.habits || []).length }})
-                    </span>
-                  </div>
-                  <div class="max-h-36 overflow-y-auto space-y-1 proto-panel p-2 rounded-lg proto-line">
-                    <div
-                      v-for="(h, idx) in (editingStudioProtocol.habits || [])"
-                      :key="h.id || idx"
-                      class="proto-ink flex items-center justify-between py-0.5 proto-line last:border-0"
-                    >
-                      <span class="truncate mr-2">#{{ idx + 1 }} {{ h.name }}</span>
-                      <span class="proto-ink mono-num proto-muted shrink-0">+{{ h.points }} pts</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="proto-cat-form-foot flex justify-end gap-2 mt-4 pt-3 proto-line">
-                <button type="button" class="btn btn--secondary btn--sm" @click="isStudioEditorOpen = false">
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  class="btn btn--primary-action btn--sm"
-                  @click="handleSaveStudioProtocol"
-                  id="proto-editor-save-btn"
-                >
-                  <Check class="icon-xs" />
-                  <span>Save &amp; Activate</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- ── SUB-MODAL 2: EXPORT / IMPORT / SHARE MODAL ── -->
-          <div v-if="isShareModalOpen" class="proto-cat-form-overlay" id="proto-studio-share-modal">
-            <div class="proto-cat-form-card max-w-md">
-              <div class="proto-cat-form-head flex items-center justify-between pb-3 border-b border-slate-200 mb-3">
-                <h4 class="proto-strong flex items-center gap-2">
-                  <Share2 class="icon-xs text-sky-400" />
-                  <span>{{ shareModalMode === 'export' ? 'Export & Share Protocol' : 'Import Protocol' }}</span>
-                </h4>
-                <button type="button" class="btn-icon" @click="isShareModalOpen = false">
-                  <X class="icon-xs" />
-                </button>
-              </div>
-
-              <!-- Export Mode -->
-              <div v-if="shareModalMode === 'export'" class="space-y-3">
-                <div class="proto-muted">
-                  Share <strong>{{ exportTargetProtocol?.name }}</strong> via one-click link or JSON file.
-                </div>
-
-                <!-- One-Click Shareable Link -->
-                <div>
-                  <label class="block proto-label mb-1">Shareable Universal URL</label>
-                  <div class="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      readonly
-                      :value="exportShareUrl"
-                      id="proto-share-url-input"
-                      class="proto-text-input mono-num proto-muted"
-                    />
-                    <button
-                      type="button"
-                      class="btn btn--secondary btn--sm shrink-0"
-                      @click="handleCopyShareUrl"
-                      id="proto-copy-share-url-btn"
-                    >
-                      <Check v-if="copySuccessType === 'url'" class="icon-xs proto-ink" />
-                      <Copy v-else class="icon-xs" />
-                      <span>{{ copySuccessType === 'url' ? 'Copied' : 'Copy' }}</span>
-                    </button>
-                  </div>
-                </div>
-
-                <!-- JSON Payload -->
-                <div>
-                  <label class="block proto-label mb-1">JSON Blueprint Manifest</label>
-                  <textarea
-                    readonly
-                    :value="exportJsonString"
-                    id="proto-export-json-textarea"
-                    rows="6"
-                    class="proto-text-input mono-num text-[10px] font-mono leading-tight"
-                  ></textarea>
-                </div>
-
-                <div class="flex items-center justify-end gap-2 pt-2 proto-line">
-                  <button
-                    type="button"
-                    class="btn btn--secondary btn--sm"
-                    @click="handleCopyJson"
-                    id="proto-copy-json-btn"
-                  >
-                    <Copy class="icon-xs" />
-                    <span>Copy JSON</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn--primary-action btn--sm"
-                    @click="handleDownloadJson"
-                    id="proto-download-json-btn"
-                  >
-                    <Download class="icon-xs" />
-                    <span>Download .json</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- Import Mode -->
-              <div v-else class="space-y-3">
-                <div class="proto-muted">
-                  Paste a JSON protocol manifest or upload a downloaded <code>.json</code> file.
-                </div>
-
-                <div v-if="importValidationError" class="habit-modal__alert proto-ink proto-panel p-2 rounded">
-                  {{ importValidationError }}
-                </div>
-
-                <div>
-                  <label class="block proto-label mb-1">Paste JSON Manifest</label>
-                  <textarea
-                    v-model="importJsonInput"
-                    id="proto-import-json-input"
-                    placeholder='{"protocol": { "name": "Biohacker Protocol", "wakeTime": "05:00", ... }}'
-                    rows="7"
-                    class="proto-text-input mono-num text-[10px] font-mono leading-tight"
-                  ></textarea>
-                </div>
-
-                <div>
-                  <label class="block proto-label mb-1">Or Upload JSON File</label>
-                  <input
-                    type="file"
-                    accept=".json"
-                    @change="handleImportFileUpload"
-                    id="proto-import-file-input"
-                    class="proto-muted proto-file"
-                  />
-                </div>
-
-                <div class="flex items-center justify-end gap-2 pt-2 proto-line">
-                  <button type="button" class="btn btn--secondary btn--sm" @click="isShareModalOpen = false">
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn--primary-action btn--sm"
-                    @click="handleSubmitImport"
-                    id="proto-import-submit-btn"
-                  >
-                    <Upload class="icon-xs" />
-                    <span>Validate &amp; Import</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- ── TAB 4: PROCEDURAL AUDIO & HAPTICS ── -->
-        <div v-else-if="currentSection === 'audio'" class="proto-section">
-          <div class="proto-info-banner">
-            <Volume2 class="icon-sm icon-gold" />
-            <p>
-              Habuilt synthesizes 100% native offline audio waveforms using the browser Web Audio API.
-              Zero network latency, zero MP3 downloads, and fully responsive acoustic feedback.
-            </p>
-          </div>
-
-          <!-- Master Audio Toggle -->
-          <div class="proto-audio-card">
-            <div class="proto-audio-card__head">
-              <div class="proto-audio-card__icon-wrap">
-                <Volume2 v-if="soundEnabled" class="icon-sm proto-ink" />
-                <VolumeX v-else class="icon-sm proto-muted" />
-              </div>
-              <div class="proto-audio-card__info">
-                <strong>Sound</strong>
-                <p>Play a short chime when a habit is marked done.</p>
-              </div>
-              <button
-                type="button"
-                id="proto-audio-toggle-btn"
-                class="btn btn--sm"
-                :class="soundEnabled ? 'btn--primary-action' : 'btn--secondary'"
-                @click="handleToggleSound"
-              >
-                <span>{{ soundEnabled ? 'Audio Enabled' : 'Audio Muted' }}</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Master Volume Slider -->
-          <div class="proto-audio-card" :class="{ 'proto-audio-card--disabled': !soundEnabled }">
-            <div class="proto-audio-card__head">
-              <div class="proto-tier-control__label">
-                <Sliders class="icon-xs text-sky-400" />
-                <strong>Volume</strong>
-              </div>
-              <span class="mono-num text-sky-400 proto-strong">{{ soundVolume }}%</span>
-            </div>
-            <div class="proto-audio-slider-wrap">
               <input
                 id="proto-audio-volume-slider"
+                v-model.number="soundVolume"
                 type="range"
                 min="0"
                 max="100"
                 step="5"
-                v-model.number="soundVolume"
+                :disabled="!soundEnabled"
+                class="pset-slider"
                 @input="handleVolumeChange"
-                class="proto-slider proto-slider--half"
               />
             </div>
-            <p class="proto-tier-control__desc">How loud the chime is.</p>
-          </div>
 
-          <!-- Acoustic Timbre / Profile Selector -->
-          <div class="proto-audio-card" :class="{ 'proto-audio-card--disabled': !soundEnabled }">
-            <label class="proto-audio-card__title">
-              <Sparkles class="icon-xs icon-gold" />
-              <span>Sound</span>
-            </label>
-            <div class="proto-sound-profiles-grid">
-              <button
-                type="button"
-                class="proto-sound-profile-btn"
-                :class="{ 'proto-sound-profile-btn--active': soundProfile === 'epic' }"
-                @click="handleSetProfile('epic')"
-              >
-                <div class="proto-sound-profile-btn__head">
+            <div class="pset-panel">
+              <span class="pset-label">Chime style</span>
+              <div class="pset-choice-grid pset-choice-grid--3">
+                <button
+                  type="button"
+                  class="pset-choice-btn"
+                  :class="{ 'pset-choice-btn--active': soundProfile === 'epic' }"
+                  :disabled="!soundEnabled"
+                  @click="handleSetProfile('epic')"
+                >
                   <strong>Bright</strong>
-                </div>
-                <small>A fuller chime.</small>
-              </button>
-
-              <button
-                type="button"
-                class="proto-sound-profile-btn"
-                :class="{ 'proto-sound-profile-btn--active': soundProfile === 'zen' }"
-                @click="handleSetProfile('zen')"
-              >
-                <div class="proto-sound-profile-btn__head">
+                  <span>A fuller chime.</span>
+                </button>
+                <button
+                  type="button"
+                  class="pset-choice-btn"
+                  :class="{ 'pset-choice-btn--active': soundProfile === 'zen' }"
+                  :disabled="!soundEnabled"
+                  @click="handleSetProfile('zen')"
+                >
                   <strong>Quiet</strong>
-                </div>
-                <small>A softer chime.</small>
-              </button>
-
-              <button
-                type="button"
-                class="proto-sound-profile-btn"
-                :class="{ 'proto-sound-profile-btn--active': soundProfile === 'minimal' }"
-                @click="handleSetProfile('minimal')"
-              >
-                <div class="proto-sound-profile-btn__head">
+                  <span>A softer chime.</span>
+                </button>
+                <button
+                  type="button"
+                  class="pset-choice-btn"
+                  :class="{ 'pset-choice-btn--active': soundProfile === 'minimal' }"
+                  :disabled="!soundEnabled"
+                  @click="handleSetProfile('minimal')"
+                >
                   <strong>Short</strong>
+                  <span>A brief click.</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pset-panel">
+              <span class="pset-label">Preview sounds</span>
+              <div class="pset-actions-start">
+                <button
+                  id="proto-audition-anchor-btn"
+                  type="button"
+                  class="pset-btn pset-btn--secondary"
+                  :disabled="!soundEnabled"
+                  @click="auditionCue('anchor')"
+                >
+                  <Play :size="15" aria-hidden="true" />
+                  <span>Check-in chime</span>
+                </button>
+                <button
+                  id="proto-audition-gong-btn"
+                  type="button"
+                  class="pset-btn pset-btn--secondary"
+                  :disabled="!soundEnabled"
+                  @click="auditionCue('highfive')"
+                >
+                  <Play :size="15" aria-hidden="true" />
+                  <span>Milestone chime</span>
+                </button>
+                <button
+                  id="proto-audition-emote-btn"
+                  type="button"
+                  class="pset-btn pset-btn--secondary"
+                  :disabled="!soundEnabled"
+                  @click="auditionCue('emote')"
+                >
+                  <Play :size="15" aria-hidden="true" />
+                  <span>Reminder pulse</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ── DAILY GOALS (SCORING) ── -->
+          <section v-else-if="activeSection === 'scoring'" class="pset-pane" aria-labelledby="pset-goals-title">
+            <div class="pset-note-banner">
+              <Sparkles :size="16" class="pset-icon-accent" aria-hidden="true" />
+              <p>
+                Scheduled points today: <strong class="mono-num">{{ todayPossibleDailyPoints }} pts</strong>. Milestones can scale automatically or use fixed point thresholds.
+              </p>
+            </div>
+
+            <div class="pset-choice-grid pset-choice-grid--2">
+              <button
+                type="button"
+                class="pset-choice-btn"
+                :class="{ 'pset-choice-btn--active': scoringMode === 'percent' }"
+                :aria-pressed="scoringMode === 'percent'"
+                @click="scoringMode = 'percent'"
+              >
+                <strong>Scale by percentage</strong>
+                <span>Adjusts automatically as your list changes.</span>
+              </button>
+              <button
+                type="button"
+                class="pset-choice-btn"
+                :class="{ 'pset-choice-btn--active': scoringMode === 'fixed' }"
+                :aria-pressed="scoringMode === 'fixed'"
+                @click="scoringMode = 'fixed'"
+              >
+                <strong>Fixed points</strong>
+                <span>Use exact daily point numbers.</span>
+              </button>
+            </div>
+
+            <div v-if="scoringMode === 'percent'" class="pset-stack">
+              <div class="pset-panel">
+                <div class="pset-panel__head">
+                  <label for="pset-goal-floor" class="pset-label">Baseline target</label>
+                  <span class="pset-value mono-num">{{ floorPct }}% ({{ previewPoints.floor }} pts)</span>
                 </div>
-                <small>A short tick.</small>
-              </button>
-            </div>
-          </div>
-
-          <!-- Real-Time Audition Strip -->
-          <div class="proto-audio-card" :class="{ 'proto-audio-card--disabled': !soundEnabled }">
-            <label class="proto-audio-card__title">
-              <Bell class="icon-xs proto-ink" />
-              <span>Audition Real-Time Audio Cues</span>
-            </label>
-            <div class="proto-audition-grid">
-              <button
-                type="button"
-                id="proto-audition-anchor-btn"
-                class="btn btn--secondary btn--sm proto-audition-btn"
-                @click="auditionCue('anchor')"
-              >
-                <Play class="icon-xs proto-ink" />
-                <span>Shared Anchor Chime</span>
-              </button>
-              <button
-                type="button"
-                id="proto-audition-gong-btn"
-                class="btn btn--secondary btn--sm proto-audition-btn"
-                @click="auditionCue('highfive')"
-              >
-                <Play class="icon-xs proto-ink" />
-                <span>Partner chime</span>
-              </button>
-              <button
-                type="button"
-                id="proto-audition-emote-btn"
-                class="btn btn--secondary btn--sm proto-audition-btn"
-                @click="auditionCue('emote')"
-              >
-                <Play class="icon-xs text-sky-400" />
-                <span>Partner Emote Pulse</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="currentSection === 'solar'" class="proto-section">
-          <!-- Information Banner -->
-          <div class="proto-info-banner">
-            <Shield class="icon-sm proto-ink" />
-            <p>
-              <strong>Solar timing on this device.</strong>
-              Use local dawn and dusk or set fixed times.
-            </p>
-          </div>
-
-          <!-- SECTION 1: CIRCADIAN ASTRONOMICAL SOLAR CALCULATION -->
-          <div class="proto-card">
-            <div class="proto-card__header">
-              <div class="proto-card__title">
-                <Sun class="icon-xs proto-ink" />
-                <span>NOAA Astronomical Solar Calculation (Offline Zenith)</span>
+                <input id="pset-goal-floor" v-model.number="floorPct" type="range" min="10" max="40" step="5" class="pset-slider" />
+                <p class="pset-muted">A lighter minimum to protect your rhythm on busy days.</p>
               </div>
-              <div class="proto-badge-status" :class="solarCalculationMode === 'astronomical' ? 'proto-badge--active' : 'proto-badge--muted'">
-                {{ solarCalculationMode === 'astronomical' ? '☀️ NOAA Algorithmic Active' : '⏰ Fixed Clock Active' }}
+
+              <div class="pset-panel">
+                <div class="pset-panel__head">
+                  <label for="pset-goal-half" class="pset-label">Steady day target</label>
+                  <span class="pset-value mono-num">{{ halfPct }}% ({{ previewPoints.half }} pts)</span>
+                </div>
+                <input id="pset-goal-half" v-model.number="halfPct" type="range" min="35" max="75" step="5" class="pset-slider" />
+                <p class="pset-muted">A solid midpoint for ordinary weekdays.</p>
+              </div>
+
+              <div class="pset-panel">
+                <div class="pset-panel__head">
+                  <label for="pset-goal-full" class="pset-label">Full day target</label>
+                  <span class="pset-value mono-num">{{ fullPct }}% ({{ previewPoints.full }} pts)</span>
+                </div>
+                <input id="pset-goal-full" v-model.number="fullPct" type="range" min="80" max="120" step="5" class="pset-slider" />
+                <p class="pset-muted">Your complete planned score for the day.</p>
               </div>
             </div>
 
-            <!-- Mode Selector -->
-            <div class="proto-mode-selector mb-3">
-              <button
-                type="button"
-                class="proto-mode-btn"
-                :class="{ 'proto-mode-btn--active': solarCalculationMode === 'astronomical' }"
-                @click="handleToggleSolarMode('astronomical')"
-                id="proto-solar-mode-astronomical"
-              >
-                <span>Astronomical Solar Zenith</span>
-                <small>Offline NOAA ephemeris by coordinates</small>
-              </button>
-              <button
-                type="button"
-                class="proto-mode-btn"
-                :class="{ 'proto-mode-btn--active': solarCalculationMode === 'fixed' }"
-                @click="handleToggleSolarMode('fixed')"
-                id="proto-solar-mode-fixed"
-              >
-                <span>Standard Fixed Schedule</span>
-                <small>Preset hours (05:00, 09:00, 17:00, 21:00)</small>
-              </button>
+            <div v-else class="pset-grid-3">
+              <label class="pset-field">
+                <span>Baseline (pts)</span>
+                <input v-model.number="fixedFloor" type="number" min="1" max="100" class="pset-input mono-num" />
+              </label>
+              <label class="pset-field">
+                <span>Steady day (pts)</span>
+                <input v-model.number="fixedHalf" type="number" min="1" max="100" class="pset-input mono-num" />
+              </label>
+              <label class="pset-field">
+                <span>Full day (pts)</span>
+                <input v-model.number="fixedFull" type="number" min="1" max="100" class="pset-input mono-num" />
+              </label>
             </div>
 
-            <!-- Live Computed Solar Ephemeris Display -->
-            <div class="proto-ephemeris-card">
-              <div class="proto-ephemeris-card__header">
+            <div class="pset-preview">
+              <div class="pset-preview__head">
+                <h4 id="pset-goals-title" class="pset-h4">Preview on today’s list</h4>
+                <button type="button" class="pset-btn pset-btn--ghost" @click="resetTiersToDefault">
+                  <RotateCcw :size="15" aria-hidden="true" />
+                  <span>Reset defaults</span>
+                </button>
+              </div>
+              <dl class="pset-preview__grid">
+                <div class="pset-preview__stat">
+                  <dt>Baseline</dt>
+                  <dd class="mono-num">{{ previewPoints.floor }} pts</dd>
+                </div>
+                <div class="pset-preview__stat">
+                  <dt>Steady day</dt>
+                  <dd class="mono-num">{{ previewPoints.half }} pts</dd>
+                </div>
+                <div class="pset-preview__stat">
+                  <dt>Full day</dt>
+                  <dd class="mono-num">{{ previewPoints.full }} pts</dd>
+                </div>
+              </dl>
+            </div>
+          </section>
+
+          <!-- ── SCHEDULE & DAYLIGHT ── -->
+          <section v-else-if="activeSection === 'schedule'" class="pset-pane" aria-labelledby="pset-schedule-title">
+            <div class="pset-panel">
+              <div class="pset-panel__head">
                 <div>
-                  <span class="proto-ephemeris-card__city">{{ userCoordinates.city || 'Current Coordinates' }}</span>
-                  <span class="proto-ephemeris-card__coords mono-num">({{ (userCoordinates.lat || 0).toFixed(4) }}°N, {{ (userCoordinates.lon || 0).toFixed(4) }}°E)</span>
+                  <h4 id="pset-schedule-title" class="pset-h4">Time blocks</h4>
+                  <p class="pset-muted">Customize the group labels and hours used on Today and Habits.</p>
                 </div>
-                <span class="proto-ephemeris-phase-badge">
-                  {{ currentPhase?.icon }} {{ currentPhase?.name }}
+                <button type="button" class="pset-btn pset-btn--ghost" @click="resetSlotsToDefault">
+                  <RotateCcw :size="15" aria-hidden="true" />
+                  <span>Reset defaults</span>
+                </button>
+              </div>
+
+              <div class="pset-slots">
+                <div v-for="(slot, key) in localSlots" :key="key" class="pset-slot-row">
+                  <label class="pset-field">
+                    <span>Block name</span>
+                    <input v-model="slot.label" type="text" class="pset-input" placeholder="e.g. Morning" />
+                  </label>
+                  <label class="pset-field">
+                    <span>Time window</span>
+                    <input v-model="slot.time" type="text" class="pset-input mono-num" placeholder="e.g. 05:00 to 08:30" />
+                  </label>
+                  <button
+                    v-if="!['morning', 'work', 'evening'].includes(key)"
+                    type="button"
+                    class="pset-btn pset-btn--danger pset-btn--icon"
+                    aria-label="Remove time block"
+                    @click="removeCustomSlot(key)"
+                  >
+                    <Trash2 :size="16" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <div class="pset-actions-start">
+                <button type="button" class="pset-btn pset-btn--secondary" @click="addCustomSlot">
+                  <Plus :size="16" aria-hidden="true" />
+                  <span>Add time block</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pset-panel">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 class="pset-h4">Daylight schedule</h4>
+                  <p class="pset-muted">Match atmosphere to local sunrise and sunset on this device, or use fixed hours.</p>
+                </div>
+                <span class="pset-status-pill" :class="{ 'pset-status-pill--active': solarCalculationMode === 'astronomical' }">
+                  {{ solarCalculationMode === 'astronomical' ? 'Sunlight active' : 'Fixed clock' }}
                 </span>
               </div>
 
-              <div class="proto-ephemeris-grid">
-                <div class="proto-ephemeris-pill">
-                  <span class="proto-ephemeris-pill__label">Dawn (Twilight)</span>
-                  <strong class="proto-ephemeris-pill__time mono-num">{{ computedSolarSchedule.dawn || '05:30' }}</strong>
-                </div>
-                <div class="proto-ephemeris-pill">
-                  <span class="proto-ephemeris-pill__label">Sunrise</span>
-                  <strong class="proto-ephemeris-pill__time mono-num">{{ computedSolarSchedule.sunrise || '06:00' }}</strong>
-                </div>
-                <div class="proto-ephemeris-pill proto-ephemeris-pill--zenith">
-                  <span class="proto-ephemeris-pill__label">Solar Noon</span>
-                  <strong class="proto-ephemeris-pill__time mono-num">{{ computedSolarSchedule.solarNoon || '12:00' }}</strong>
-                </div>
-                <div class="proto-ephemeris-pill">
-                  <span class="proto-ephemeris-pill__label">Sunset</span>
-                  <strong class="proto-ephemeris-pill__time mono-num">{{ computedSolarSchedule.sunset || '18:00' }}</strong>
-                </div>
-                <div class="proto-ephemeris-pill">
-                  <span class="proto-ephemeris-pill__label">Dusk (Civil)</span>
-                  <strong class="proto-ephemeris-pill__time mono-num">{{ computedSolarSchedule.dusk || '18:30' }}</strong>
-                </div>
+              <div class="pset-choice-grid pset-choice-grid--2">
+                <button
+                  id="proto-solar-mode-astronomical"
+                  type="button"
+                  class="pset-choice-btn"
+                  :class="{ 'pset-choice-btn--active': solarCalculationMode === 'astronomical' }"
+                  @click="handleToggleSolarMode('astronomical')"
+                >
+                  <strong>Sunlight hours</strong>
+                  <span>Calculated offline from coordinates.</span>
+                </button>
+                <button
+                  id="proto-solar-mode-fixed"
+                  type="button"
+                  class="pset-choice-btn"
+                  :class="{ 'pset-choice-btn--active': solarCalculationMode === 'fixed' }"
+                  @click="handleToggleSolarMode('fixed')"
+                >
+                  <strong>Fixed clock</strong>
+                  <span>Static day boundaries (05:00, 09:00, 17:00, 21:00).</span>
+                </button>
               </div>
-            </div>
 
-            <!-- Quick City Presets -->
-            <div class="proto-presets-section mt-3">
-              <label class="proto-label">Quick Regional Presets</label>
-              <div class="proto-city-chips">
+              <div class="pset-solar-readout">
+                <div class="pset-solar-readout__head">
+                  <strong>{{ userCoordinates.city || 'Saved coordinates' }}</strong>
+                  <span class="pset-muted mono-num">
+                    ({{ (userCoordinates.lat || 0).toFixed(4) }}, {{ (userCoordinates.lon || 0).toFixed(4) }})
+                  </span>
+                </div>
+                <dl class="pset-solar-times">
+                  <div><dt>Dawn</dt><dd class="mono-num">{{ computedSolarSchedule.dawn || '05:30' }}</dd></div>
+                  <div><dt>Sunrise</dt><dd class="mono-num">{{ computedSolarSchedule.sunrise || '06:00' }}</dd></div>
+                  <div><dt>Midday</dt><dd class="mono-num">{{ computedSolarSchedule.solarNoon || '12:00' }}</dd></div>
+                  <div><dt>Sunset</dt><dd class="mono-num">{{ computedSolarSchedule.sunset || '18:00' }}</dd></div>
+                  <div><dt>Dusk</dt><dd class="mono-num">{{ computedSolarSchedule.dusk || '18:30' }}</dd></div>
+                </dl>
+              </div>
+
+              <div class="pset-chips">
                 <button
                   v-for="preset in SOLAR_CITY_PRESETS"
                   :key="preset.city"
                   type="button"
-                  class="proto-city-chip"
-                  :class="{ 'proto-city-chip--active': userCoordinates.city === preset.city }"
+                  class="pset-chip"
+                  :class="{ 'pset-chip--active': userCoordinates.city === preset.city }"
                   @click="handleApplyCityPreset(preset)"
                 >
                   {{ preset.label }}
                 </button>
               </div>
-            </div>
 
-            <!-- Custom Coordinates Form & GPS Auto-Detection -->
-            <div class="proto-coords-form mt-3">
-              <label class="proto-label">Custom Geo Coordinates &amp; Offline Ephemeris</label>
-              <div class="proto-coords-inputs">
-                <div class="proto-input-field">
-                  <span class="proto-input-addon">Latitude</span>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    min="-90"
-                    max="90"
-                    aria-label="Latitude"
-                    v-model.number="localLat"
-                    class="proto-text-input mono-num"
-                    placeholder="e.g. 30.7333"
-                  />
+              <div class="pset-coords-grid">
+                <label class="pset-field">
+                  <span>Latitude</span>
+                  <input v-model.number="localLat" type="number" step="0.0001" min="-90" max="90" class="pset-input mono-num" />
+                </label>
+                <label class="pset-field">
+                  <span>Longitude</span>
+                  <input v-model.number="localLon" type="number" step="0.0001" min="-180" max="180" class="pset-input mono-num" />
+                </label>
+                <div class="pset-coords-actions">
+                  <button type="button" class="pset-btn pset-btn--secondary" @click="handleSaveCustomCoords">
+                    <MapPin :size="15" aria-hidden="true" />
+                    <span>Apply</span>
+                  </button>
+                  <button type="button" class="pset-btn pset-btn--secondary" :disabled="isGpsLocating" @click="handleDetectGps">
+                    <Navigation :size="15" aria-hidden="true" />
+                    <span>{{ isGpsLocating ? 'Locating…' : 'Use GPS' }}</span>
+                  </button>
                 </div>
-                <div class="proto-input-field">
-                  <span class="proto-input-addon">Longitude</span>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    min="-180"
-                    max="180"
-                    aria-label="Longitude"
-                    v-model.number="localLon"
-                    class="proto-text-input mono-num"
-                    placeholder="e.g. 76.7794"
-                  />
-                </div>
-                <button
-                  type="button"
-                  class="btn btn--secondary btn--sm"
-                  @click="handleSaveCustomCoords"
-                >
-                  <MapPin class="icon-xs proto-ink" />
-                  <span>Apply Coords</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn btn--secondary btn--sm"
-                  :disabled="isGpsLocating"
-                  @click="handleDetectGps"
-                  title="Detect coordinates via browser geolocation"
-                >
-                  <Navigation class="icon-xs text-sky-400" :class="{ 'animate-spin': isGpsLocating }" />
-                  <span>{{ isGpsLocating ? 'Detecting...' : 'Detect GPS' }}</span>
-                </button>
               </div>
             </div>
-          </div>
+          </section>
 
-        </div>
-
-        <div v-if="currentSection === 'security'" class="proto-section">
-          <div class="proto-card" id="proto-account-management-card">
-            <div class="proto-card__header">
-              <div class="proto-card__title">
-                <AlertTriangle class="icon-xs proto-ink" />
-                <span>Account data</span>
-              </div>
-            </div>
-
-            <div class="proto-account-actions-grid mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <!-- Export Data -->
-              <div class="proto-account-action-card p-3 rounded-xl proto-panel proto-line">
-                <div class="proto-strong flex items-center gap-1.5">
-                  <Download class="icon-xs proto-ink" />
-                  <span>Export Personal Data</span>
+          <!-- ── STARTER ROUTINES ── -->
+          <section v-else-if="activeSection === 'presets'" class="pset-pane" aria-labelledby="pset-routines-title">
+            <!-- Inline List View -->
+            <template v-if="studioView === 'list'">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 id="pset-routines-title" class="pset-h4">Routines &amp; blueprints</h4>
+                  <p class="pset-muted">Activate a starter list or manage custom JSON exports.</p>
                 </div>
-                <p class="proto-muted mt-1 leading-snug">
-                  Download a JSON file of your check-ins, settings, protocols, biomarkers, and monthly state from this account.
+                <div class="pset-actions-start">
+                  <button id="proto-studio-import-btn" type="button" class="pset-btn pset-btn--secondary" @click="openImportProtocolModal">
+                    <Upload :size="15" aria-hidden="true" />
+                    <span>Import JSON</span>
+                  </button>
+                  <button id="proto-studio-create-btn" type="button" class="pset-btn pset-btn--primary" @click="openCreateProtocol">
+                    <Plus :size="15" aria-hidden="true" />
+                    <span>New routine</span>
+                  </button>
+                </div>
+              </div>
+
+              <ul class="pset-routine-list">
+                <li
+                  v-for="proto in resolvedAllProtocols"
+                  :id="`proto-card-${proto.id}`"
+                  :key="proto.id"
+                  class="pset-routine-row"
+                  :class="{ 'pset-routine-row--active': activeProtocolId === proto.id || activeProtocol?.id === proto.id }"
+                >
+                  <div class="pset-routine-row__info">
+                    <div class="pset-routine-row__head">
+                      <component :is="resolveProtocolIconComponent(proto.icon)" :size="17" class="pset-icon-accent" aria-hidden="true" />
+                      <strong>{{ proto.name }}</strong>
+                      <span v-if="proto.id.startsWith('custom-') || proto.isRemote" class="pset-tag">Custom</span>
+                    </div>
+                    <p class="pset-muted">{{ proto.tagline || proto.description }}</p>
+                    <div class="pset-routine-hours mono-num">
+                      <span><Sun :size="13" aria-hidden="true" /> {{ proto.wakeTime || '05:00' }}</span>
+                      <span><Zap :size="13" aria-hidden="true" /> {{ proto.workStart || '08:30' }} to {{ proto.workEnd || '18:00' }}</span>
+                      <span><Moon :size="13" aria-hidden="true" /> {{ proto.sleepTime || '22:00' }}</span>
+                      <span>{{ (proto.habits || []).length }} habits</span>
+                    </div>
+                  </div>
+
+                  <div class="pset-routine-row__actions">
+                    <button
+                      :id="`proto-switch-btn-${proto.id}`"
+                      type="button"
+                      class="pset-btn"
+                      :class="(activeProtocolId === proto.id || activeProtocol?.id === proto.id) ? 'pset-btn--secondary' : 'pset-btn--primary'"
+                      @click="handleSelectProtocol(proto.id)"
+                    >
+                      <Check v-if="activeProtocolId === proto.id || activeProtocol?.id === proto.id" :size="15" aria-hidden="true" />
+                      <span>{{ (activeProtocolId === proto.id || activeProtocol?.id === proto.id) ? 'Active' : 'Activate' }}</span>
+                    </button>
+                    <button
+                      :id="`proto-clone-btn-${proto.id}`"
+                      type="button"
+                      class="pset-btn pset-btn--secondary pset-btn--icon"
+                      aria-label="Clone routine"
+                      title="Clone routine"
+                      @click="openCloneProtocol(proto)"
+                    >
+                      <Copy :size="15" aria-hidden="true" />
+                    </button>
+                    <button
+                      :id="`proto-export-btn-${proto.id}`"
+                      type="button"
+                      class="pset-btn pset-btn--secondary pset-btn--icon"
+                      aria-label="Export or share routine"
+                      title="Export or share routine"
+                      @click="openExportProtocol(proto)"
+                    >
+                      <Share2 :size="15" aria-hidden="true" />
+                    </button>
+                    <button
+                      v-if="proto.id.startsWith('custom-') || proto.isRemote"
+                      :id="`proto-del-btn-${proto.id}`"
+                      type="button"
+                      class="pset-btn pset-btn--danger pset-btn--icon"
+                      aria-label="Delete custom routine"
+                      title="Delete custom routine"
+                      @click="handleDeleteStudioProtocol(proto.id)"
+                    >
+                      <Trash2 :size="15" aria-hidden="true" />
+                    </button>
+                  </div>
+                </li>
+              </ul>
+
+              <div class="pset-panel pset-wizard-row">
+                <div>
+                  <strong>Need help choosing?</strong>
+                  <p class="pset-muted">Answer four quick questions to build a starting list for your schedule.</p>
+                </div>
+                <button type="button" class="pset-btn pset-btn--secondary" @click="handleOpenWizard">
+                  <Sparkles :size="15" aria-hidden="true" />
+                  <span>Open guided setup</span>
+                </button>
+              </div>
+            </template>
+
+            <!-- Inline Routine Editor -->
+            <div v-else-if="studioView === 'editor'" id="proto-studio-editor-modal" class="pset-subview">
+              <div class="pset-subview__bar">
+                <button type="button" class="pset-btn pset-btn--ghost" @click="studioView = 'list'">
+                  <ArrowLeft :size="16" aria-hidden="true" />
+                  <span>Back to routines</span>
+                </button>
+                <h4 class="pset-h4">Custom routine editor</h4>
+              </div>
+
+              <label class="pset-field" for="proto-editor-name-input">
+                <span>Routine name</span>
+                <input id="proto-editor-name-input" v-model="editingStudioProtocol.name" type="text" class="pset-input" placeholder="e.g. Weekday steady list" />
+              </label>
+
+              <div class="pset-grid-2">
+                <label class="pset-field" for="proto-editor-badge-input">
+                  <span>Label</span>
+                  <input id="proto-editor-badge-input" v-model="editingStudioProtocol.badge" type="text" class="pset-input" placeholder="e.g. Custom" />
+                </label>
+                <label class="pset-field" for="proto-editor-tagline-input">
+                  <span>Short summary</span>
+                  <input id="proto-editor-tagline-input" v-model="editingStudioProtocol.tagline" type="text" class="pset-input" placeholder="e.g. Daily focus and sleep hours" />
+                </label>
+              </div>
+
+              <div class="pset-panel">
+                <span class="pset-label">Daily schedule anchors</span>
+                <div class="pset-grid-2">
+                  <label class="pset-field" for="proto-editor-wake-input">
+                    <span>Wake target</span>
+                    <input id="proto-editor-wake-input" v-model="editingStudioProtocol.wakeTime" type="time" class="pset-input mono-num" />
+                  </label>
+                  <label class="pset-field" for="proto-editor-sleep-input">
+                    <span>Sleep target</span>
+                    <input id="proto-editor-sleep-input" v-model="editingStudioProtocol.sleepTime" type="time" class="pset-input mono-num" />
+                  </label>
+                  <label class="pset-field" for="proto-editor-work-start-input">
+                    <span>Work starts</span>
+                    <input id="proto-editor-work-start-input" v-model="editingStudioProtocol.workStart" type="time" class="pset-input mono-num" />
+                  </label>
+                  <label class="pset-field" for="proto-editor-work-end-input">
+                    <span>Work ends</span>
+                    <input id="proto-editor-work-end-input" v-model="editingStudioProtocol.workEnd" type="time" class="pset-input mono-num" />
+                  </label>
+                </div>
+                <p class="pset-muted mono-num">
+                  Morning: {{ computedEditorWindows.morning }}, Work: {{ computedEditorWindows.work }}, Evening: {{ computedEditorWindows.evening }}
                 </p>
-                <button
-                  type="button"
-                  class="btn btn--secondary btn--sm mt-3 w-full"
-                  @click="handleExportAllUserData"
-                  id="proto-export-data-btn"
-                >
-                  <Download class="icon-xs" />
-                  <span>Download JSON Export</span>
-                </button>
               </div>
 
-              <!-- Delete Account & Data -->
-              <div class="proto-account-action-card proto-panel p-3 rounded-xl">
-                <div class="text-xs proto-strong proto-ink flex items-center gap-1.5">
-                  <Trash2 class="icon-xs proto-ink" />
-                  <span>Delete your account</span>
+              <div class="pset-panel">
+                <span class="pset-label">Starting habits</span>
+                <div class="pset-grid-3">
+                  <button
+                    type="button"
+                    class="pset-btn"
+                    :class="starterHabitOption === 'current' ? 'pset-btn--primary' : 'pset-btn--secondary'"
+                    @click="handleStarterOptionChange('current')"
+                  >
+                    Current ({{ (habits || []).length }})
+                  </button>
+                  <button
+                    type="button"
+                    class="pset-btn"
+                    :class="starterHabitOption === 'blank' ? 'pset-btn--primary' : 'pset-btn--secondary'"
+                    @click="handleStarterOptionChange('blank')"
+                  >
+                    Clean slate (5)
+                  </button>
+                  <button
+                    type="button"
+                    class="pset-btn"
+                    :class="starterHabitOption === 'preset' ? 'pset-btn--primary' : 'pset-btn--secondary'"
+                    @click="handleStarterOptionChange('preset')"
+                  >
+                    From blueprint
+                  </button>
                 </div>
-                <p class="proto-muted mt-1 leading-snug">
-                  Request permanent deletion of your habit data and remove your partner connections.
-                </p>
-                <button
-                  type="button"
-                  class="btn btn--danger btn--sm mt-3 w-full"
-                  ref="deleteTrigger"
-                  @click="setDeleteConfirmation(true)"
-                  id="proto-delete-account-btn"
+                <select
+                  v-if="starterHabitOption === 'preset'"
+                  v-model="presetToCloneId"
+                  class="pset-select"
+                  aria-label="Choose blueprint"
+                  @change="handleStarterOptionChange('preset')"
                 >
-                  <Trash2 class="icon-xs" />
-                  <span>Delete Account...</span>
+                  <option v-for="p in resolvedAllProtocols" :key="p.id" :value="p.id">
+                    {{ p.name }} ({{ (p.habits || []).length }} habits)
+                  </option>
+                </select>
+                <ul class="pset-mini-list">
+                  <li v-for="(h, idx) in (editingStudioProtocol.habits || [])" :key="h.id || idx">
+                    <span>{{ idx + 1 }}. {{ h.name }}</span>
+                    <span class="mono-num">+{{ h.points }} pts</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div class="pset-subview__foot">
+                <button type="button" class="pset-btn pset-btn--secondary" @click="studioView = 'list'">Cancel</button>
+                <button id="proto-editor-save-btn" type="button" class="pset-btn pset-btn--primary" @click="handleSaveStudioProtocol">
+                  <Check :size="15" aria-hidden="true" />
+                  <span>Save &amp; activate</span>
                 </button>
               </div>
             </div>
 
-            <!-- Delete Confirmation Box -->
-            <div v-if="isDeleteConfirmOpen" class="proto-delete-confirm-box proto-panel mt-3 p-3.5 rounded-xl" id="proto-delete-confirm-box">
-              <div class="text-xs proto-strong proto-ink flex items-center gap-2">
-                <AlertTriangle class="icon-xs" />
-                <span>Confirm Irreversible Account Deletion</span>
+            <!-- Inline Export / Import Share View -->
+            <div v-else id="proto-studio-share-modal" class="pset-subview">
+              <div class="pset-subview__bar">
+                <button type="button" class="pset-btn pset-btn--ghost" @click="studioView = 'list'">
+                  <ArrowLeft :size="16" aria-hidden="true" />
+                  <span>Back to routines</span>
+                </button>
+                <h4 class="pset-h4">{{ shareModalMode === 'export' ? 'Export routine' : 'Import routine' }}</h4>
               </div>
-              <p class="proto-ink mt-1 leading-relaxed">
-                Type <strong class="proto-strong font-mono proto-chip px-1 py-0.5 rounded">DELETE</strong> to remove your habit data and partner connections. Habuilt will tell you if it could not remove your sign-in.
+
+              <template v-if="shareModalMode === 'export'">
+                <p class="pset-muted">Share <strong>{{ exportTargetProtocol?.name }}</strong> by link or JSON file.</p>
+                <div class="pset-field">
+                  <label for="proto-share-url-input">Shareable link</label>
+                  <div class="pset-inline-copy">
+                    <input id="proto-share-url-input" type="text" readonly :value="exportShareUrl" class="pset-input mono-num" />
+                    <button id="proto-copy-share-url-btn" type="button" class="pset-btn pset-btn--secondary" @click="handleCopyShareUrl">
+                      <Check v-if="copySuccessType === 'url'" :size="15" aria-hidden="true" />
+                      <Copy v-else :size="15" aria-hidden="true" />
+                      <span>{{ copySuccessType === 'url' ? 'Copied' : 'Copy' }}</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="pset-field">
+                  <label for="proto-export-json-textarea">Routine JSON</label>
+                  <textarea id="proto-export-json-textarea" readonly :value="exportJsonString" rows="6" class="pset-textarea mono-num"></textarea>
+                </div>
+                <div class="pset-subview__foot">
+                  <button id="proto-copy-json-btn" type="button" class="pset-btn pset-btn--secondary" @click="handleCopyJson">
+                    <Copy :size="15" aria-hidden="true" />
+                    <span>Copy JSON</span>
+                  </button>
+                  <button id="proto-download-json-btn" type="button" class="pset-btn pset-btn--primary" @click="handleDownloadJson">
+                    <Download :size="15" aria-hidden="true" />
+                    <span>Download .json</span>
+                  </button>
+                </div>
+              </template>
+
+              <template v-else>
+                <p class="pset-muted">Paste a routine JSON manifest or upload a downloaded <code>.json</code> file.</p>
+                <p v-if="importValidationError" class="pset-error" role="alert">{{ importValidationError }}</p>
+                <label class="pset-field" for="proto-import-json-input">
+                  <span>Paste JSON</span>
+                  <textarea id="proto-import-json-input" v-model="importJsonInput" rows="7" class="pset-textarea mono-num" placeholder='{"name": "My routine", "wakeTime": "06:00"}'></textarea>
+                </label>
+                <label class="pset-field" for="proto-import-file-input">
+                  <span>Or choose file</span>
+                  <input id="proto-import-file-input" type="file" accept=".json" class="pset-file" @change="handleImportFileUpload" />
+                </label>
+                <div class="pset-subview__foot">
+                  <button type="button" class="pset-btn pset-btn--secondary" @click="studioView = 'list'">Cancel</button>
+                  <button id="proto-import-submit-btn" type="button" class="pset-btn pset-btn--primary" @click="handleSubmitImport">
+                    <Upload :size="15" aria-hidden="true" />
+                    <span>Import &amp; activate</span>
+                  </button>
+                </div>
+              </template>
+            </div>
+          </section>
+
+          <!-- ── CATEGORIES & ORDER ── -->
+          <section v-else-if="activeSection === 'taxonomy'" class="pset-pane" aria-labelledby="pset-tax-title">
+            <template v-if="!isCategoryFormOpen">
+              <div class="pset-panel__head">
+                <div class="pset-seg-tabs" role="group" aria-label="Category view">
+                  <button
+                    id="proto-subtab-categories"
+                    type="button"
+                    class="pset-seg-btn"
+                    :class="{ 'pset-seg-btn--active': taxonomySubTab === 'categories' }"
+                    :aria-pressed="taxonomySubTab === 'categories'"
+                    @click="taxonomySubTab = 'categories'"
+                  >
+                    Categories ({{ taxonomyCategories.length }})
+                  </button>
+                  <button
+                    id="proto-subtab-order"
+                    type="button"
+                    class="pset-seg-btn"
+                    :class="{ 'pset-seg-btn--active': taxonomySubTab === 'order' }"
+                    :aria-pressed="taxonomySubTab === 'order'"
+                    @click="taxonomySubTab = 'order'"
+                  >
+                    Habit order ({{ localHabitList.length }})
+                  </button>
+                </div>
+
+                <div v-if="taxonomySubTab === 'categories'" class="pset-actions-start">
+                  <button id="proto-reset-categories-btn" type="button" class="pset-btn pset-btn--ghost" @click="handleResetCategories">
+                    <RotateCcw :size="15" aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                  <button id="proto-add-category-btn" type="button" class="pset-btn pset-btn--primary" @click="openNewCategoryForm">
+                    <Plus :size="15" aria-hidden="true" />
+                    <span>New category</span>
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="taxonomySubTab === 'categories'" class="pset-list-wrap">
+                <h4 id="pset-tax-title" class="sr-only">Habit categories</h4>
+                <ul class="pset-cat-list">
+                  <li
+                    v-for="cat in taxonomyCategories"
+                    :id="`proto-category-card-${cat.id}`"
+                    :key="cat.id"
+                    class="pset-cat-row"
+                  >
+                    <div class="pset-cat-row__left">
+                      <span class="pset-cat-icon" :style="{ backgroundColor: cat.accentColor + '22', color: cat.accentColor }">
+                        <component :is="resolveCategoryIconComponent(cat.icon)" :size="16" aria-hidden="true" />
+                      </span>
+                      <div>
+                        <strong class="pset-cat-row__name">{{ cat.label }}</strong>
+                        <p class="pset-muted mono-num">+{{ cat.defaultPoints }} pts default</p>
+                      </div>
+                    </div>
+                    <div class="pset-cat-row__actions">
+                      <button
+                        :id="`proto-edit-cat-${cat.id}`"
+                        type="button"
+                        class="pset-btn pset-btn--secondary pset-btn--icon"
+                        aria-label="Edit category"
+                        @click="openEditCategoryForm(cat)"
+                      >
+                        <Edit2 :size="15" aria-hidden="true" />
+                      </button>
+                      <button
+                        v-if="cat.isCustom"
+                        :id="`proto-delete-cat-${cat.id}`"
+                        type="button"
+                        class="pset-btn pset-btn--danger pset-btn--icon"
+                        aria-label="Delete custom category"
+                        @click="handleDeleteCategory(cat.id)"
+                      >
+                        <Trash2 :size="15" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+
+              <div v-else class="pset-list-wrap">
+                <h4 id="pset-tax-title" class="pset-h4">Checklist order</h4>
+                <p v-if="localHabitList.length === 0" class="pset-muted">No active habits loaded yet.</p>
+                <ul v-else class="pset-order-list">
+                  <li v-for="(habit, idx) in localHabitList" :id="`proto-habit-row-${habit.id}`" :key="habit.id" class="pset-order-row">
+                    <div class="pset-order-row__left">
+                      <span class="pset-order-index mono-num">{{ idx + 1 }}</span>
+                      <div class="pset-order-row__meta">
+                        <strong>{{ habit.name }}</strong>
+                        <span class="pset-muted mono-num">+{{ habit.points }} pts, {{ habit.timeSlot || 'anytime' }}</span>
+                      </div>
+                    </div>
+                    <div class="pset-order-row__controls">
+                      <select
+                        :id="`proto-habit-cat-select-${habit.id}`"
+                        class="pset-select"
+                        :value="habit.category || 'ops'"
+                        :aria-label="`Category for ${habit.name}`"
+                        @change="handleHabitCategoryChange(habit.id, $event.target.value)"
+                      >
+                        <option v-for="c in taxonomyCategories" :key="c.id" :value="c.id">{{ c.label }}</option>
+                      </select>
+                      <button
+                        :id="`proto-move-up-${habit.id}`"
+                        type="button"
+                        class="pset-btn pset-btn--secondary pset-btn--icon"
+                        :disabled="idx === 0"
+                        aria-label="Move habit up"
+                        @click="handleMoveHabitUp(habit.id)"
+                      >
+                        <ArrowUp :size="15" aria-hidden="true" />
+                      </button>
+                      <button
+                        :id="`proto-move-down-${habit.id}`"
+                        type="button"
+                        class="pset-btn pset-btn--secondary pset-btn--icon"
+                        :disabled="idx === localHabitList.length - 1"
+                        aria-label="Move habit down"
+                        @click="handleMoveHabitDown(habit.id)"
+                      >
+                        <ArrowDown :size="15" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+            </template>
+
+            <!-- Inline Category Editor -->
+            <div v-else id="proto-category-modal" class="pset-subview">
+              <div class="pset-subview__bar">
+                <button type="button" class="pset-btn pset-btn--ghost" @click="isCategoryFormOpen = false">
+                  <ArrowLeft :size="16" aria-hidden="true" />
+                  <span>Back to categories</span>
+                </button>
+                <h4 class="pset-h4">{{ isEditingCategory ? 'Edit category' : 'New category' }}</h4>
+              </div>
+
+              <label class="pset-field" for="proto-category-name-input">
+                <span>Category name</span>
+                <input id="proto-category-name-input" v-model="editingCategory.label" type="text" class="pset-input" placeholder="e.g. Mobility and rest" />
+              </label>
+
+              <div class="pset-field">
+                <span>Color accent</span>
+                <div class="pset-swatches">
+                  <button
+                    v-for="color in COLOR_PALETTE_PRESETS"
+                    :key="color"
+                    type="button"
+                    class="pset-swatch-btn"
+                    :class="{ 'pset-swatch-btn--active': editingCategory.accentColor === color }"
+                    :aria-label="'Select color ' + color"
+                    @click="editingCategory.accentColor = color"
+                  >
+                    <span class="pset-swatch-dot" :style="{ backgroundColor: color }">
+                      <Check v-if="editingCategory.accentColor === color" :size="14" aria-hidden="true" />
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="pset-field">
+                <span>Icon</span>
+                <div class="pset-icon-grid">
+                  <button
+                    v-for="iconName in CATEGORY_ICON_OPTIONS"
+                    :key="iconName"
+                    type="button"
+                    class="pset-icon-choice"
+                    :class="{ 'pset-icon-choice--active': editingCategory.icon === iconName }"
+                    @click="editingCategory.icon = iconName"
+                  >
+                    <component :is="resolveCategoryIconComponent(iconName)" :size="16" aria-hidden="true" />
+                    <span>{{ iconName }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="pset-field">
+                <span>Default points</span>
+                <div class="pset-actions-start">
+                  <button
+                    v-for="pts in [1, 2, 3, 5]"
+                    :key="'pts-' + pts"
+                    type="button"
+                    class="pset-btn"
+                    :class="editingCategory.defaultPoints === pts ? 'pset-btn--primary' : 'pset-btn--secondary'"
+                    @click="editingCategory.defaultPoints = pts"
+                  >
+                    +{{ pts }} {{ pts === 1 ? 'pt' : 'pts' }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="pset-subview__foot">
+                <button type="button" class="pset-btn pset-btn--secondary" @click="isCategoryFormOpen = false">Cancel</button>
+                <button id="proto-save-category-btn" type="button" class="pset-btn pset-btn--primary" @click="handleSaveCategory">
+                  <Check :size="15" aria-hidden="true" />
+                  <span>Save category</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ── ACCOUNT ── -->
+          <section v-else-if="activeSection === 'security'" id="proto-account-management-card" class="pset-pane" aria-labelledby="pset-account-title">
+            <div class="pset-panel">
+              <h4 id="pset-account-title" class="pset-h4">Personal data &amp; backup</h4>
+              <p class="pset-muted">
+                Download a JSON archive of your check-ins, settings, routines, and observation logs saved to this account.
               </p>
-              <div class="flex items-center gap-2 mt-2.5">
-                <input
-                  ref="deleteInput"
-                  type="text"
-                  v-model="deleteConfirmText"
-                  placeholder="Type DELETE"
-                  aria-label="Type DELETE to confirm"
-                  id="proto-delete-confirm-input"
-                  class="proto-text-input mono-num text-xs uppercase flex-1"
-                />
-                <button
-                  type="button"
-                  class="btn btn--danger btn--sm shrink-0 proto-strong proto-strong"
-                  :disabled="deleteConfirmText !== 'DELETE' || isDeletingAccount"
-                  @click="handleConfirmAccountDeletion"
-                  id="proto-delete-confirm-final-btn"
-                >
-                  <span>{{ isDeletingAccount ? 'Purging...' : 'Permanently Delete' }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn btn--secondary btn--sm shrink-0"
-                  @click="setDeleteConfirmation(false)"
-                >
-                  <span>Keep my account</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div class="proto-card mt-3">
-            <div class="proto-card__header">
-              <div class="proto-card__title">
-                <Shield class="icon-xs proto-ink" />
-                <span>Account session</span>
-              </div>
-            </div>
-            <p class="proto-muted mt-2 leading-relaxed">Habuilt keeps this account behind your sign-in. The device lock covers the phone. This screen does not keep a separate vault.</p>
-          </div>
-
-          <!-- SECTION 4: PRODUCTION SENTRY ERROR MONITORING & TELEMETRY -->
-          <div v-if="serverSentryConfigured" class="proto-card proto-card--telemetry mt-3" id="proto-telemetry-monitoring-card">
-            <div class="proto-card__header">
-              <div class="proto-card__title">
-                <Bug class="icon-xs text-sky-400" />
-                <span>Production Error Monitoring &amp; Sentry Telemetry</span>
-              </div>
-              <div class="proto-badge-status proto-badge--active">
-                Server tunnel
-              </div>
-            </div>
-
-            <p class="proto-muted mt-2 leading-relaxed">
-              Client telemetry keeps runtime exceptions in a local ring buffer and can send them through the first-party Sentry tunnel. The buffer is not encrypted.
-            </p>
-
-            <!-- Metrics Pill Row -->
-            <div class="proto-telemetry-metrics-row mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div class="p-2.5 rounded-lg proto-panel proto-line text-center">
-                <span class="text-[10px] uppercase proto-strong proto-muted block tracking-wider">Ring Buffer</span>
-                <span class="proto-strong mono-num">{{ telemetryStatus.ringBufferCount }} / 50</span>
-              </div>
-              <div class="p-2.5 rounded-lg proto-panel proto-line text-center">
-                <span class="text-[10px] uppercase proto-strong proto-muted block tracking-wider">Offline Spool</span>
-                <span class="proto-body font-black proto-ink mono-num">{{ telemetryStatus.spoolCount }} pending</span>
-              </div>
-              <div class="p-2.5 rounded-lg proto-panel proto-line text-center">
-                <span class="text-[10px] uppercase proto-strong proto-muted block tracking-wider">Ingest Route</span>
-                <span class="proto-body proto-strong text-sky-400 truncate block">/api/telemetry/tunnel</span>
-              </div>
-              <div class="p-2.5 rounded-lg proto-panel proto-line text-center">
-                <span class="text-[10px] uppercase proto-strong proto-muted block tracking-wider">Upstream</span>
-                <span class="proto-body proto-strong proto-ink truncate block">{{ telemetryStatus.sentryHost || 'Local Sovereign' }}</span>
-              </div>
-            </div>
-
-            <!-- Action Controls -->
-            <div class="proto-telemetry-actions mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                class="btn btn--primary-action btn--sm flex items-center gap-1.5"
-                :disabled="isSendingTestTelemetry"
-                @click="handleSendTestTelemetry"
-                id="btn-test-sentry-event"
-              >
-                <Activity class="icon-xs" :class="{ 'animate-spin': isSendingTestTelemetry }" />
-                <span>{{ isSendingTestTelemetry ? 'Routing Anomaly...' : 'Send Test Anomaly' }}</span>
-              </button>
-
-            </div>
-
-            <div v-if="testTelemetryMessage" class="mt-2 text-xs mono-num" :class="testTelemetryMessage.startsWith('✅') ? 'proto-ink' : 'proto-ink'">
-              {{ testTelemetryMessage }}
-            </div>
-          </div>
-        </div>
-
-        <!-- ══ TAB 6: CATEGORIES & ORDER TAXONOMY ══ -->
-        <div v-if="currentSection === 'taxonomy'" class="proto-section proto-section--taxonomy animate-fadeIn">
-          <!-- Info Banner -->
-          <div class="proto-info-banner">
-            <Sparkles class="icon-sm icon-gold shrink-0" />
-            <div>
-              <strong>Custom Category &amp; Habit Sequence Engine:</strong>
-              Design bespoke categories with tailored colors and icons, and prioritize your daily habits with fluid Up/Down ordering.
-            </div>
-          </div>
-
-          <!-- Sub-Tab Navigation -->
-          <div class="proto-taxonomy-subtabs">
-            <button
-              type="button"
-              class="proto-taxonomy-subtab"
-              :class="{ 'proto-taxonomy-subtab--active': taxonomySubTab === 'categories' }"
-              @click="taxonomySubTab = 'categories'"
-              id="proto-subtab-categories"
-            >
-              <Palette class="icon-xs" />
-              <span>Category Manager ({{ taxonomyCategories.length }})</span>
-            </button>
-            <button
-              type="button"
-              class="proto-taxonomy-subtab"
-              :class="{ 'proto-taxonomy-subtab--active': taxonomySubTab === 'order' }"
-              @click="taxonomySubTab = 'order'"
-              id="proto-subtab-order"
-            >
-              <Sliders class="icon-xs" />
-              <span>Habit Sequence ({{ localHabitList.length }})</span>
-            </button>
-          </div>
-
-          <!-- ── SUBSECTION 1: CATEGORY MANAGER ── -->
-          <div v-if="taxonomySubTab === 'categories'" class="proto-taxonomy-view">
-            <div class="flex items-center justify-between mb-3">
-              <div class="proto-muted">
-                Click any category to edit its color, icon, or point weight.
-              </div>
-              <div class="flex items-center gap-2">
-                <button
-                  type="button"
-                  class="btn btn--secondary btn--xs"
-                  @click="handleResetCategories"
-                  title="Reset to default system categories"
-                  id="proto-reset-categories-btn"
-                >
-                  <RotateCcw class="icon-xs" />
-                  <span>Reset Defaults</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn btn--primary-action btn--xs"
-                  @click="openNewCategoryForm"
-                  id="proto-add-category-btn"
-                >
-                  <Plus class="icon-xs" />
-                  <span>New Category</span>
+              <div class="pset-actions-start">
+                <button id="proto-export-data-btn" type="button" class="pset-btn pset-btn--secondary" @click="handleExportAllUserData">
+                  <Download :size="16" aria-hidden="true" />
+                  <span>Download JSON export</span>
                 </button>
               </div>
             </div>
 
-            <!-- Categories Grid -->
-            <div class="proto-categories-grid">
-              <div
-                v-for="cat in taxonomyCategories"
-                :key="cat.id"
-                class="proto-category-card"
-                :style="{ borderColor: cat.accentColor + '55', boxShadow: '0 4px 14px ' + cat.accentColor + '15' }"
-                :id="`proto-category-card-${cat.id}`"
-              >
-                <div class="proto-cat-icon-badge" :style="{ background: cat.accentColor + '20', color: cat.accentColor }">
-                  <component :is="resolveCategoryIconComponent(cat.icon)" class="icon-sm" />
-                </div>
-                <div class="proto-cat-details">
-                  <div class="proto-cat-title-row">
-                    <strong class="proto-cat-name">{{ cat.label }}</strong>
-                    <span v-if="cat.isCustom" class="proto-cat-custom-pill">Custom</span>
-                  </div>
-                  <div class="proto-cat-meta-row">
-                    <span class="proto-cat-id mono-num">#{{ cat.id }}</span>
-                    <span class="proto-cat-points mono-num">+{{ cat.defaultPoints }} pts</span>
-                  </div>
-                </div>
-                <div class="proto-cat-actions">
+            <div class="pset-panel">
+              <h4 class="pset-h4">Account session</h4>
+              <p class="pset-muted">
+                Habuilt keeps this account behind your sign-in. Your device lock covers local storage on this phone or browser.
+              </p>
+            </div>
+
+            <div class="pset-panel pset-panel--danger">
+              <h4 class="pset-h4">Delete account</h4>
+              <p class="pset-muted">
+                Permanently remove your habit data and disconnect any active partner links.
+              </p>
+              <div class="pset-actions-start">
+                <button
+                  id="proto-delete-account-btn"
+                  ref="deleteTrigger"
+                  type="button"
+                  class="pset-btn pset-btn--danger"
+                  @click="setDeleteConfirmation(true)"
+                >
+                  <Trash2 :size="16" aria-hidden="true" />
+                  <span>Delete account</span>
+                </button>
+              </div>
+
+              <div v-if="isDeleteConfirmOpen" id="proto-delete-confirm-box" class="pset-confirm-box">
+                <p class="pset-confirm-box__text">
+                  Type <strong>delete</strong> below to confirm permanent removal of your account data. Habuilt will tell you if sign-in removal did not complete.
+                </p>
+                <div class="pset-confirm-box__row">
+                  <input
+                    id="proto-delete-confirm-input"
+                    ref="deleteInput"
+                    v-model="deleteConfirmText"
+                    type="text"
+                    placeholder="Type delete"
+                    aria-label="Type delete to confirm"
+                    class="pset-input"
+                  />
                   <button
+                    id="proto-delete-confirm-final-btn"
                     type="button"
-                    class="btn-icon btn-icon--subtle"
-                    title="Edit category"
-                    :id="`proto-edit-cat-${cat.id}`"
-                    @click="openEditCategoryForm(cat)"
+                    class="pset-btn pset-btn--danger"
+                    :disabled="!deleteConfirmMatches || isDeletingAccount"
+                    @click="handleConfirmAccountDeletion"
                   >
-                    <Edit2 class="icon-xs" />
+                    {{ isDeletingAccount ? 'Removing…' : 'Confirm deletion' }}
                   </button>
+                  <button type="button" class="pset-btn pset-btn--secondary" @click="setDeleteConfirmation(false)">
+                    Keep account
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <details v-if="serverSentryConfigured" id="proto-telemetry-monitoring-card" class="pset-diagnostics">
+              <summary class="pset-diagnostics__summary">
+                <span class="pset-panel__title-inline">
+                  <Bug :size="16" aria-hidden="true" />
+                  <span>Error diagnostics</span>
+                </span>
+                <ChevronDown :size="16" class="pset-diagnostics__chevron" aria-hidden="true" />
+              </summary>
+              <div class="pset-diagnostics__body">
+                <p class="pset-muted">
+                  Recent runtime errors stay in an unencrypted local buffer and can be exported or sent through the app’s diagnostics route.
+                </p>
+                <dl class="pset-diag-metrics">
+                  <div>
+                    <dt>Local log</dt>
+                    <dd class="mono-num">{{ telemetryStatus.ringBufferCount }} / 50</dd>
+                  </div>
+                  <div>
+                    <dt>Queued reports</dt>
+                    <dd class="mono-num">{{ telemetryStatus.spoolCount }}</dd>
+                  </div>
+                  <div>
+                    <dt>Destination</dt>
+                    <dd>{{ telemetryStatus.sentryHost || 'Local only' }}</dd>
+                  </div>
+                </dl>
+                <div class="pset-actions-start">
                   <button
-                    v-if="cat.isCustom"
+                    id="btn-test-sentry-event"
                     type="button"
-                    class="btn-icon btn-icon--danger"
-                    title="Delete custom category"
-                    :id="`proto-delete-cat-${cat.id}`"
-                    @click="handleDeleteCategory(cat.id)"
+                    class="pset-btn pset-btn--secondary"
+                    :disabled="isSendingTestTelemetry"
+                    @click="handleSendTestTelemetry"
                   >
-                    <Trash2 class="icon-xs" />
+                    <Activity :size="15" aria-hidden="true" />
+                    <span>{{ isSendingTestTelemetry ? 'Sending…' : 'Send test report' }}</span>
+                  </button>
+                  <button type="button" class="pset-btn pset-btn--secondary" @click="handleExportDiagnosticsArchive">
+                    <Download :size="15" aria-hidden="true" />
+                    <span>Export log</span>
+                  </button>
+                  <button type="button" class="pset-btn pset-btn--ghost" @click="handlePurgeTelemetryBuffer">
+                    Clear log
                   </button>
                 </div>
+                <p v-if="testTelemetryMessage" class="pset-muted mono-num">{{ testTelemetryMessage }}</p>
               </div>
-            </div>
-
-            <!-- Inline Category Edit Modal / Form -->
-            <div v-if="isCategoryFormOpen" class="proto-cat-form-overlay" id="proto-category-modal">
-              <div class="proto-cat-form-card">
-                <div class="proto-cat-form-head flex items-center justify-between pb-3 border-b border-slate-200 mb-3">
-                  <h4 class="proto-strong flex items-center gap-2">
-                    <Palette class="icon-xs proto-ink" />
-                    <span>{{ isEditingCategory ? 'Edit Category' : 'Create Custom Category' }}</span>
-                  </h4>
-                  <button type="button" class="btn-icon" @click="isCategoryFormOpen = false">
-                    <X class="icon-xs" />
-                  </button>
-                </div>
-
-                <div class="proto-cat-form-body space-y-3">
-                  <div>
-                    <label class="block proto-label mb-1">Category Name</label>
-                    <input
-                      type="text"
-                      v-model="editingCategory.label"
-                      id="proto-category-name-input"
-                      placeholder="e.g. Biohacking & Recovery"
-                      class="proto-text-input"
-                    />
-                  </div>
-
-                  <div>
-                    <label class="block proto-label mb-1.5">Accent Color Swatch</label>
-                    <div class="proto-color-swatches">
-                      <button
-                        v-for="color in COLOR_PALETTE_PRESETS"
-                        :key="color"
-                        type="button"
-                        class="proto-color-dot"
-                        :style="{ backgroundColor: color }"
-                        :class="{ 'proto-color-dot--active': editingCategory.accentColor === color }"
-                        @click="editingCategory.accentColor = color"
-                        :title="color"
-                      >
-                        <Check v-if="editingCategory.accentColor === color" class="icon-xs proto-strong" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label class="block proto-label mb-1.5">Category Icon</label>
-                    <div class="proto-icon-picker-grid">
-                      <button
-                        v-for="iconName in CATEGORY_ICON_OPTIONS"
-                        :key="iconName"
-                        type="button"
-                        class="proto-icon-btn"
-                        :class="{ 'proto-icon-btn--active': editingCategory.icon === iconName }"
-                        @click="editingCategory.icon = iconName"
-                      >
-                        <component :is="resolveCategoryIconComponent(iconName)" class="icon-xs" />
-                        <span class="text-[9px] truncate">{{ iconName }}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label class="block proto-label mb-1">Default Habit Points</label>
-                    <div class="flex items-center gap-2">
-                      <button
-                        v-for="pts in [1, 2, 3, 5]"
-                        :key="'pts-' + pts"
-                        type="button"
-                        class="btn btn--xs"
-                        :class="editingCategory.defaultPoints === pts ? 'btn--primary-action' : 'btn--secondary'"
-                        @click="editingCategory.defaultPoints = pts"
-                      >
-                        +{{ pts }} pt{{ pts > 1 ? 's' : '' }}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="proto-cat-form-foot flex justify-end gap-2 mt-4 pt-3 proto-line">
-                  <button type="button" class="btn btn--secondary btn--sm" @click="isCategoryFormOpen = false">
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn--primary-action btn--sm"
-                    @click="handleSaveCategory"
-                    id="proto-save-category-btn"
-                  >
-                    <Check class="icon-xs" />
-                    <span>Save Category</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- ── SUBSECTION 2: HABIT SEQUENCE REORDERING ── -->
-          <div v-else-if="taxonomySubTab === 'order'" class="proto-taxonomy-view">
-            <div class="proto-muted mb-2">
-              Move habits up or down to set their sequence on the daily tracker.
-            </div>
-
-            <div v-if="localHabitList.length === 0" class="proto-empty-keys">
-              <p>No active habits loaded for this protocol.</p>
-            </div>
-
-            <div v-else class="proto-habits-reorder-list">
-              <div
-                v-for="(habit, idx) in localHabitList"
-                :key="habit.id"
-                class="proto-reorder-row"
-                :id="`proto-habit-row-${habit.id}`"
-              >
-                <div class="proto-reorder-left">
-                  <span class="proto-drag-grip proto-muted">
-                    <GripVertical class="icon-xs" />
-                  </span>
-                  <span class="proto-order-badge mono-num">#{{ idx + 1 }}</span>
-                  <div class="proto-habit-info">
-                    <strong class="proto-habit-title">{{ habit.name }}</strong>
-                    <div class="flex items-center gap-2 mt-0.5">
-                      <span class="proto-habit-pts mono-num">+{{ habit.points }} pts</span>
-                      <span class="proto-habit-slot-pill">{{ habit.timeSlot || 'anytime' }}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="proto-reorder-right">
-                  <!-- Category Selector Dropdown -->
-                  <select
-                    class="proto-cat-select"
-                    :value="habit.category || 'ops'"
-                    @change="handleHabitCategoryChange(habit.id, $event.target.value)"
-                    :title="`Reassign category for ${habit.name}`"
-                    :id="`proto-habit-cat-select-${habit.id}`"
-                  >
-                    <option v-for="c in taxonomyCategories" :key="c.id" :value="c.id">
-                      {{ c.label }}
-                    </option>
-                  </select>
-
-                  <!-- Reorder Chevrons -->
-                  <div class="proto-chevron-btns">
-                    <button
-                      type="button"
-                      class="btn-icon btn-icon--xs"
-                      :disabled="idx === 0"
-                      :id="`proto-move-up-${habit.id}`"
-                      @click="handleMoveHabitUp(habit.id)"
-                      title="Move Up"
-                    >
-                      <ArrowUp class="icon-xs" />
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-icon btn-icon--xs"
-                      :disabled="idx === localHabitList.length - 1"
-                      :id="`proto-move-down-${habit.id}`"
-                      @click="handleMoveHabitDown(habit.id)"
-                      title="Move Down"
-                    >
-                      <ArrowDown class="icon-xs" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+            </details>
+          </section>
         </div>
       </div>
 
-      <!-- Modal Footer -->
-      <div v-if="currentSection !== 'reminders'" class="modal-footer proto-settings-footer">
-        <button type="button" class="btn btn--secondary" @click="emit('close')">
-          Cancel
-        </button>
-        <button type="button" class="btn btn--primary-action" @click="handleSaveAll">
-          <Save class="icon-xs" />
-          <span>Save Changes</span>
-        </button>
-      </div>
+      <footer class="pset-footer">
+        <template v-if="sectionHasBufferedSave">
+          <p class="pset-footer__status" :class="{ 'pset-footer__status--dirty': hasBufferedChanges }">
+            {{ hasBufferedChanges ? 'Unsaved changes' : 'Changes apply when saved' }}
+          </p>
+          <div class="pset-footer__actions">
+            <button type="button" class="pset-btn pset-btn--secondary" @click="emit('close')">
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="pset-btn pset-btn--primary"
+              @click="handleSaveAll"
+            >
+              <Save :size="16" aria-hidden="true" />
+              <span>Save changes</span>
+            </button>
+          </div>
+        </template>
+        <template v-else>
+          <p class="pset-footer__status">Changes in this section apply right away</p>
+          <div class="pset-footer__actions">
+            <button type="button" class="pset-btn pset-btn--primary" @click="emit('close')">
+              Done
+            </button>
+          </div>
+        </template>
+      </footer>
     </div>
   </div>
 </template>
 
 <style scoped>
-.proto-settings-modal {
-  max-width: 680px;
-  width: 95%;
-  background: #F7F8F2;
-  border: 1px solid #E4E6DC;
-  border-radius: 28px;
-  box-shadow: 0 25px 60px -15px rgba(15, 23, 42, 0.15), 0 0 0 1px rgba(15, 23, 42, 0.05);
-  display: flex;
-  flex-direction: column;
-  max-height: 90vh;
-  overflow: hidden;
-}
-
-.proto-settings-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  background: var(--surface-inset, #f1f5f9);
-  border-bottom: 1px solid var(--surface-border, #e2e8f0);
-  padding: 0 0.75rem;
-  gap: 0.25rem 0.5rem;
-  overflow-x: hidden;
-  flex-shrink: 0;
-}
-
-.proto-settings-tabs--advanced { background: #fff; }
-.proto-reminders { display: grid; justify-items: start; gap: 10px; }
-.proto-reminders h4 { margin: 0; font-size: 1rem; }
-.proto-reminders p { margin: 0; }
-.proto-reminders [aria-live] p + p { margin-top: 4px; }
-.proto-reminders .btn { min-height: 44px; white-space: normal; }
-
-.proto-settings-tab {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 0.7rem 0.75rem;
-  background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--text-muted, #64748b);
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  white-space: normal;
-  text-align: left;
-  flex: 1 1 8.5rem;
-}
-.proto-settings-tab:focus-visible,
-.proto-icon-btn:focus-visible,
-.proto-mode-btn:focus-visible {
-  outline: 2px solid #0C110D;
-  outline-offset: -2px;
-}
-
-.proto-settings-tab:hover {
-  color: var(--text-primary, #0C110D);
-}
-
-.proto-settings-tab--active {
-  color: var(--brand-gold, #0C110D);
-  border-bottom-color: var(--brand-gold, #D9F27A);
-}
-
-.proto-settings-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: 1.5rem;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-}
-
-.proto-info-banner {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-  padding: 0.85rem 1rem;
-  background: rgba(217, 242, 122, 0.08);
-  border: 1px solid rgba(217, 242, 122, 0.25);
-  border-radius: 10px;
-  font-size: 0.85rem;
-  line-height: 1.45;
-  color: var(--text-primary, #0C110D);
-}
-
-.proto-mode-selector {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.75rem;
-}
-
-.proto-mode-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: 0.75rem 1rem;
-  background: var(--surface-card, #ffffff);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 10px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  text-align: left;
-}
-
-.proto-mode-btn span {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--text-primary, #0C110D);
-}
-
-.proto-mode-btn small {
-  font-size: 0.75rem;
-  color: var(--text-muted, #64748b);
-  margin-top: 0.2rem;
-}
-
-.proto-mode-btn--active {
-  background: rgba(217, 242, 122, 0.08);
-  border-color: var(--brand-gold, #0C110D);
-}
-
-.proto-mode-btn--active span {
-  color: var(--brand-gold, #0C110D);
-}
-
-.proto-sliders-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.proto-tier-control {
-  background: var(--surface-ground, #f8fafc);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 12px;
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.proto-tier-control__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.proto-tier-control__label {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.875rem;
-  color: var(--text-primary, #0C110D);
-}
-
-.proto-tier-control__value {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--text-primary, #0C110D);
-}
-
-.proto-pts-chip {
-  padding: 0.2rem 0.5rem;
-  background: rgba(217, 242, 122, 0.12);
-  border: 1px solid rgba(217, 242, 122, 0.25);
-  border-radius: 6px;
-  font-size: 0.75rem;
-  color: var(--brand-gold, #0C110D);
-}
-
-.proto-slider {
-  width: 100%;
-  accent-color: var(--brand-gold, #D9F27A);
-  cursor: pointer;
-}
-
-.proto-slider--floor { accent-color: #f59e0b; }
-.proto-slider--half { accent-color: #0ea5e9; }
-.proto-slider--full { accent-color: #D9F27A; }
-
-.proto-tier-control__desc {
-  font-size: 0.75rem;
-  color: var(--text-muted, #64748b);
-  margin: 0;
-}
-
-.proto-fixed-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 0.75rem;
-}
-
-.proto-fixed-item {
-  background: var(--surface-ground, #f8fafc);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 10px;
-  padding: 0.85rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.proto-fixed-item label {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--text-primary, #0C110D);
-}
-
-.proto-input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.proto-num-input {
-  width: 70px;
-  padding: 0.4rem 0.6rem;
-  background: #ffffff;
-  border: 1px solid var(--surface-border, #cbd5e1);
-  border-radius: 6px;
-  color: var(--text-primary, #0C110D);
-  font-size: 0.95rem;
-  font-weight: 700;
-  text-align: center;
-}
-
-.proto-preview-deck {
-  background: var(--surface-ground, #f8fafc);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 12px;
-  padding: 1rem;
-}
-
-.proto-preview-tag {
-  display: block;
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: var(--brand-gold, #0C110D);
-  margin-bottom: 0.6rem;
-}
-
-.proto-preview-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 0.75rem;
-}
-
-.proto-preview-box {
-  background: var(--surface-card, #ffffff);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 8px;
-  padding: 0.6rem;
-  text-align: center;
-}
-
-.proto-preview-title {
-  display: block;
-  font-size: 0.75rem;
-  color: var(--text-muted, #64748b);
-}
-
-.proto-preview-val {
-  font-size: 1.1rem;
-  font-weight: 800;
-  color: var(--text-primary, #0C110D);
-}
-
-/* Slots */
-.proto-slots-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.proto-slot-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem;
-  background: var(--surface-ground, #f8fafc);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 10px;
-}
-
-.proto-emoji-input {
-  width: 42px;
-  height: 42px;
-  text-align: center;
-  font-size: 1.3rem;
-  background: #ffffff;
-  border: 1px solid var(--surface-border, #cbd5e1);
-  border-radius: 8px;
-  color: var(--text-primary, #0C110D);
-}
-
-.proto-slot-fields {
-  display: grid;
-  grid-template-columns: 1.3fr 1fr;
-  gap: 0.5rem;
-  flex: 1;
-}
-
-.proto-slot-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-}
-
-.proto-slot-field label {
-  font-size: 0.7rem;
-  color: var(--text-muted, #64748b);
-}
-
-.proto-text-input {
-  padding: 0.4rem 0.6rem;
-  background: #ffffff;
-  border: 1px solid var(--surface-border, #cbd5e1);
-  border-radius: 6px;
-  color: var(--text-primary, #0C110D);
-  font-size: 0.85rem;
-}
-
-.proto-slots-actions {
-  display: flex;
-  gap: 0.75rem;
-  margin-top: 0.5rem;
-}
-
-/* Presets */
-.proto-presets-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 0.75rem;
-}
-
-.proto-preset-card {
-  background: var(--surface-card, #ffffff);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 12px;
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  transition: all 0.2s ease;
-}
-
-.proto-preset-card:hover {
-  border-color: rgba(217, 242, 122, 0.4);
-}
-
-.proto-preset-card--active {
-  background: rgba(217, 242, 122, 0.06);
-  border-color: var(--brand-gold, #0C110D);
-}
-
-.proto-preset-card__head {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.proto-preset-card__icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: var(--surface-inset, #f1f5f9);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.proto-preset-card__title {
-  margin: 0;
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--text-primary, #0C110D);
-}
-
-.proto-preset-card__badge {
-  font-size: 0.7rem;
-  color: var(--text-muted, #64748b);
-}
-
-.proto-preset-card__desc {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--text-muted, #64748b);
-  line-height: 1.4;
-  flex: 1;
-}
-
-.proto-wizard-launch-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 1rem;
-  background: var(--surface-ground, #f8fafc);
-  border: 1px dashed rgba(217, 242, 122, 0.35);
-  border-radius: 12px;
-  margin-top: 0.5rem;
-}
-
-.proto-wizard-launch-strip strong {
-  display: block;
-  font-size: 0.85rem;
-  color: var(--text-primary, #0C110D);
-}
-
-.proto-wizard-launch-strip p {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--text-muted, #64748b);
-}
-
-.proto-settings-footer {
-  padding: 1rem 1.5rem;
-  border-top: 1px solid var(--surface-border, #e2e8f0);
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.75rem;
-  background: #F7F8F2;
-  flex-shrink: 0;
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-}
-
-/* Audio & Haptics Styles */
-.proto-audio-card {
-  background: var(--surface-card, #ffffff);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 12px;
-  padding: 1.1rem;
-  margin-bottom: 1rem;
-  transition: opacity 0.2s ease, border-color 0.2s ease;
-}
-
-.proto-audio-card--disabled {
-  opacity: 0.45;
-  pointer-events: none;
-}
-
-.proto-audio-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.proto-audio-card__icon-wrap {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--surface-inset, #f1f5f9);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.proto-audio-card__info {
-  flex: 1;
-}
-
-.proto-audio-card__info strong {
-  display: block;
-  font-size: 0.9rem;
-  color: var(--text-primary, #0C110D);
-  margin-bottom: 2px;
-}
-
-.proto-audio-card__info p {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--text-muted, #64748b);
-  line-height: 1.35;
-}
-
-.proto-audio-card__title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.85rem;
-  font-weight: 700;
-  color: var(--text-primary, #0C110D);
-  margin-bottom: 0.75rem;
-}
-
-.proto-audio-slider-wrap {
-  margin: 0.75rem 0 0.5rem;
-}
-
-.proto-sound-profiles-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 0.75rem;
-}
-
-@media (max-width: 767px) {
-  .modal-backdrop {
-    align-items: flex-end;
-    padding: 0;
-  }
-  .proto-settings-modal {
-    width: 100%;
-    max-width: 100%;
-    max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px));
-    margin-top: auto;
-    border-radius: 22px 22px 0 0;
-  }
-  .modal-header {
-    align-items: flex-start;
-  }
-  .modal-title,
-  .modal-subtitle {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .modal-close-btn {
-    flex-shrink: 0;
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .proto-settings-tab {
-    white-space: normal;
-    flex: 1 1 46%;
-  }
-  .proto-settings-body {
-    padding: 16px;
-  }
-  .proto-settings-footer {
-    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-  }
-  .proto-sound-profiles-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.proto-sound-profile-btn {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.85rem;
-  border-radius: 10px;
-  background: var(--surface-ground, #f8fafc);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  cursor: pointer;
-  text-align: left;
-  transition: all 0.18s ease;
-}
-
-.proto-sound-profile-btn:hover {
-  background: var(--surface-inset, #f1f5f9);
-  border-color: rgba(217, 242, 122, 0.3);
-}
-
-.proto-sound-profile-btn--active {
-  background: rgba(217, 242, 122, 0.08);
-  border-color: var(--brand-gold, #0C110D);
-  box-shadow: 0 0 14px rgba(217, 242, 122, 0.12);
-}
-
-.proto-sound-profile-btn__head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.proto-sound-profile-btn__head strong {
-  font-size: 0.85rem;
-  color: var(--text-primary, #0C110D);
-}
-
-.proto-sound-profile-btn small {
-  font-size: 0.7rem;
-  color: var(--text-muted, #64748b);
-  line-height: 1.3;
-}
-
-.proto-audition-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.65rem;
-}
-
-.proto-audition-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* ── TAB 5: VAULT & SOLAR STYLES ── */
-.proto-badge-status {
-  font-size: 0.72rem;
-  padding: 0.2rem 0.5rem;
-  border-radius: 6px;
-  font-weight: 600;
-}
-.proto-badge--active {
-  background: rgba(217, 242, 122, 0.15);
-  color: #0C110D;
-  border: 1px solid rgba(217, 242, 122, 0.3);
-}
-.proto-badge--muted {
-  background: rgba(148, 163, 184, 0.1);
-  color: #64748b;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-}
-
-.proto-ephemeris-card {
-  background: var(--surface-ground, #f8fafc);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 12px;
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-.proto-ephemeris-card__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--surface-border, #e2e8f0);
-  padding-bottom: 0.5rem;
-}
-.proto-ephemeris-card__city {
-  font-weight: 600;
-  color: var(--text-primary, #0C110D);
-  font-size: 0.85rem;
-  margin-right: 0.5rem;
-}
-.proto-ephemeris-card__coords {
-  font-size: 0.75rem;
-  color: #64748b;
-}
-.proto-ephemeris-phase-badge {
-  font-size: 0.75rem;
-  background: rgba(217, 242, 122, 0.1);
-  color: var(--brand-gold, #0C110D);
-  padding: 0.2rem 0.5rem;
-  border-radius: 6px;
-  border: 1px solid rgba(217, 242, 122, 0.25);
-  font-weight: 600;
-}
-
-.proto-ephemeris-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-  gap: 0.5rem;
-}
-.proto-ephemeris-pill {
-  background: var(--surface-card, #ffffff);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 8px;
-  padding: 0.5rem;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-}
-.proto-ephemeris-pill--zenith {
-  background: rgba(217, 242, 122, 0.08);
-  border-color: rgba(217, 242, 122, 0.3);
-}
-.proto-ephemeris-pill__label {
-  font-size: 13px;
-  color: var(--text-secondary, #3A4338);
-}
-.proto-ephemeris-pill__time {
-  font-size: 0.95rem;
-  color: var(--text-primary, #0C110D);
-  font-weight: 700;
-}
-
-.proto-city-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-.proto-city-chip {
-  background: var(--surface-card, #ffffff);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 20px;
-  padding: 0.3rem 0.65rem;
-  font-size: 0.75rem;
-  color: var(--text-secondary, #334155);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.proto-city-chip:hover {
-  background: var(--surface-inset, #f1f5f9);
-  border-color: var(--brand-gold, #0C110D);
-  color: var(--text-primary, #0C110D);
-}
-.proto-city-chip--active {
-  background: rgba(217, 242, 122, 0.12);
-  border-color: var(--brand-gold, #0C110D);
-  color: var(--brand-gold, #0C110D);
-  font-weight: 600;
-}
-
-.proto-coords-inputs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-.proto-input-field {
-  display: flex;
-  align-items: center;
-  background: #ffffff;
-  border: 1px solid var(--surface-border, #cbd5e1);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.proto-input-addon {
-  font-size: 0.72rem;
-  color: var(--text-muted, #64748b);
-  padding: 0.35rem 0.5rem;
-  background: var(--surface-inset, #f1f5f9);
-  border-right: 1px solid var(--surface-border, #cbd5e1);
-}
-.proto-text-input {
-  background: transparent;
-  border: none;
-  color: var(--text-primary, #0C110D);
-  padding: 0.35rem 0.55rem;
-  font-size: 0.82rem;
-  outline: none;
-  min-width: 100px;
-}
-
-.proto-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 0;
-  border-bottom: 1px solid var(--surface-border, #e2e8f0);
-}
-.proto-toggle-info strong {
-  display: block;
-  font-size: 0.85rem;
-  color: var(--text-primary, #0C110D);
-}
-.proto-toggle-info p {
-  margin: 0.15rem 0 0;
-  font-size: 0.74rem;
-  color: var(--text-muted, #64748b);
-}
-
-.proto-switch-btn {
-  width: 44px;
-  height: 24px;
-  border-radius: 12px;
-  background: #cbd5e1;
-  border: 1px solid #94a3b8;
-  cursor: pointer;
-  position: relative;
-  transition: all 0.2s ease;
-  padding: 0;
-}
-.proto-switch-btn--on {
-  background: #D9F27A;
-  border-color: #0f766e;
-}
-.proto-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #ffffff;
-  transition: all 0.2s ease;
-}
-.proto-switch-btn--on .proto-switch-thumb {
-  left: 22px;
-}
-
-.proto-shield-options {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.5rem 0;
-}
-.proto-checkbox-label {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.8rem;
-  color: var(--text-secondary, #334155);
-  cursor: pointer;
-}
-
-.proto-passkeys-list-section {
-  border-top: 1px solid var(--surface-border, #e2e8f0);
-  padding-top: 0.75rem;
-}
-.proto-passkeys-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.5rem;
-}
-.proto-chip-counter {
-  font-size: 0.72rem;
-  padding: 0.15rem 0.45rem;
-  background: rgba(217, 242, 122, 0.1);
-  color: var(--brand-gold, #0C110D);
-  border-radius: 10px;
-  border: 1px solid rgba(217, 242, 122, 0.2);
-}
-.proto-empty-keys {
-  font-size: 0.76rem;
-  color: var(--text-muted, #64748b);
-  font-style: italic;
-  padding: 0.5rem 0;
-}
-.proto-keys-table {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  margin-bottom: 0.65rem;
-}
-.proto-key-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: var(--surface-ground, #f8fafc);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 8px;
-  padding: 0.5rem 0.75rem;
-}
-.proto-key-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-.proto-key-name {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.82rem;
-  color: var(--text-primary, #0C110D);
-}
-.proto-user-tag {
-  font-size: 0.68rem;
-  padding: 0.1rem 0.35rem;
-  background: rgba(14, 165, 233, 0.12);
-  color: #0284c7;
-  border-radius: 4px;
-}
-.proto-key-date {
-  font-size: 0.7rem;
-  color: #64748b;
-}
-
-.proto-enroll-input-row,
-.proto-pin-input-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.proto-enroll-input-row .proto-text-input,
-.proto-pin-input-row .proto-text-input {
-  flex: 1;
-  background: #ffffff;
-  border: 1px solid var(--surface-border, #cbd5e1);
-  border-radius: 8px;
-  padding: 0.45rem 0.65rem;
-  color: var(--text-primary, #0C110D);
-}
-.proto-enroll-msg {
-  font-size: 0.72rem;
-  color: #0C110D;
-}
-
-/* ── Taxonomy Tab Styles ── */
-.proto-settings-tab--taxonomy {
-  border-bottom-color: transparent;
-}
-.proto-taxonomy-subtabs {
-  display: flex;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-  border-bottom: 1px solid var(--surface-border, #e2e8f0);
-  padding-bottom: 0.5rem;
-}
-.proto-taxonomy-subtab {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.45rem 0.85rem;
-  border-radius: 8px;
-  background: var(--surface-ground, #f8fafc);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  color: var(--text-muted, #64748b);
-  font-size: 0.775rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-.proto-taxonomy-subtab:hover {
-  background: var(--surface-inset, #f1f5f9);
-  color: var(--text-primary, #0C110D);
-}
-.proto-taxonomy-subtab--active {
-  background: rgba(217, 242, 122, 0.12);
-  border-color: rgba(217, 242, 122, 0.4);
-  color: var(--brand-gold, #0C110D);
-}
-.proto-categories-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 0.75rem;
-}
-.proto-category-card {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem 0.85rem;
-  background: var(--surface-card, #ffffff);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 12px;
-  transition: transform 0.15s ease, border-color 0.2s ease;
-}
-.proto-cat-icon-badge {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.proto-cat-details {
-  flex: 1;
-  min-width: 0;
-}
-.proto-cat-title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-.proto-cat-name {
-  font-size: 0.825rem;
-  color: var(--text-primary, #0C110D);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.proto-cat-custom-pill {
-  font-size: 9px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: rgba(217, 242, 122, 0.15);
-  color: var(--brand-gold, #0C110D);
-  font-weight: 700;
-}
-.proto-cat-meta-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 11px;
-  color: var(--text-muted, #64748b);
-  margin-top: 2px;
-}
-.proto-cat-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-/* Reorder rows */
-.proto-habits-reorder-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  max-height: 420px;
-  overflow-y: auto;
-  padding-right: 0.25rem;
-}
-.proto-reorder-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.5rem 0.75rem;
-  background: var(--surface-card, #ffffff);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 10px;
-  gap: 0.5rem;
-  transition: background 0.15s ease;
-}
-.proto-reorder-row:hover {
-  background: var(--surface-ground, #f8fafc);
-}
-.proto-reorder-left {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-  flex: 1;
-}
-.proto-order-badge {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--brand-gold, #0C110D);
-  min-width: 26px;
-}
-.proto-habit-info {
-  min-width: 0;
-  flex: 1;
-}
-.proto-habit-title {
-  display: block;
-  font-size: 0.8rem;
-  color: var(--text-primary, #0C110D);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.proto-habit-pts {
-  font-size: 10px;
-  color: #0C110D;
-  font-weight: 600;
-}
-.proto-habit-slot-pill {
-  font-size: 9px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--surface-inset, #f1f5f9);
-  color: var(--text-muted, #64748b);
-  text-transform: capitalize;
-}
-.proto-reorder-right {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-shrink: 0;
-}
-.proto-cat-select {
-  background: #ffffff;
-  border: 1px solid var(--surface-border, #cbd5e1);
-  color: var(--text-primary, #0C110D);
-  font-size: 11px;
-  border-radius: 6px;
-  padding: 3px 6px;
-  outline: none;
-  max-width: 130px;
-}
-.proto-chevron-btns {
-  display: flex;
-  gap: 2px;
-}
-/* Form Overlay */
-.proto-cat-form-overlay {
+.pset-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 60;
-  padding: 1rem;
-}
-.proto-cat-form-card {
-  width: 100%;
-  max-width: 440px;
-  background: #ffffff;
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 16px;
-  padding: 1.25rem;
-  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.15);
-}
-.proto-color-swatches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-.proto-color-dot {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 2px solid transparent;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: transform 0.15s ease;
-}
-.proto-color-dot--active {
-  border-color: #E4E6DC;
-  transform: scale(1.15);
-}
-.proto-icon-picker-grid {
+  z-index: 1200;
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 0.35rem;
-  max-height: 120px;
-  overflow-y: auto;
-  padding: 0.25rem;
-  background: var(--surface-ground, #f8fafc);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  border-radius: 8px;
+  place-items: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--text-primary) 42%, transparent);
+  backdrop-filter: blur(4px);
 }
-.proto-icon-btn {
+
+.pset-dialog {
+  --ps-surface: var(--page-bg);
+  --ps-card: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
+  --ps-ink: var(--text-primary);
+  --ps-muted: var(--text-secondary);
+  --ps-line: var(--surface-border);
+  --ps-line-strong: color-mix(in srgb, var(--text-primary) 26%, var(--surface-border));
+  --ps-focus: var(--semantic-success);
+  --ps-accent: var(--accent);
+  --ps-accent-hover: color-mix(in srgb, var(--accent) 82%, var(--surface-card));
+  --ps-accent-border: color-mix(in srgb, var(--text-primary) 24%, var(--accent));
+  --ps-hover: color-mix(in srgb, var(--accent) 16%, var(--ps-card));
+  --ps-active: color-mix(in srgb, var(--accent) 28%, var(--ps-card));
+  --ps-warn-bg: var(--brand-amber-subtle);
+  --ps-warn-border: color-mix(in srgb, var(--text-primary) 16%, var(--brand-amber));
+  --ps-danger: var(--danger);
+  --ps-danger-bg: var(--danger-light);
+  --ps-danger-border: color-mix(in srgb, var(--danger) 32%, var(--surface-border));
+  --ps-font-display: var(--font-display);
+  --ps-font-base: var(--font-base);
+  --ps-radius: 20px;
+  --ps-radius-md: 12px;
   display: flex;
   flex-direction: column;
+  width: min(100%, 840px);
+  max-height: min(90vh, 720px);
+  overflow: hidden;
+  border: 1px solid var(--ps-line);
+  border-radius: var(--ps-radius);
+  background: var(--ps-card);
+  color: var(--ps-ink);
+  font-family: var(--ps-font-base);
+}
+
+.pset-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--ps-line);
+  background: var(--ps-card);
+}
+
+.pset-header__title-wrap {
+  min-width: 0;
+}
+
+.pset-title {
+  margin: 0;
+  font-family: var(--ps-font-display);
+  font-size: 1.4rem;
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.pset-subtitle {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  color: var(--ps-muted);
+  line-height: 1.45;
+}
+
+.pset-close {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  min-width: 44px;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--ps-line);
+  border-radius: 999px;
+  background: var(--ps-surface);
+  color: var(--ps-ink);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.pset-close:hover {
+  background: var(--ps-hover);
+  border-color: var(--ps-line-strong);
+}
+
+.pset-close:active {
+  background: var(--ps-active);
+  transform: translateY(1px);
+}
+
+.pset-layout {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.pset-sidebar {
+  display: grid;
+  align-content: start;
+  gap: 20px;
+  padding: 16px 12px;
+  border-right: 1px solid var(--ps-line);
+  background: var(--ps-surface);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ps-line-strong) transparent;
+}
+
+.pset-nav-group {
+  display: grid;
+  gap: 4px;
+}
+
+.pset-nav-group__label {
+  padding: 0 12px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ps-muted);
+}
+
+.pset-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.pset-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   min-height: 44px;
-  padding: 4px;
-  border-radius: 6px;
+  padding: 8px 12px;
   border: 1px solid transparent;
+  border-radius: var(--ps-radius-md);
   background: transparent;
-  color: var(--text-muted, #64748b);
+  color: var(--ps-muted);
+  font-family: var(--ps-font-base);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.pset-nav-btn__icon {
+  flex-shrink: 0;
+}
+
+.pset-nav-btn:hover:not(.pset-nav-btn--active) {
+  background: var(--ps-hover);
+  color: var(--ps-ink);
+}
+
+.pset-nav-btn:active {
+  transform: translateY(1px);
+}
+
+.pset-nav-btn--active {
+  background: var(--ps-accent);
+  border-color: var(--ps-accent-border);
+  color: var(--ps-ink);
+  font-weight: 650;
+}
+
+.pset-mobile-nav {
+  display: none;
+}
+
+.pset-body {
+  padding: 20px 24px;
+  overflow-y: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ps-line-strong) transparent;
+}
+
+.pset-pane,
+.pset-stack,
+.pset-subview {
+  display: grid;
+  gap: 16px;
+}
+
+.pset-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.pset-panel + .pset-panel {
+  padding-top: 16px;
+  border-top: 1px solid var(--ps-line);
+}
+
+.pset-panel--danger {
+  padding: 16px;
+  border: 1px solid var(--ps-danger-border);
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-danger-bg);
+}
+
+.pset-panel__head,
+.pset-preview__head,
+.pset-subview__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.pset-subview__bar {
+  justify-content: flex-start;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ps-line);
+}
+
+.pset-panel__title-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pset-h4 {
+  margin: 0;
+  font-family: var(--ps-font-display);
+  font-size: 1.08rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.pset-muted {
+  margin: 4px 0 0;
+  font-size: 0.875rem;
+  color: var(--ps-muted);
+  line-height: 1.45;
+}
+
+.pset-label {
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: var(--ps-ink);
+}
+
+.pset-value {
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pset-icon-accent {
+  color: var(--ps-focus);
+  flex-shrink: 0;
+}
+
+.pset-status-pill {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ps-line);
+  background: var(--ps-surface);
+  color: var(--ps-muted);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.pset-status-pill--active {
+  background: var(--ps-accent);
+  border-color: var(--ps-accent-border);
+  color: var(--ps-ink);
+}
+
+.pset-note-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: var(--ps-radius-md);
+  background: color-mix(in srgb, var(--accent) 18%, var(--ps-surface));
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.pset-note-banner p {
+  margin: 0;
+}
+
+.pset-choice-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.pset-choice-grid--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pset-choice-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.pset-choice-btn {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-height: 44px;
+  padding: 12px;
+  border: 1px solid var(--ps-line);
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface);
+  color: var(--ps-ink);
+  font-family: var(--ps-font-base);
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.pset-choice-btn span {
+  font-size: 0.8125rem;
+  color: var(--ps-muted);
+  line-height: 1.4;
+}
+
+.pset-choice-btn:hover:not(:disabled) {
+  background: var(--ps-hover);
+  border-color: var(--ps-line-strong);
+}
+
+.pset-choice-btn:active:not(:disabled) {
+  background: var(--ps-active);
+  transform: translateY(1px);
+}
+
+.pset-choice-btn--active {
+  background: var(--ps-accent);
+  border-color: var(--ps-accent-border);
+}
+
+.pset-choice-btn--active span {
+  color: var(--ps-ink);
+}
+
+.pset-choice-btn:disabled {
+  background: var(--ps-surface);
+  border-color: var(--ps-line);
+  color: var(--ps-muted);
+  cursor: not-allowed;
+}
+
+.pset-slider {
+  width: 100%;
+  min-height: 44px;
+  accent-color: var(--ps-focus);
   cursor: pointer;
 }
-.proto-icon-btn--active {
-  background: rgba(217, 242, 122, 0.15);
-  border-color: var(--brand-gold, #0C110D);
-  color: var(--brand-gold, #0C110D);
+
+.pset-slider:disabled {
+  cursor: not-allowed;
 }
-.proto-circadian-pill {
+
+.pset-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pset-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pset-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.pset-input,
+.pset-select,
+.pset-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--ps-line);
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface);
+  color: var(--ps-ink);
+  font-family: var(--ps-font-base);
+  font-size: 0.9375rem;
+  transition: border-color 0.15s ease;
+}
+
+.pset-textarea {
+  min-height: 96px;
+  resize: vertical;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ps-line-strong) transparent;
+}
+
+.pset-input:hover,
+.pset-select:hover,
+.pset-textarea:hover {
+  border-color: var(--ps-line-strong);
+}
+
+.pset-input::placeholder,
+.pset-textarea::placeholder {
+  color: var(--ps-muted);
+  opacity: 0.78;
+}
+
+.pset-preview {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface);
+}
+
+.pset-preview__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.pset-preview__stat {
+  display: grid;
+  gap: 4px;
+}
+
+.pset-preview__stat dt {
+  font-size: 0.8125rem;
+  color: var(--ps-muted);
+}
+
+.pset-preview__stat dd {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.pset-slots {
+  display: grid;
+  gap: 12px;
+}
+
+.pset-slot-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px 12px;
+}
+
+.pset-solar-readout {
+  display: grid;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface);
+}
+
+.pset-solar-readout__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pset-solar-times {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.pset-solar-times div {
+  display: grid;
+  gap: 4px;
+}
+
+.pset-solar-times dt {
+  font-size: 0.78rem;
+  color: var(--ps-muted);
+}
+
+.pset-solar-times dd {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pset-chip {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--ps-line);
+  border-radius: 999px;
+  background: var(--ps-surface);
+  color: var(--ps-ink);
+  font-family: var(--ps-font-base);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.pset-chip:hover {
+  background: var(--ps-hover);
+  border-color: var(--ps-line-strong);
+}
+
+.pset-chip:active {
+  transform: translateY(1px);
+}
+
+.pset-chip--active {
+  background: var(--ps-accent);
+  border-color: var(--ps-accent-border);
+}
+
+.pset-coords-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.pset-coords-actions,
+.pset-actions-start,
+.pset-inline-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pset-inline-copy .pset-input {
+  flex: 1 1 200px;
+}
+
+.pset-routine-list,
+.pset-cat-list,
+.pset-order-list,
+.pset-mini-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pset-routine-row,
+.pset-cat-row,
+.pset-order-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.pset-routine-row + .pset-routine-row,
+.pset-cat-row + .pset-cat-row,
+.pset-order-row + .pset-order-row {
+  border-top: 1px solid var(--ps-line);
+}
+
+.pset-routine-row--active {
+  padding: 12px;
+  border-radius: var(--ps-radius-md);
+  background: color-mix(in srgb, var(--accent) 18%, var(--ps-surface));
+}
+
+.pset-routine-row__info,
+.pset-order-row__meta {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.pset-routine-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pset-routine-hours {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+  font-size: 0.8125rem;
+  color: var(--ps-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pset-routine-hours span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pset-routine-row__actions,
+.pset-cat-row__actions,
+.pset-order-row__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pset-order-row__controls .pset-select {
+  width: auto;
+  min-width: 140px;
+}
+
+.pset-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ps-surface);
+  border: 1px solid var(--ps-line);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.pset-wizard-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pset-mini-list {
+  display: grid;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface);
+  scrollbar-width: thin;
+  scrollbar-color: var(--ps-line-strong) transparent;
+}
+
+.pset-mini-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.pset-seg-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--ps-line);
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface);
+}
+
+.pset-seg-btn {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ps-muted);
+  font-family: var(--ps-font-base);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.pset-seg-btn--active {
+  background: var(--ps-accent);
+  border-color: var(--ps-accent-border);
+  color: var(--ps-ink);
+  font-weight: 650;
+}
+
+.pset-seg-btn:hover:not(.pset-seg-btn--active) {
+  background: var(--ps-hover);
+  color: var(--ps-ink);
+}
+
+.pset-seg-btn:active {
+  transform: translateY(1px);
+}
+
+.pset-cat-row__left,
+.pset-order-row__left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.pset-cat-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.pset-order-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--ps-surface);
+  border: 1px solid var(--ps-line);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.pset-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pset-swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--ps-line);
+  border-radius: 999px;
+  background: var(--ps-surface);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.1s ease;
+}
+
+.pset-swatch-btn--active {
+  border-width: 2px;
+  border-color: var(--ps-ink);
+}
+
+.pset-swatch-btn:active {
+  transform: translateY(1px);
+}
+
+.pset-swatch-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: var(--ps-ink);
+}
+
+.pset-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+}
+
+.pset-icon-choice {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid var(--ps-line);
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface);
+  color: var(--ps-muted);
+  font-family: var(--ps-font-base);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.pset-icon-choice:hover {
+  background: var(--ps-hover);
+  color: var(--ps-ink);
+}
+
+.pset-icon-choice:active {
+  transform: translateY(1px);
+}
+
+.pset-icon-choice--active {
+  background: var(--ps-accent);
+  border-color: var(--ps-accent-border);
+  color: var(--ps-ink);
+  font-weight: 650;
+}
+
+.pset-confirm-box {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-card);
+  border: 1px solid var(--ps-danger-border);
+}
+
+.pset-confirm-box__text {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.pset-confirm-box__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pset-confirm-box__row .pset-input {
+  flex: 1 1 180px;
+}
+
+.pset-diagnostics {
+  border-top: 1px solid var(--ps-line);
+  padding-top: 8px;
+}
+
+.pset-diagnostics__summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.375rem 0.6rem;
-  border-radius: 8px;
-  background: var(--surface-inset, #f1f5f9);
-  border: 1px solid var(--surface-border, #e2e8f0);
-  font-size: 10px;
-  color: var(--text-muted, #64748b);
-  margin-bottom: 0.75rem;
-}
-.proto-card-actions-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: auto;
-}
-.proto-card .text-white:not(.btn),
-.proto-account-action-card .text-white:not(.btn) {
-  color: #0C110D !important;
-}
-.proto-card .text-gray-300,
-.proto-card .text-gray-400,
-.proto-account-action-card .text-gray-400 {
-  color: #3A4338 !important;
+  min-height: 44px;
+  padding: 4px 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: var(--ps-muted);
+  list-style: none;
+  cursor: pointer;
 }
 
-.proto-muted { color: #5c6758; font-size: 0.75rem; line-height: 1.45; }
-.proto-ink { color: #243026; font-size: 0.8rem; line-height: 1.45; }
-.proto-label { display: block; color: #243026; font-size: 0.8rem; font-weight: 600; margin-bottom: 0.25rem; }
-.proto-strong { color: #0c110d; font-weight: 700; }
-.proto-panel { background: #ffffff; border: 1px solid #e4e6dc; border-radius: 12px; color: #243026; }
-.proto-line { border-color: #e4e6dc; }
-.proto-chip { background: rgba(12, 17, 13, 0.06); border-radius: 6px; }
-.proto-file { font-size: 0.75rem; color: #5c6758; }
-.proto-settings-body .flex,
-.proto-settings-modal .flex { display: flex; }
-.proto-settings-body .inline-flex { display: inline-flex; }
-.proto-settings-body .items-center,
-.proto-settings-modal .items-center { align-items: center; }
-.proto-settings-body .items-start { align-items: flex-start; }
-.proto-settings-body .justify-between,
-.proto-settings-modal .justify-between { justify-content: space-between; }
-.proto-settings-body .justify-end,
-.proto-settings-modal .justify-end { justify-content: flex-end; }
-.proto-settings-body .flex-wrap { flex-wrap: wrap; }
-.proto-settings-body .flex-1 { flex: 1 1 auto; }
-.proto-settings-body .gap-1,
-.proto-settings-body .gap-1\.5 { gap: 0.35rem; }
-.proto-settings-body .gap-2 { gap: 0.5rem; }
-.proto-settings-body .gap-3 { gap: 0.75rem; }
-.proto-settings-body .grid { display: grid; }
-.proto-settings-body .grid-cols-2 { grid-template-columns: 1fr 1fr; }
-.proto-settings-body .grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.proto-settings-body .space-y-1 > * + * { margin-top: 0.25rem; }
-.proto-settings-body .mt-1 { margin-top: 0.25rem; }
-.proto-settings-body .mt-2 { margin-top: 0.5rem; }
-.proto-settings-body .mt-4 { margin-top: 1rem; }
-.proto-settings-body .mb-1,
-.proto-settings-body .mb-1\.5 { margin-bottom: 0.35rem; }
-.proto-settings-body .mb-2 { margin-bottom: 0.5rem; }
-.proto-settings-body .p-2,
-.proto-settings-body .p-2\.5,
-.proto-settings-body .p-3 { padding: 0.7rem; }
-.proto-settings-body .px-2 { padding-left: 0.5rem; padding-right: 0.5rem; }
-.proto-settings-body .py-1,
-.proto-settings-body .py-1\.5 { padding-top: 0.3rem; padding-bottom: 0.3rem; }
-.proto-settings-body .rounded,
-.proto-settings-body .rounded-lg,
-.proto-settings-body .rounded-xl { border-radius: 12px; }
-.proto-settings-body .text-center { text-align: center; }
-.proto-settings-body .leading-snug,
-.proto-settings-body .leading-relaxed { line-height: 1.45; }
-.proto-settings-body .shrink-0 { flex-shrink: 0; }
-.proto-settings-body .max-h-36 { max-height: 9rem; }
-.proto-settings-body .max-h-\[70vh\] { max-height: 70vh; }
-.proto-settings-body .overflow-y-auto { overflow-y: auto; }
-.proto-settings-body .block { display: block; }
-.proto-settings-body .w-full { width: 100%; }
-.proto-settings-body .max-w-lg { max-width: 32rem; }
-.proto-settings-body .max-w-md { max-width: 28rem; }
-.proto-settings-body .max-w-none { max-width: none; }
-.proto-settings-body .grid-cols-1 { grid-template-columns: minmax(0, 1fr); }
-.proto-settings-body .grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.proto-settings-body .space-y-3 > * + * { margin-top: 0.75rem; }
-.proto-settings-body .mt-0\.5 { margin-top: 0.125rem; }
-.proto-settings-body .mt-2\.5 { margin-top: 0.625rem; }
-.proto-settings-body .mt-3 { margin-top: 0.75rem; }
-.proto-settings-body .mt-auto { margin-top: auto; }
-.proto-settings-body .mb-0\.5 { margin-bottom: 0.125rem; }
-.proto-settings-body .mb-3 { margin-bottom: 0.75rem; }
-.proto-settings-body .mr-2 { margin-right: 0.5rem; }
-.proto-settings-body .pt-2 { padding-top: 0.5rem; }
-.proto-settings-body .pt-3 { padding-top: 0.75rem; }
-.proto-settings-body .pb-3 { padding-bottom: 0.75rem; }
-.proto-settings-body .pr-1 { padding-right: 0.25rem; }
-.proto-settings-body .px-1 { padding-left: 0.25rem; padding-right: 0.25rem; }
-.proto-settings-body .py-0\.5 { padding-top: 0.125rem; padding-bottom: 0.125rem; }
-.proto-settings-body .p-3\.5 { padding: 0.875rem; }
-.proto-settings-body .border-b { border-bottom-width: 1px; border-bottom-style: solid; }
-.proto-settings-body .border-slate-200 { border-color: #e4e6dc; }
-.proto-settings-body .last\:border-0:last-child { border-bottom-width: 0; border-width: 0; }
-.proto-settings-body .text-xs { font-size: 0.75rem; line-height: 1.4; }
-.proto-settings-body .text-\[10px\] { font-size: 10px; line-height: 1.35; }
-.proto-settings-body .text-\[9px\] { font-size: 9px; line-height: 1.2; }
-.proto-settings-body .font-black { font-weight: 800; }
-.proto-settings-body .font-mono { font-family: var(--font-mono, monospace); }
-.proto-settings-body .leading-tight { line-height: 1.25; }
-.proto-settings-body .tracking-wider { letter-spacing: 0.05em; }
-.proto-settings-body .uppercase { text-transform: uppercase; }
-.proto-settings-body .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.proto-settings-body .text-sky-400 { color: #0369a1; }
-.proto-settings-body .animate-fadeIn { animation: proto-fade-in 0.16s ease-out; }
-.proto-settings-body .animate-spin { animation: proto-spin 1s linear infinite; }
-@keyframes proto-fade-in {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: translateY(0); }
+.pset-diagnostics__summary::-webkit-details-marker {
+  display: none;
 }
-@keyframes proto-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+
+.pset-diagnostics__chevron {
+  transition: transform 0.18s ease;
 }
-@media (max-width: 767px) {
-  .proto-settings-body .grid-cols-2,
-  .proto-settings-body .grid-cols-4 { grid-template-columns: 1fr; }
-  .proto-icon-picker-grid {
-    grid-template-columns: repeat(4, minmax(44px, 1fr));
-    max-height: 180px;
+
+.pset-diagnostics[open] .pset-diagnostics__chevron {
+  transform: rotate(180deg);
+}
+
+.pset-diagnostics__body {
+  display: grid;
+  gap: 12px;
+  padding: 8px 0 4px;
+}
+
+.pset-diag-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface);
+}
+
+.pset-diag-metrics dt {
+  font-size: 0.78rem;
+  color: var(--ps-muted);
+}
+
+.pset-diag-metrics dd {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.pset-subview__foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ps-line);
+}
+
+.pset-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--ps-line);
+  background: var(--ps-surface);
+}
+
+.pset-footer__status {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--ps-muted);
+}
+
+.pset-footer__status--dirty {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--ps-warn-bg);
+  border: 1px solid var(--ps-warn-border);
+  color: var(--ps-ink);
+  font-weight: 600;
+}
+
+.pset-footer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--ps-line);
+  border-radius: 999px;
+  background: var(--ps-surface);
+  color: var(--ps-ink);
+  font-family: var(--ps-font-base);
+  font-size: 0.875rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.pset-btn--icon {
+  min-width: 44px;
+  padding: 8px;
+}
+
+.pset-btn:hover:not(:disabled) {
+  background: var(--ps-hover);
+  border-color: var(--ps-line-strong);
+}
+
+.pset-btn:active:not(:disabled) {
+  background: var(--ps-active);
+  transform: translateY(1px);
+}
+
+.pset-btn:disabled {
+  background: var(--ps-surface);
+  border-color: var(--ps-line);
+  color: var(--ps-muted);
+  cursor: not-allowed;
+}
+
+.pset-btn--primary {
+  background: var(--ps-accent);
+  border-color: var(--ps-accent-border);
+}
+
+.pset-btn--primary:hover:not(:disabled) {
+  background: var(--ps-accent-hover);
+  border-color: var(--ps-accent-border);
+}
+
+.pset-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ps-muted);
+}
+
+.pset-btn--ghost:hover:not(:disabled) {
+  background: var(--ps-hover);
+  color: var(--ps-ink);
+  border-color: transparent;
+}
+
+.pset-btn--danger {
+  background: var(--ps-danger-bg);
+  border-color: var(--ps-danger-border);
+  color: var(--ps-danger);
+}
+
+.pset-btn--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ps-danger) 14%, var(--ps-card));
+  border-color: var(--ps-danger);
+}
+
+.pset-btn--danger:disabled {
+  background: var(--ps-surface);
+  border-color: var(--ps-line);
+  color: var(--ps-muted);
+}
+
+.pset-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-danger-bg);
+  color: var(--ps-danger);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.pset-file {
+  font-size: 0.875rem;
+  color: var(--ps-muted);
+}
+
+.pset-dialog :is(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--ps-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  .pset-backdrop {
+    padding: 0;
+  }
+
+  .pset-dialog {
+    width: 100%;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .pset-header,
+  .pset-body,
+  .pset-footer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .pset-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .pset-sidebar {
+    display: none;
+  }
+
+  .pset-mobile-nav {
+    display: flex;
+    gap: 8px;
+    padding: 8px 16px;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--ps-line);
+    background: var(--ps-surface);
+    scrollbar-width: thin;
+    scrollbar-color: var(--ps-line-strong) transparent;
+  }
+
+  .pset-pill-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid var(--ps-line);
+    border-radius: 999px;
+    background: var(--ps-card);
+    color: var(--ps-muted);
+    font-family: var(--ps-font-base);
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  }
+
+  .pset-pill-tab--active {
+    background: var(--ps-accent);
+    border-color: var(--ps-accent-border);
+    color: var(--ps-ink);
+    font-weight: 650;
+  }
+
+  .pset-pill-tab:active {
+    transform: translateY(1px);
+  }
+
+  .pset-choice-grid--2,
+  .pset-choice-grid--3,
+  .pset-grid-2,
+  .pset-grid-3,
+  .pset-slot-row,
+  .pset-coords-grid,
+  .pset-solar-times,
+  .pset-preview__grid,
+  .pset-diag-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pset-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pset-footer__actions {
+    justify-content: stretch;
+  }
+
+  .pset-footer__actions .pset-btn {
+    flex: 1 1 auto;
   }
 }
-@media (min-width: 640px) {
-  .proto-settings-body .sm\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .proto-settings-body .sm\:grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
 
-.proto-body { color: #243026; font-size: 0.875rem; line-height: 1.45; }
+@media (prefers-reduced-motion: reduce) {
+  .pset-close,
+  .pset-nav-btn,
+  .pset-pill-tab,
+  .pset-choice-btn,
+  .pset-input,
+  .pset-select,
+  .pset-textarea,
+  .pset-chip,
+  .pset-seg-btn,
+  .pset-swatch-btn,
+  .pset-icon-choice,
+  .pset-diagnostics__chevron,
+  .pset-btn {
+    transition: none;
+  }
+}
 </style>

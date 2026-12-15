@@ -134,3 +134,16 @@ test('Insights components use Calm Ivory tokens, Mon-Sun grid, and drop fake par
   assert.doesNotMatch(hud, /Streak Velocity|Habit Cloud Ledger|transition:\s*all\b/);
   assert.doesNotMatch(cockpit, /Shared Protocol Anchors|🤝|warrior-partner-card/);
 });
+
+test('ProtocolSettingsModal uses Calm sidebar navigation, inline editors, and accessible controls', () => {
+  const modal = readFileSync(
+    new URL('../../resources/js/Components/Modals/ProtocolSettingsModal.vue', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(modal, /pset-sidebar/);
+  assert.match(modal, /pset-mobile-nav/);
+  assert.match(modal, /pset-diagnostics/);
+  assert.match(modal, /prefers-reduced-motion:\s*reduce/);
+  assert.doesNotMatch(modal, /Floor Tier|Half Protocol|Production Error Monitoring|Send Test Anomaly|proto-cat-form-overlay|transition:\s*all\b/);
+});
