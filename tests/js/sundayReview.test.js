@@ -52,4 +52,49 @@ test('without a schedule, missed slots are not invented', () => {
   assert.equal(summary.completed_slots, 1);
   assert.equal(summary.missed_slots, 0);
   assert.equal(summary.streak, 1);
+  assert.equal(summary.days.length, 7);
+});
+
+test('sunday summary builds seven Mon-Sun day buckets with future flags', () => {
+  const summary = summarizeSundayReview({
+    today: '2026-11-04',
+    habits: [
+      { id: 'a', name: 'Walk', schedule: 'daily' },
+      { id: 'b', name: 'Read', schedule: 'weekdays' },
+    ],
+    checkIns: [
+      { habit_id: 'a', completed_on: '2026-11-02' },
+      { habit_id: 'b', completed_on: '2026-11-02' },
+      { habit_id: 'a', completed_on: '2026-11-04' },
+    ],
+  });
+
+  assert.equal(summary.days.length, 7);
+  assert.deepEqual(summary.days[0], {
+    date: '2026-11-02',
+    label: 'Mon',
+    day: 2,
+    scheduled: 2,
+    completed: 2,
+    isToday: false,
+    isFuture: false,
+  });
+  assert.deepEqual(summary.days[2], {
+    date: '2026-11-04',
+    label: 'Wed',
+    day: 4,
+    scheduled: 2,
+    completed: 1,
+    isToday: true,
+    isFuture: false,
+  });
+  assert.deepEqual(summary.days[5], {
+    date: '2026-11-07',
+    label: 'Sat',
+    day: 7,
+    scheduled: 1,
+    completed: 0,
+    isToday: false,
+    isFuture: true,
+  });
 });

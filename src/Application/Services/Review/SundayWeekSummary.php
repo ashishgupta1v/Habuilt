@@ -17,7 +17,16 @@ final class SundayWeekSummary
     /**
      * @param array<int, array{habit_id?: string, completed_on?: string}> $checkIns
      * @param array<int, string|array<string, mixed>> $habitIds
-     * @return array{title: string, week_start: string, week_end: string, completed_slots: int, missed_slots: int, streak: int, share_text: string}
+     * @return array{
+     *   title: string,
+     *   week_start: string,
+     *   week_end: string,
+     *   completed_slots: int,
+     *   missed_slots: int,
+     *   streak: int,
+     *   days: array<int, array{date: string, label: string, day: int, scheduled: int, completed: int, isToday: bool, isFuture: bool}>,
+     *   share_text: string
+     * }
      */
     public function summarize(array $checkIns, array $habitIds, string $today): array
     {
@@ -79,6 +88,47 @@ final class SundayWeekSummary
             }
         }
 
+        $days = [];
+        for ($offset = 0; $offset < 7; $offset++) {
+            $dayDate = $weekStart->add(new DateInterval('P'.$offset.'D'));
+            $key = $dayDate->format('Y-m-d');
+            $isToday = $key === $today;
+            $isFuture = $key > $today;
+            $dayScheduled = 0;
+            $dayCompleted = 0;
+
+            if ($active === []) {
+                if (!$isFuture) {
+                    $suffix = '|'.$key;
+                    foreach (array_keys($done) as $doneKey) {
+                        if (str_ends_with($doneKey, $suffix)) {
+                            $dayCompleted++;
+                        }
+                    }
+                }
+            } else {
+                foreach ($active as $habitId => $definition) {
+                    if (!$this->scheduledOn($definition, $dayDate)) {
+                        continue;
+                    }
+                    $dayScheduled++;
+                    if (!$isFuture && isset($done[$habitId.'|'.$key])) {
+                        $dayCompleted++;
+                    }
+                }
+            }
+
+            $days[] = [
+                'date' => $key,
+                'label' => $dayDate->format('D'),
+                'day' => (int) $dayDate->format('j'),
+                'scheduled' => $dayScheduled,
+                'completed' => $dayCompleted,
+                'isToday' => $isToday,
+                'isFuture' => $isFuture,
+            ];
+        }
+
         $streak = 0;
         $cursor = isset($daysWithCheckIn[$today]) ? $todayDate : $todayDate->sub(new DateInterval('P1D'));
         while (isset($daysWithCheckIn[$cursor->format('Y-m-d')])) {
@@ -99,6 +149,7 @@ final class SundayWeekSummary
             'completed_slots' => $completed,
             'missed_slots' => $missed,
             'streak' => $streak,
+            'days' => $days,
             'share_text' => $share,
         ];
     }

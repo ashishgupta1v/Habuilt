@@ -30,6 +30,7 @@ function mondayOf(date) {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export function weekReviewTitle(weekStart, weekEnd) {
   const start = parseDay(weekStart);
@@ -112,6 +113,41 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
     }
   }
 
+  const days = [];
+  for (let offset = 0; offset < 7; offset += 1) {
+    const dayDate = new Date(weekStart);
+    dayDate.setDate(dayDate.getDate() + offset);
+    const key = dayKey(dayDate);
+    const isToday = key === todayText;
+    const isFuture = key > todayText;
+    let dayScheduled = 0;
+    let dayCompleted = 0;
+
+    if (active.size === 0) {
+      if (!isFuture) {
+        for (const doneKey of done) {
+          if (doneKey.endsWith(`|${key}`)) dayCompleted += 1;
+        }
+      }
+    } else {
+      for (const [habitId, definition] of active) {
+        if (!isHabitScheduledOnDate(definition, dayDate)) continue;
+        dayScheduled += 1;
+        if (!isFuture && done.has(`${habitId}|${key}`)) dayCompleted += 1;
+      }
+    }
+
+    days.push({
+      date: key,
+      label: DAYS[dayDate.getDay()],
+      day: dayDate.getDate(),
+      scheduled: dayScheduled,
+      completed: dayCompleted,
+      isToday,
+      isFuture,
+    });
+  }
+
   let streak = 0;
   const cursor = new Date(todayDate);
   if (!daysWithCheckIn.has(dayKey(cursor))) cursor.setDate(cursor.getDate() - 1);
@@ -129,6 +165,7 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
     completed_slots: completed,
     missed_slots: missed,
     streak,
+    days,
     share_text: `${title}\nCompleted: ${completed}\nMissed: ${missed}\nStreak: ${streak} days`,
   };
 }

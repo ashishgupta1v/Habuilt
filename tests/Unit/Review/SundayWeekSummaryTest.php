@@ -57,5 +57,33 @@ final class SundayWeekSummaryTest extends TestCase
         self::assertSame(1, $summary['completed_slots']);
         self::assertSame(0, $summary['missed_slots']);
         self::assertSame(1, $summary['streak']);
+        self::assertCount(7, $summary['days']);
+    }
+
+    public function test_returns_seven_day_breakdown_with_today_and_future_flags(): void
+    {
+        $summary = (new SundayWeekSummary())->summarize([
+            ['habit_id' => 'a', 'completed_on' => '2026-11-02'],
+            ['habit_id' => 'b', 'completed_on' => '2026-11-02'],
+            ['habit_id' => 'a', 'completed_on' => '2026-11-04'],
+        ], [
+            ['id' => 'a', 'name' => 'Walk', 'schedule' => 'daily'],
+            ['id' => 'b', 'name' => 'Read', 'schedule' => 'weekdays'],
+        ], '2026-11-04');
+
+        self::assertCount(7, $summary['days']);
+        self::assertSame([
+            'date' => '2026-11-02',
+            'label' => 'Mon',
+            'day' => 2,
+            'scheduled' => 2,
+            'completed' => 2,
+            'isToday' => false,
+            'isFuture' => false,
+        ], $summary['days'][0]);
+        self::assertSame(true, $summary['days'][2]['isToday']);
+        self::assertSame(1, $summary['days'][2]['completed']);
+        self::assertSame(true, $summary['days'][5]['isFuture']);
+        self::assertSame(1, $summary['days'][5]['scheduled']);
     }
 }

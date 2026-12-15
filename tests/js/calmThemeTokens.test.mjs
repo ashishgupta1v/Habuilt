@@ -97,3 +97,19 @@ test('HabitFormModal follows Calm Ivory tokens, flat timing, and accessible cont
   assert.doesNotMatch(modal, /transition:\s*all\b/);
   assert.match(modal, /prefers-reduced-motion:\s*reduce/);
 });
+
+test('SundayReview uses Calm Ivory tokens, daily week strip, and accessible save/checklist controls', () => {
+  const review = readFileSync(
+    new URL('../../resources/js/Components/Review/SundayReview.vue', import.meta.url),
+    'utf8',
+  );
+  const dashboard = readFileSync(new URL('../../resources/js/Pages/Dashboard.vue', import.meta.url), 'utf8');
+
+  assert.match(review, /week-summary__days/);
+  assert.match(review, /week-checklist-disclosure__chevron/);
+  assert.match(review, /week-card__footer/);
+  assert.match(review, /week-share__preview/);
+  assert.match(review, /prefers-reduced-motion:\s*reduce/);
+  assert.doesNotMatch(review, /transition:\s*all\b/);
+  assert.doesNotMatch(dashboard, /Full\/Half\/Floor|18:30 hard stop/);
+});

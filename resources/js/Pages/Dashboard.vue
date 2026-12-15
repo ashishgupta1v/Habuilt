@@ -841,12 +841,11 @@ const createDefaultWeeklyReview = () => ({
   reviewDate: '',
   metrics: { weeklyPoints: '', weeklyStickiness: '', monthlyPoints: '', monthlyStickiness: '' },
   checks: [
-    { text: 'I reviewed missed days and found one clear trigger.', done: false },
-    { text: 'I declared tier (Full/Half/Floor) at breakfast every day.', done: false },
-    { text: 'Family & non-negotiable personal blocks happened first.', done: false },
-    { text: '18:30 hard stop held — phones out of room.', done: false },
-    { text: 'Sleep stayed above 7h floor (or next day was Floor tier).', done: false },
-    { text: 'I graduated max one habit this week (1% rule).', done: false },
+    { text: 'I spotted what got in the way on missed days.', done: false },
+    { text: 'My morning habits started at a realistic time.', done: false },
+    { text: 'Work and rest had a clear boundary at the end of the day.', done: false },
+    { text: 'I adjusted any habit that felt too big rather than dropping it.', done: false },
+    { text: 'My schedule for next week feels steady and doable.', done: false },
   ],
   reflections: { wins: '', misses: '', triggerPlan: '', rewardTune: '', habitScale: '', healthCheck: '', nextWeekFocus: '' },
 });
@@ -1676,6 +1675,12 @@ const localSundaySummary = computed(() => summarizeSundayReview({
 
 const sundaySummary = computed(() => serverSundaySummary.value || localSundaySummary.value);
 
+const sundayWeekDays = computed(() => (
+  Array.isArray(sundaySummary.value?.days) && sundaySummary.value.days.length === 7
+    ? sundaySummary.value.days
+    : (localSundaySummary.value?.days || [])
+));
+
 const sundayShareText = computed(() => sundaySummary.value.share_text);
 
 const applyRewardPayload = (data) => {
@@ -1734,6 +1739,7 @@ const refreshSundayReview = async () => {
       completed_slots: Number(data.completed_slots) || 0,
       missed_slots: Number(data.missed_slots) || 0,
       streak: Number(data.streak) || 0,
+      days: Array.isArray(data.days) ? data.days : [],
       share_text: data.share_text || '',
     };
   }
@@ -3304,7 +3310,7 @@ const {
 });
 
 const reviewDraft = ref(personalReview(weeklyReview.value));
-let reviewBase = personalReview(weeklyReview.value);
+const reviewBase = ref(personalReview(weeklyReview.value));
 const reviewConfirmation = ref('');
 
 function writeReviewEdit({ owner, base, next }) {
@@ -3385,33 +3391,35 @@ const {
 });
 
 function resetReviewDraft(saved) {
-  reviewBase = personalReview(saved);
+  reviewBase.value = personalReview(saved);
   reviewDraft.value = personalReview(saved);
 }
 
 watch(weeklyReview, saved => {
-  if (!reviewEditRecord.value && samePersonalReview(reviewBase, reviewDraft.value)) resetReviewDraft(saved);
+  if (!reviewEditRecord.value && samePersonalReview(reviewBase.value, reviewDraft.value)) resetReviewDraft(saved);
 });
 watch(reviewEditRecord, record => {
   if (record) {
-    reviewBase = personalReview(record.base);
+    reviewBase.value = personalReview(record.base);
     reviewDraft.value = personalReview(record.next);
   } else {
     resetReviewDraft(weeklyReview.value);
   }
 });
 
+const reviewHasUnsavedChanges = computed(() => !samePersonalReview(reviewBase.value, reviewDraft.value));
+
 const reviewSaveMessage = computed(() => {
   if (reviewSaving.value) return 'Saving notes…';
   if (reviewEditMessage.value) return reviewEditMessage.value;
-  return samePersonalReview(reviewBase, reviewDraft.value) ? reviewConfirmation.value : '';
+  return !reviewHasUnsavedChanges.value ? reviewConfirmation.value : '';
 });
 
 function saveReviewDraft() {
   const previous = reviewEditRecord.value;
-  const base = previous?.status === 'conflict' ? personalReview(weeklyReview.value) : reviewBase;
+  const base = previous?.status === 'conflict' ? personalReview(weeklyReview.value) : reviewBase.value;
   const next = previous?.status === 'conflict'
-    ? rebasePersonalReview(reviewBase, reviewDraft.value, base)
+    ? rebasePersonalReview(reviewBase.value, reviewDraft.value, base)
     : reviewDraft.value;
   return submitReviewEdit({ base, next, recovering: Boolean(previous) });
 }
@@ -4499,11 +4507,13 @@ onBeforeUnmount(() => {
           :save-message="reviewSaveMessage"
           :save-error="['failed', 'conflict'].includes(reviewEditRecord?.status)"
           :save-disabled="reviewSaving || reviewEditRecord?.status === 'queued'"
+          :has-unsaved-changes="reviewHasUnsavedChanges"
           :title="sundaySummary.title"
           :share-text="sundayShareText"
           :completed-slots="sundaySummary.completed_slots"
           :missed-slots="sundaySummary.missed_slots"
           :streak-days="sundaySummary.streak"
+          :week-days="sundayWeekDays"
           @save-review="saveReviewDraft"
           @toast="msg => showToast(msg)"
         />
@@ -4878,7 +4888,8 @@ onBeforeUnmount(() => {
   padding: 0;
   box-shadow: none;
 }
-.dashboard-flow > #habits { max-width: 52rem; }
+.dashboard-flow > #habits,
+.dashboard-flow > #weekly-review { max-width: 52rem; }
 .calm-habits-head {
   align-items: center;
   margin-bottom: 1.1rem;
