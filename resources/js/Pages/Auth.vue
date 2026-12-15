@@ -385,8 +385,6 @@ const startWithHabit = () => {
         </div>
       </section>
 
-      <CookieConsentBanner />
-
       <section id="how-it-works" class="calm-landing__facts" data-calm-section aria-label="What Habuilt keeps">
         <article class="calm-fact calm-fact--accent">
           <div class="calm-fact__head">
@@ -470,6 +468,10 @@ const startWithHabit = () => {
       </section>
     </main>
 
+    <div class="calm-landing__consent">
+      <CookieConsentBanner />
+    </div>
+
     <footer>
       <a href="/privacy">Privacy</a>
       <a href="/terms">Terms</a>
@@ -534,6 +536,7 @@ const startWithHabit = () => {
 .calm-landing__bar,
 .calm-landing__hero,
 .calm-landing__facts,
+.calm-landing__consent,
 footer {
   width: min(1120px, calc(100% - (var(--calm-page-gutter, 20px) * 2)));
   margin-inline: auto;

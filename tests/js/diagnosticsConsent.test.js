@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 test('automatic diagnostics uploads require an explicit choice for this browser', async (t) => {
@@ -30,4 +31,21 @@ test('automatic diagnostics uploads require an explicit choice for this browser'
   storage.set('habuilt_privacy_consent', 'essential');
   example();
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('homepage privacy notice renders compact pre-footer strip and dismisses on selection', () => {
+  const banner = readFileSync(
+    new URL('../../resources/js/Components/Legal/CookieConsentBanner.vue', import.meta.url),
+    'utf8',
+  );
+  const auth = readFileSync(new URL('../../resources/js/Pages/Auth.vue', import.meta.url), 'utf8');
+
+  assert.match(banner, /privacy-preferences--compact/);
+  assert.match(banner, /if \(!props\.editable\)\s*\{\s*visible\.value = false;\s*\}/);
+  assert.match(banner, /Essential storage for sign-in &amp; check-ins/);
+  assert.match(auth, /class="calm-landing__consent">\s*<CookieConsentBanner \/>\s*<\/div>/);
+  assert.ok(
+    auth.indexOf('<CookieConsentBanner />') > auth.indexOf('</main>'),
+    'homepage privacy strip sits below main content near footer',
+  );
 });
