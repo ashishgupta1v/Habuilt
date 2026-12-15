@@ -105,3 +105,61 @@ test('a day with no due habits stays empty', () => {
   assert.equal(summary.showAddHabit, true);
   assert.equal(summary.partner, 'Kept');
 });
+
+test('Today groups remaining habits into spotlight plus Morning, Midday, Evening, and Anytime blocks', () => {
+  const remaining = [
+    { habit: { id: 'walk', startTime: '09:00' }, status: 'open' },
+    { habit: { id: 'water', startTime: '05:30' }, status: 'open' },
+    { habit: { id: 'lunch', startTime: '13:00' }, status: 'open' },
+    { habit: { id: 'stretch', startTime: '' }, status: 'open' },
+    { habit: { id: 'read', startTime: '20:30' }, status: 'open' },
+  ];
+  const sections = today.groupRemainingHabits({
+    remaining,
+    nextHabitId: 'walk',
+    startTimeFor: (habit) => habit.startTime,
+  });
+  assert.deepEqual(
+    sections.map((s) => [s.id, s.isNext, s.rows.map((r) => r.habit.id)]),
+    [
+      ['next', true, ['walk']],
+      ['morning', false, ['water']],
+      ['midday', false, ['lunch']],
+      ['evening', false, ['read']],
+      ['anytime', false, ['stretch']],
+    ],
+  );
+  assert.equal(today.habitPhaseForStart('05:00').id, 'morning');
+  assert.equal(today.habitPhaseForStart('14:30').id, 'midday');
+  assert.equal(today.habitPhaseForStart('19:00').id, 'evening');
+  assert.equal(today.habitPhaseForStart('').id, 'anytime');
+});
+
+test('Today summarizes earned points and Light/Solid/Full goal progress cleanly', () => {
+  const thresholds = { floor: 4, half: 8, full: 15 };
+  assert.deepEqual(today.describeTodayGoalProgress({ points: 0, thresholds }), {
+    pointsLabel: '0 pts',
+    badgeText: 'Light goal 4 pts',
+    tone: 'open',
+  });
+  assert.deepEqual(today.describeTodayGoalProgress({ points: 1, thresholds }), {
+    pointsLabel: '1 pt',
+    badgeText: 'Light goal 4 pts',
+    tone: 'open',
+  });
+  assert.deepEqual(today.describeTodayGoalProgress({ points: 5, thresholds }), {
+    pointsLabel: '5 pts',
+    badgeText: 'Light met (Solid 8)',
+    tone: 'light',
+  });
+  assert.deepEqual(today.describeTodayGoalProgress({ points: 9, thresholds }), {
+    pointsLabel: '9 pts',
+    badgeText: 'Solid met (Full 15)',
+    tone: 'solid',
+  });
+  assert.deepEqual(today.describeTodayGoalProgress({ points: 15, thresholds }), {
+    pointsLabel: '15 pts',
+    badgeText: 'Full goal met',
+    tone: 'full',
+  });
+});

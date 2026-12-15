@@ -4176,10 +4176,13 @@ onBeforeUnmount(() => {
         :reminder="todayReminder"
         :partner-status="todayPartnerStatus"
         :partner-date="partnerDay?.date"
+        :points="todayPoints"
+        :thresholds="tierThresholds"
         :habit-start="(habit) => getScheduleForHabit(habit)?.start || ''"
         @toggle="toggleTodayHabit"
         @add="openAddHabitModal('morning')"
         @schedule="shellTab = 'habits'"
+        @open-reminders="isProtocolSettingsOpen = true"
       >
         <template #partner>
           <HouseholdDayCard

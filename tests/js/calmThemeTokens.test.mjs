@@ -147,3 +147,22 @@ test('ProtocolSettingsModal uses Calm sidebar navigation, inline editors, and ac
   assert.match(modal, /prefers-reduced-motion:\s*reduce/);
   assert.doesNotMatch(modal, /Floor Tier|Half Protocol|Production Error Monitoring|Send Test Anomaly|proto-cat-form-overlay|transition:\s*all\b/);
 });
+
+test('TodayPlan uses Calm Ivory tokens, daily goal summary, phase grouping, and accessible states', () => {
+  const plan = readFileSync(
+    new URL('../../resources/js/Components/Checklist/TodayPlan.vue', import.meta.url),
+    'utf8',
+  );
+  const indicator = readFileSync(
+    new URL('../../resources/js/Components/Checklist/CheckInIndicator.vue', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(plan, /today-plan__summary/);
+  assert.match(plan, /today-plan__phase-head/);
+  assert.match(plan, /groupRemainingHabits/);
+  assert.match(plan, /describeTodayGoalProgress/);
+  assert.match(plan, /prefers-reduced-motion:\s*reduce/);
+  assert.doesNotMatch(plan, /#fff\b|#ffffff\b|transition:\s*(?:all|width)\b/i);
+  assert.doesNotMatch(indicator, /#fff\b|#ffffff\b/i);
+});

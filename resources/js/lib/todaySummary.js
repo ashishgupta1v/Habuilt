@@ -45,6 +45,97 @@ export function buildTodayChecklist({ dueHabits, hasHabits, nextHabitId, statusF
   };
 }
 
+const PHASE_BUCKETS = [
+  { id: 'morning', label: 'Morning' },
+  { id: 'midday', label: 'Midday' },
+  { id: 'evening', label: 'Evening' },
+  { id: 'anytime', label: 'Anytime' },
+];
+
+/**
+ * Resolve a start time (`HH:MM`) into its Calm daily rhythm phase.
+ */
+export function habitPhaseForStart(startTime) {
+  const match = String(startTime || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return PHASE_BUCKETS[3];
+  const hour = Number(match[1]);
+  if (!Number.isFinite(hour) || hour < 0 || hour > 23) return PHASE_BUCKETS[3];
+  if (hour < 12) return PHASE_BUCKETS[0];
+  if (hour < 17) return PHASE_BUCKETS[1];
+  return PHASE_BUCKETS[2];
+}
+
+/**
+ * Keep the active spotlight item first for fast primary focus and group remaining
+ * open items into Morning, Midday, Evening, and Anytime blocks.
+ */
+export function groupRemainingHabits({ remaining, nextHabitId, startTimeFor }) {
+  if (!Array.isArray(remaining) || remaining.length === 0) return [];
+  const startFn = typeof startTimeFor === 'function' ? startTimeFor : ((habit) => habit?.startTime || '');
+  const hasSpotlight = nextHabitId != null && String(remaining[0]?.habit?.id) === String(nextHabitId);
+  const sections = [];
+
+  if (hasSpotlight) {
+    sections.push({
+      id: 'next',
+      label: '',
+      isNext: true,
+      rows: [remaining[0]],
+    });
+  }
+
+  const tail = hasSpotlight ? remaining.slice(1) : remaining;
+  if (tail.length === 0) return sections;
+
+  const grouped = new Map(PHASE_BUCKETS.map((bucket) => [bucket.id, []]));
+  for (const row of tail) {
+    const phase = habitPhaseForStart(startFn(row.habit));
+    grouped.get(phase.id).push(row);
+  }
+
+  for (const bucket of PHASE_BUCKETS) {
+    const rows = grouped.get(bucket.id);
+    if (rows && rows.length > 0) {
+      sections.push({
+        id: bucket.id,
+        label: bucket.label,
+        isNext: false,
+        rows,
+      });
+    }
+  }
+
+  return sections;
+}
+
+/**
+ * Summarize today's earned points alongside Light, Solid, and Full goal thresholds.
+ */
+export function describeTodayGoalProgress({ points, thresholds }) {
+  const pts = Math.max(0, Math.round(Number(points) || 0));
+  const pointsLabel = `${pts} ${pts === 1 ? 'pt' : 'pts'}`;
+  const fullNum = Number(thresholds?.full);
+
+  if (!thresholds || !Number.isFinite(fullNum) || fullNum <= 0) {
+    return { pointsLabel, badgeText: '', tone: 'neutral' };
+  }
+
+  const floor = Math.max(1, Number(thresholds.floor) || 1);
+  const half = Math.max(floor + 1, Number(thresholds.half) || floor + 1);
+  const full = Math.max(half + 1, fullNum);
+
+  if (pts >= full) {
+    return { pointsLabel, badgeText: 'Full goal met', tone: 'full' };
+  }
+  if (pts >= half) {
+    return { pointsLabel, badgeText: `Solid met (Full ${full})`, tone: 'solid' };
+  }
+  if (pts >= floor) {
+    return { pointsLabel, badgeText: `Light met (Solid ${half})`, tone: 'light' };
+  }
+  return { pointsLabel, badgeText: `Light goal ${floor} pts`, tone: 'open' };
+}
+
 export function todayMutationIds(items, userId, monthKey, day) {
   const ids = new Set();
   for (const { type, payload } of items) {
