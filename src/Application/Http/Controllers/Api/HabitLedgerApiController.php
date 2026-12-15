@@ -231,8 +231,11 @@ final class HabitLedgerApiController
             $update['created_at'] = $update['updated_at'];
             try {
                 DB::table('user_settings')->insert($update);
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
                 $current = DB::table('user_settings')->where('user_id', $userId)->first();
+                if ($current === null) {
+                    throw $e;
+                }
                 Log::warning('Dropped settings retry because updated_at moved');
 
                 return $this->settingsConflict($current);
@@ -346,8 +349,11 @@ final class HabitLedgerApiController
                 $update['created_at'] = $update['updated_at'];
                 try {
                     DB::table('user_settings')->insert($update);
-                } catch (\Throwable) {
+                } catch (\Throwable $e) {
                     $current = DB::table('user_settings')->where('user_id', $userId)->first();
+                    if ($current === null) {
+                        throw $e;
+                    }
                     Log::warning('Dropped guest import because updated_at moved');
                     $result = ['kind' => 'conflict', 'updated_at' => null, 'row' => $current];
 

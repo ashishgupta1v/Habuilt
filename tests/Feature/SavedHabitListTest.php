@@ -30,6 +30,7 @@ final class SavedHabitListTest extends TestCase
         DB::statement('CREATE UNIQUE INDEX IF NOT EXISTS habit_check_ins_composite_uniq ON habit_check_ins (user_id, habit_id, month_key, day)');
         DB::statement('CREATE TABLE IF NOT EXISTS user_settings (
             user_id TEXT PRIMARY KEY,
+            time_zone TEXT,
             progressive_settings TEXT DEFAULT "{}",
             custom_habits TEXT DEFAULT "[]",
             rewards TEXT DEFAULT "[]",
@@ -315,5 +316,34 @@ final class SavedHabitListTest extends TestCase
         $this->assertSame('home', DB::table('user_settings')->where('user_id', $userId)->value('day_type'));
         $this->assertSame(9, (int) DB::table('habit_check_ins')->where('id', 'check-'.$userId)->value('points'));
         $this->assertSame('Untouched protocol', DB::table('user_protocols')->where('id', $protocolId)->value('name'));
+    }
+
+    public function test_time_zone_before_first_habit_list_keeps_onboarding_save_unblocked(): void
+    {
+        $userId = 'usr_onboarding_'.uniqid();
+        $asUser = fn () => $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt($userId));
+
+        $asUser()->postJson('/api/user-settings/time-zone', [
+            'time_zone' => 'Asia/Calcutta',
+        ])->assertOk();
+
+        $asUser()->getJson('/api/user-settings')
+            ->assertOk()
+            ->assertJsonPath('time_zone', 'Asia/Calcutta')
+            ->assertJsonPath('updated_at', null);
+
+        $asUser()->postJson('/api/user-settings', [
+            'custom_habits' => [['id' => 'focus', 'name' => 'Focused work', 'points' => 4]],
+            'weekly_reviews' => [
+                'reviewDate' => '',
+                'checks' => [],
+                'reflections' => [],
+                'listSaved' => true,
+            ],
+            'expected_updated_at' => null,
+        ])->assertOk();
+
+        $this->assertSame('Asia/Calcutta', DB::table('user_settings')->where('user_id', $userId)->value('time_zone'));
+        $this->assertNotNull(DB::table('user_settings')->where('user_id', $userId)->value('updated_at'));
     }
 }
