@@ -1,11 +1,12 @@
 // Habuilt Service Worker — auto-versioned cache with stale-while-revalidate for hashed assets
 // Version is bumped by registration query string (?v=timestamp) from app.js
 
-const CACHE_NAME = 'habuilt-cache-2026-11-13';
+const CACHE_NAME = 'habuilt-cache-2026-12-15';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
   '/favicon.svg',
+  '/favicon.ico',
   '/icons/icon-192x192.png',
   '/icons/icon-512x512.png',
 ];

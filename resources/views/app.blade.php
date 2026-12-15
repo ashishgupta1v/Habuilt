@@ -4,14 +4,16 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
         <title inertia>{{ config('app.name', 'Habuilt') }}</title>
-        <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20260418">
-        <link rel="shortcut icon" href="/favicon.svg?v=20260418">
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261215">
+        <link rel="icon" type="image/png" sizes="96x96" href="/icons/icon-96x96.png?v=20261215">
+        <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=20261215">
+        <link rel="shortcut icon" href="/favicon.ico?v=20261215">
         <link rel="manifest" href="/manifest.webmanifest">
         <meta name="theme-color" content="#F7F8F2">
         <meta name="apple-mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-status-bar-style" content="default">
         <meta name="apple-mobile-web-app-title" content="Habuilt">
-        <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+        <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=20261215">
         <meta name="mobile-web-app-capable" content="yes">
         <meta name="description" content="Habuilt is a calm habit tracker for today's list, reminders, a partner's Kept or Not yet, Sunday review, and the reward shop.">
         <meta property="og:title" content="Habuilt">
