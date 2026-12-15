@@ -4,19 +4,20 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\Auth\LocalAuthService;
 use App\Support\BrowserRefreshCookie;
-use App\Support\SupabaseRefreshSession;
+use App\Support\SessionResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * Browser session. The refresh token is an httpOnly cookie.
- * A user id in the body is ignored. The subject comes from Supabase.
+ * Browser and native session rotation backed by Habuilt refresh tokens.
+ * Web keeps the refresh token in an httpOnly cookie; native clients receive it in JSON.
  */
 final class BrowserSessionController
 {
     public function __construct(
-        private readonly SupabaseRefreshSession $sessions,
+        private readonly LocalAuthService $auth,
     ) {
     }
 
@@ -24,12 +25,12 @@ final class BrowserSessionController
     {
         $refresh = $request->input('refresh_token');
         if (!is_string($refresh)) {
-            return $this->jsonNoCache(['error' => 'A refresh token is required.'], 422);
+            return SessionResponse::jsonNoCache(['error' => 'A refresh token is required.'], 422);
         }
 
         $refresh = trim($refresh);
         if (strlen($refresh) < 10 || strlen($refresh) > 8192) {
-            return $this->jsonNoCache(['error' => 'A refresh token is required.'], 422);
+            return SessionResponse::jsonNoCache(['error' => 'A refresh token is required.'], 422);
         }
 
         return $this->exchange($request, $refresh);
@@ -39,7 +40,7 @@ final class BrowserSessionController
     {
         $refresh = BrowserRefreshCookie::read($request);
         if ($refresh === null) {
-            return $this->jsonNoCache(['error' => 'No session.'], 401);
+            return SessionResponse::jsonNoCache(['error' => 'No session.'], 401);
         }
 
         return $this->exchange($request, $refresh, true);
@@ -48,19 +49,14 @@ final class BrowserSessionController
     public function destroy(Request $request): JsonResponse
     {
         $refresh = BrowserRefreshCookie::read($request);
-        if ($refresh === null && $this->wantsNativeRefresh($request)) {
+        if ($refresh === null && SessionResponse::wantsNativeRefresh($request)) {
             $refresh = $this->nativeRefreshFromBody($request);
         }
         if ($refresh !== null) {
-            $this->sessions->revoke($refresh);
+            $this->auth->revokeRefreshToken($refresh);
         }
 
-        return BrowserRefreshCookie::forget($this->jsonNoCache(['ok' => true]));
-    }
-
-    private function wantsNativeRefresh(Request $request): bool
-    {
-        return $request->header('X-Habuilt-Client') === 'native';
+        return BrowserRefreshCookie::forget(SessionResponse::jsonNoCache(['ok' => true]));
     }
 
     private function nativeRefreshFromBody(Request $request): ?string
@@ -79,33 +75,13 @@ final class BrowserSessionController
 
     private function exchange(Request $request, string $refresh, bool $clearOnFailure = false): JsonResponse
     {
-        $exchanged = $this->sessions->exchange($refresh);
-        if (!$exchanged['ok']) {
-            $response = $this->jsonNoCache(['error' => 'The session could not be started.'], 401);
+        $session = $this->auth->rotateRefreshToken($refresh);
+        if ($session === null) {
+            $response = SessionResponse::jsonNoCache(['error' => 'The session could not be started.'], 401);
+
             return $clearOnFailure ? BrowserRefreshCookie::forget($response) : $response;
         }
 
-        $payload = [
-            'user' => $exchanged['user'],
-            'access_token' => $exchanged['access_token'],
-            'expires_in' => $exchanged['expires_in'],
-        ];
-        if ($this->wantsNativeRefresh($request)) {
-            $payload['refresh_token'] = $exchanged['refresh_token'];
-        }
-
-        $response = $this->jsonNoCache($payload);
-
-        return BrowserRefreshCookie::attach($response, $exchanged['refresh_token']);
-    }
-
-    /**
-     * @param array<string, mixed> $data
-     */
-    private function jsonNoCache(array $data, int $status = 200): JsonResponse
-    {
-        return response()->json($data, $status)
-            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
-            ->header('Pragma', 'no-cache');
+        return SessionResponse::attach($request, $session);
     }
 }

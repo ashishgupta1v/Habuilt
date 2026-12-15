@@ -4,56 +4,35 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
-use Illuminate\Support\Facades\Http;
+use App\Services\Auth\LocalAuthService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Symfony\Component\HttpFoundation\Cookie;
 use Tests\TestCase;
 
 final class BrowserSessionAndContentPolicyTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_session_cookie_is_http_only_and_forged_body_user_id_is_rejected(): void
     {
-        config([
-            'services.supabase.url' => 'https://auth.test.supabase.co',
-            'services.supabase.anon_key' => 'test-anon-key',
-        ]);
-
-        $access = $this->createMockJwt('usr_real');
-        Http::fake([
-            'https://auth.test.supabase.co/auth/v1/*' => function ($request) use ($access) {
-                if (str_contains($request->url(), '/auth/v1/logout')) {
-                    return Http::response('', 204);
-                }
-
-                $data = $request->data();
-                if (array_key_exists('user_id', $data)) {
-                    return Http::response(['error' => 'user id must not be forwarded'], 500);
-                }
-
-                return Http::response([
-                    'access_token' => $access,
-                    'refresh_token' => 'rotated-refresh-token-value',
-                    'expires_in' => 3600,
-                    'user' => [
-                        'id' => 'usr_real',
-                        'email' => 'real@example.com',
-                        'user_metadata' => ['full_name' => 'Real'],
-                    ],
-                ]);
-            },
-        ]);
+        $user = $this->seedUser('usr_real', 'real@example.com', ['full_name' => 'Real']);
+        $session = app(LocalAuthService::class)->issueSessionForUser($user);
 
         $response = $this->postJson('/api/auth/session', [
-            'refresh_token' => 'client-refresh-token-value',
+            'refresh_token' => $session['refresh_token'],
             'user_id' => 'usr_forged',
         ]);
 
         $response->assertOk()
             ->assertJsonPath('user.id', 'usr_real');
+        $access = (string) $response->json('access_token');
+        $this->assertNotSame('', $access);
         $this->assertStringContainsString('no-store', (string) $response->headers->get('cache-control'));
         $this->assertArrayNotHasKey('refresh_token', $response->json());
         $this->assertStringNotContainsString('usr_forged', $response->getContent());
-        $this->assertStringNotContainsString('client-refresh-token-value', $response->getContent());
-        $this->assertStringNotContainsString('rotated-refresh-token-value', $response->getContent());
+        $this->assertStringNotContainsString($session['refresh_token'], $response->getContent());
 
         $cookie = $this->cookieNamed($response->headers->getCookies(), 'habuilt_refresh');
         $this->assertInstanceOf(Cookie::class, $cookie);
@@ -64,8 +43,16 @@ final class BrowserSessionAndContentPolicyTest extends TestCase
         $setCookie = (string) $response->headers->get('set-cookie');
         $this->assertStringContainsString('httponly', strtolower($setCookie));
         $this->assertStringContainsString('secure', strtolower($setCookie));
-        $this->assertStringNotContainsString('client-refresh-token-value', $setCookie);
-        $this->assertStringNotContainsString('rotated-refresh-token-value', $setCookie);
+        $this->assertStringNotContainsString($session['refresh_token'], $setCookie);
+
+        // Old refresh token cannot be replayed; replaying revokes active tokens for that user.
+        $this->postJson('/api/auth/session', [
+            'refresh_token' => $session['refresh_token'],
+        ])->assertStatus(401);
+        $this->assertSame(
+            0,
+            DB::table('auth_refresh_tokens')->where('user_id', 'usr_real')->whereNull('revoked_at')->count()
+        );
 
         $this->withHeader('Authorization', 'Bearer '.$access)
             ->postJson('/api/user-settings', [
@@ -85,34 +72,20 @@ final class BrowserSessionAndContentPolicyTest extends TestCase
 
     public function test_native_client_receives_the_rotated_refresh_token(): void
     {
-        config([
-            'services.supabase.url' => 'https://auth.test.supabase.co',
-            'services.supabase.anon_key' => 'test-anon-key',
-        ]);
-
-        $access = $this->createMockJwt('usr_native');
-        Http::fake([
-            'https://auth.test.supabase.co/auth/v1/*' => Http::response([
-                'access_token' => $access,
-                'refresh_token' => 'rotated-native-refresh-token',
-                'expires_in' => 3600,
-                'user' => [
-                    'id' => 'usr_native',
-                    'email' => 'native@example.com',
-                    'user_metadata' => [],
-                ],
-            ]),
-        ]);
+        $user = $this->seedUser('usr_native', 'native@example.com');
+        $session = app(LocalAuthService::class)->issueSessionForUser($user);
 
         $response = $this->withHeader('X-Habuilt-Client', 'native')
             ->postJson('/api/auth/session', [
-                'refresh_token' => 'native-refresh-token-value',
+                'refresh_token' => $session['refresh_token'],
             ]);
 
         $response->assertOk()
-            ->assertJsonPath('user.id', 'usr_native')
-            ->assertJsonPath('access_token', $access)
-            ->assertJsonPath('refresh_token', 'rotated-native-refresh-token');
+            ->assertJsonPath('user.id', 'usr_native');
+        $this->assertNotSame('', (string) $response->json('access_token'));
+        $rotated = (string) $response->json('refresh_token');
+        $this->assertNotSame('', $rotated);
+        $this->assertNotSame($session['refresh_token'], $rotated);
 
         $cookie = $this->cookieNamed($response->headers->getCookies(), 'habuilt_refresh');
         $this->assertInstanceOf(Cookie::class, $cookie);
@@ -151,7 +124,7 @@ final class BrowserSessionAndContentPolicyTest extends TestCase
         $this->assertSame('A refresh token is required.', $invalidPost->json('error'));
     }
 
-    public function test_boot_script_is_external_and_medical_copy_names_habuilt(): void
+    public function test_boot_script_is_external_and_csp_excludes_supabase(): void
     {
         $blade = (string) file_get_contents(base_path('resources/views/app.blade.php'));
         $policy = (string) file_get_contents(base_path('deploy/nginx/security-headers.conf'));
@@ -164,13 +137,15 @@ final class BrowserSessionAndContentPolicyTest extends TestCase
         $this->assertStringContainsString('window.__HABUILT_APP_ENV__', $boot);
         $this->assertDoesNotMatchRegularExpression("/script-src[^;]*unsafe-inline/", $policy);
         $this->assertMatchesRegularExpression("/script-src 'self'/", $policy);
+        $this->assertStringNotContainsString('supabase', strtolower($policy));
         $this->assertStringNotContainsString('by ZoetiCoach', $logo);
         $this->assertStringNotContainsString('coaching reflections', $disclaimer);
         $this->assertStringContainsString('optional server forwarder', $disclaimer);
 
         foreach ([
-            'resources/js/lib/supabase.js',
+            'resources/js/lib/apiClient.js',
             'resources/js/lib/browserSession.js',
+            'resources/js/lib/authFlow.js',
             'resources/js/Pages/Main.vue',
             'resources/js/Pages/Auth.vue',
             'resources/js/lib/zoetiCoachBridge.js',
@@ -183,6 +158,30 @@ final class BrowserSessionAndContentPolicyTest extends TestCase
                 $path
             );
         }
+    }
+
+    /**
+     * @param array<string, mixed> $metadata
+     */
+    private function seedUser(string $id, string $email, array $metadata = []): object
+    {
+        $now = now()->utc();
+        DB::table('users')->insert([
+            'id' => $id,
+            'email' => $email,
+            'email_verified_at' => $now,
+            'password' => Hash::make('secret123'),
+            'google_sub' => null,
+            'user_metadata' => json_encode($metadata),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return (object) [
+            'id' => $id,
+            'email' => $email,
+            'user_metadata' => $metadata,
+        ];
     }
 
     /**

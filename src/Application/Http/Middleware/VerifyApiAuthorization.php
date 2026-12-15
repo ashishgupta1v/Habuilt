@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
-use App\Support\SupabaseAccessToken;
+use App\Support\AccessTokenService;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -13,7 +13,7 @@ use Symfony\Component\HttpFoundation\Response;
 final class VerifyApiAuthorization
 {
     public function __construct(
-        private readonly SupabaseAccessToken $tokens,
+        private readonly AccessTokenService $tokens,
     ) {
     }
 

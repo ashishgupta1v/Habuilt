@@ -1,90 +1,150 @@
-/**
- * Supabase Auth on this project returns an authorization code.
- * The JS client defaults to the implicit flow, which never stores the PKCE
- * verifier, so the code cannot be exchanged. Habuilt must request PKCE.
- */
-export const HABUILT_AUTH_FLOW = 'pkce';
+import {
+  adoptSessionResponse,
+  apiUrl,
+  getMemoryAccessToken,
+  isNativeApp,
+} from './browserSession.js';
+
 export const PASSWORD_RESET_PATH = '/auth/reset-password';
 export const FORGOT_PASSWORD_HASH = '#forgot-password';
 
-const isVerifierKey = (key) => typeof key === 'string' && key.endsWith('-code-verifier');
-
-/**
- * The code verifier has to survive the Google redirect.
- * The website keeps it in session storage for that tab.
- * Android keeps it in localStorage because the custom-tab return can
- * open a fresh WebView, and session storage would be gone.
- * Access tokens stay in memory.
- */
-export function createTabAuthStorage(sessionStore = null, options = null) {
-  const persistentVerifier = Boolean(options && options.persistentVerifier);
-  const localStore = options && options.localStore ? options.localStore : null;
-  const memoryStore = new Map();
-
-  const session = () => {
-    if (sessionStore) return sessionStore;
-    if (typeof sessionStorage === 'undefined') return null;
-    return sessionStorage;
+async function postAuth(path, body = {}) {
+  const headers = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
   };
+  if (isNativeApp()) headers['X-Habuilt-Client'] = 'native';
 
-  const local = () => {
-    if (localStore) return localStore;
-    if (typeof localStorage === 'undefined') return null;
-    return localStorage;
-  };
+  const response = await fetch(apiUrl(path), {
+    method: 'POST',
+    credentials: isNativeApp() ? 'omit' : 'same-origin',
+    headers,
+    body: JSON.stringify(body),
+  });
 
-  const verifierBackend = () => (persistentVerifier ? local() : session());
+  if (response.redirected) {
+    return { response, data: null };
+  }
 
-  const verifierStore = {
-    get(key) {
-      try {
-        const store = verifierBackend();
-        if (!store) return null;
-        return store.getItem(key);
-      } catch {
-        return null;
-      }
-    },
-    set(key, value) {
-      try {
-        const store = verifierBackend();
-        if (!store) return;
-        store.setItem(key, value);
-      } catch {
-        // The OAuth round trip cannot keep a verifier. Sign-in reports that failure.
-      }
-    },
-    remove(key) {
-      try {
-        const store = verifierBackend();
-        if (!store) return;
-        store.removeItem(key);
-      } catch {
-        // Ignore.
-      }
-    },
-  };
+  let data = null;
+  try {
+    const contentType = response.headers?.get?.('content-type') || '';
+    if (!contentType || contentType.toLowerCase().includes('application/json')) {
+      data = await response.json();
+    }
+  } catch {
+    data = null;
+  }
 
-  return {
-    getItem(key) {
-      if (isVerifierKey(key)) return verifierStore.get(key);
-      return memoryStore.has(key) ? memoryStore.get(key) : null;
-    },
-    setItem(key, value) {
-      if (isVerifierKey(key)) {
-        verifierStore.set(key, String(value));
-        return;
-      }
-      memoryStore.set(key, String(value));
-    },
-    removeItem(key) {
-      if (isVerifierKey(key)) {
-        verifierStore.remove(key);
-        return;
-      }
-      memoryStore.delete(key);
-    },
-  };
+  return { response, data };
+}
+
+function makeAuthError(data, status, fallback) {
+  const err = new Error(data?.error || data?.message || fallback);
+  if (typeof data?.code === 'string') err.code = data.code;
+  err.status = status;
+  return err;
+}
+
+export async function loginWithPassword({ email, password }) {
+  const { response, data } = await postAuth('/api/auth/login', { email, password });
+  if (response.redirected || !response.ok) {
+    throw makeAuthError(data, response.status, 'Invalid email or password.');
+  }
+  const user = await adoptSessionResponse(new Response(JSON.stringify(data), {
+    status: response.status,
+    headers: { 'content-type': 'application/json' },
+  }));
+  if (!user) {
+    throw new Error('Could not start a secure session. Try again.');
+  }
+  return user;
+}
+
+export async function registerWithPassword({ email, password }) {
+  const { response, data } = await postAuth('/api/auth/register', { email, password });
+  if (!response.ok) {
+    throw makeAuthError(data, response.status, 'Could not create the account.');
+  }
+  return data;
+}
+
+export async function resendVerificationEmail({ email }) {
+  const { response, data } = await postAuth('/api/auth/resend-verification', { email });
+  if (!response.ok) {
+    throw makeAuthError(data, response.status, 'The confirmation email could not be sent just now. Wait a little, then try again.');
+  }
+  return data;
+}
+
+export async function requestPasswordReset({ email }) {
+  const { response, data } = await postAuth('/api/auth/forgot-password', { email });
+  if (!response.ok) {
+    throw makeAuthError(data, response.status, 'We couldn’t request a reset link. Try again in a moment.');
+  }
+  return data;
+}
+
+export async function completePasswordReset({ token, password, passwordConfirmation }) {
+  const { response, data } = await postAuth('/api/auth/reset-password', {
+    token,
+    password,
+    password_confirmation: passwordConfirmation,
+  });
+  if (!response.ok) {
+    throw makeAuthError(data, response.status, 'We couldn’t save your password. Try again in a moment.');
+  }
+  return data;
+}
+
+export async function startGoogleSignIn() {
+  const { response, data } = await postAuth('/api/auth/google/start', { native: isNativeApp() });
+  if (!response.ok || typeof data?.url !== 'string' || !data.url) {
+    throw makeAuthError(data, response.status, 'Google authentication error.');
+  }
+  return data.url;
+}
+
+export async function exchangeOAuthCode({ code }) {
+  const { response, data } = await postAuth('/api/auth/exchange', { code });
+  if (response.redirected || !response.ok) {
+    throw makeAuthError(data, response.status, 'Google sign-in could not be completed. Try again.');
+  }
+  const user = await adoptSessionResponse(new Response(JSON.stringify(data), {
+    status: response.status,
+    headers: { 'content-type': 'application/json' },
+  }));
+  if (!user) {
+    throw new Error('Sign-in did not start a session.');
+  }
+  return user;
+}
+
+export async function updateAccountProfile(metadata) {
+  const token = getMemoryAccessToken();
+  if (!token) {
+    return { data: null, error: { message: 'Sign in before updating the account.' } };
+  }
+
+  try {
+    const res = await fetch(apiUrl('/api/auth/profile'), {
+      method: 'PATCH',
+      credentials: isNativeApp() ? 'omit' : 'same-origin',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ data: metadata || {} }),
+    });
+    const parsed = await res.json().catch(() => null);
+    if (!res.ok) {
+      return { data: null, error: { message: parsed?.error || 'Could not update the account.' } };
+    }
+    return { data: parsed, error: null };
+  } catch (err) {
+    return { data: null, error: { message: err?.message || 'Could not update the account.' } };
+  }
 }
 
 export function authFormError(error) {
@@ -94,19 +154,19 @@ export function authFormError(error) {
   if (msg.includes('invalid login credentials') || msg.includes('invalid_credentials')) {
     return 'Invalid email or password. If you signed up with Google, use Google.';
   }
-  if (msg.includes('email not confirmed')) {
+  if (msg.includes('email not confirmed') || msg.includes('email_not_confirmed')) {
     return 'Your email is not confirmed yet. Check your inbox, or continue with Google.';
   }
   if (msg.includes('email_address_invalid') || (msg.includes('email address') && msg.includes('invalid'))) {
     return 'That email address cannot be used. Try another.';
   }
-  if (msg.includes('rate limit') || msg.includes('over_email_send_rate_limit')) {
+  if (msg.includes('rate limit') || msg.includes('over_email_send_rate_limit') || msg.includes('mail_delivery_failed') || Number(error?.status) === 429) {
     return 'The confirmation email could not be sent just now. Wait a little, then try again.';
   }
   if (msg.includes('weak_password') || msg.includes('at least 6') || msg.includes('password should be')) {
     return 'Use at least 6 characters.';
   }
-  if (msg.includes('already registered') || msg.includes('user already exists')) {
+  if (msg.includes('already registered') || msg.includes('user already exists') || msg.includes('user_exists')) {
     return 'An account with that email already exists. Sign in, or use Google.';
   }
   const message = raw.trim();

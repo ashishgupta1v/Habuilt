@@ -1,9 +1,16 @@
 <script setup>
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import { bindLandingMotion } from '@/lib/calmMotion';
-import { supabase } from '@/lib/supabase';
-import { authFormError, FORGOT_PASSWORD_HASH, PASSWORD_RESET_PATH } from '@/lib/authFlow';
-import { handoffRefreshToken, NATIVE_API_ORIGIN } from '@/lib/browserSession';
+import {
+  authFormError,
+  FORGOT_PASSWORD_HASH,
+  loginWithPassword,
+  registerWithPassword,
+  requestPasswordReset,
+  resendVerificationEmail,
+  startGoogleSignIn,
+} from '@/lib/authFlow';
+import { NATIVE_API_ORIGIN } from '@/lib/browserSession';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
@@ -21,6 +28,7 @@ const mode = ref('login');
 const loading = ref(false);
 const error = ref('');
 const successMessage = ref('');
+const needsVerification = ref(false);
 let nativeBackButtonHandle = null;
 
 const onAuthError = (event) => {
@@ -90,6 +98,15 @@ onMounted(() => {
       localStorage.removeItem('habuilt_auth_last_error');
     }
 
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('verified') === '1') {
+      successMessage.value = 'Email confirmed. Sign in with your password.';
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+    } else if (params.get('verify_error') === '1') {
+      error.value = 'This confirmation link is invalid or has expired.';
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+    }
+
     landingMotion = bindLandingMotion(landingRoot.value);
     if (window.location.hash === FORGOT_PASSWORD_HASH && !Capacitor.isNativePlatform()) {
       setAuthMode('recovery');
@@ -126,15 +143,9 @@ onUnmounted(() => {
   }
 });
 
-const finishSignIn = async (session) => {
+const finishSignIn = async (user) => {
   try { localStorage.removeItem('habuilt_guest_mode'); } catch { /* guest flag is optional */ }
-  const refresh = session?.refresh_token;
-  if (typeof refresh !== 'string' || refresh.trim() === '') {
-    throw new Error('Sign-in did not return a session.');
-  }
-  const user = await handoffRefreshToken(refresh);
-  try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* refresh material is already in the cookie */ }
-  if (!user) {
+  if (!user || !user.id) {
     throw new Error('Could not start a secure session. Try again.');
   }
   try {
@@ -148,22 +159,38 @@ const finishSignIn = async (session) => {
   }
 };
 
+const handleResendVerification = async () => {
+  if (loading.value) return;
+  const cleanEmail = (email.value || '').trim();
+  if (!cleanEmail) {
+    error.value = 'Enter your email address first.';
+    return;
+  }
+  loading.value = true;
+  error.value = '';
+  successMessage.value = '';
+  try {
+    await resendVerificationEmail({ email: cleanEmail });
+    needsVerification.value = false;
+    successMessage.value = 'If your account still needs confirmation, a fresh confirmation link has been sent.';
+  } catch (e) {
+    error.value = authFormError(e);
+  } finally {
+    loading.value = false;
+  }
+};
+
 const handleAuth = async () => {
   if (loading.value) return;
   loading.value = true;
   error.value = '';
   successMessage.value = '';
+  needsVerification.value = false;
   const cleanEmail = (email.value || '').trim();
   const cleanPassword = password.value;
   try {
     if (mode.value === 'recovery') {
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-        redirectTo: new URL(PASSWORD_RESET_PATH, window.location.origin).href,
-      });
-      if (resetError && resetError.code !== 'user_not_found' && resetError.status !== 429) {
-        error.value = 'We couldn’t request a reset link. Try again in a moment.';
-        return;
-      }
+      await requestPasswordReset({ email: cleanEmail });
       successMessage.value = 'If that email is registered, you’ll receive a reset link. Check your inbox and spam folder.';
       return;
     }
@@ -172,28 +199,17 @@ const handleAuth = async () => {
       return;
     }
     if (mode.value === 'signup') {
-      const { data, error: e } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password: cleanPassword,
-      });
-      if (e) throw e;
-      if (data?.session?.user) {
-        await finishSignIn(data.session);
-      } else {
-        successMessage.value = 'Account created. Check your email to confirm, then sign in.';
-        mode.value = 'login';
-      }
+      const res = await registerWithPassword({ email: cleanEmail, password: cleanPassword });
+      successMessage.value = res?.message || 'Account created. Check your email to confirm, then sign in.';
+      mode.value = 'login';
     } else {
-      const { data, error: e } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password: cleanPassword,
-      });
-      if (e) throw e;
-      if (data?.session) {
-        await finishSignIn(data.session);
-      }
+      const user = await loginWithPassword({ email: cleanEmail, password: cleanPassword });
+      await finishSignIn(user);
     }
   } catch (e) {
+    if (e?.code === 'email_not_confirmed') {
+      needsVerification.value = true;
+    }
     error.value = mode.value === 'recovery' ? 'We couldn’t request a reset link. Try again in a moment.' : authFormError(e);
   } finally {
     loading.value = false;
@@ -205,6 +221,7 @@ const setAuthMode = async (nextMode) => {
   password.value = '';
   error.value = '';
   successMessage.value = '';
+  needsVerification.value = false;
   await nextTick();
   emailInput.value?.focus();
 };
@@ -224,21 +241,19 @@ const openPasswordRecovery = async () => {
 
 const handleGoogle = async () => {
   error.value = '';
+  needsVerification.value = false;
   loading.value = true;
   try {
     const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
-    const redirectUrl = isNative ? 'habuilt://auth/callback' : `${window.location.origin}/auth/callback`;
-    const { data, error: e } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: redirectUrl, skipBrowserRedirect: isNative },
-    });
-    if (e) throw e;
-    if (isNative && data?.url) {
+    const url = await startGoogleSignIn();
+    if (isNative) {
       const { Browser } = await import('@capacitor/browser');
-      await Browser.open({ url: data.url, windowName: '_self' });
+      await Browser.open({ url, windowName: '_self' });
+    } else {
+      window.location.assign(url);
     }
   } catch (e) {
-    error.value = e?.message || 'Google authentication error.';
+    error.value = authFormError(e) || 'Google authentication error.';
   } finally {
     loading.value = false;
   }
@@ -396,6 +411,7 @@ const startWithHabit = () => {
             <button type="button" :disabled="loading" @click="setAuthMode('login')">Back to sign in</button>
           </div>
           <div v-else class="calm-auth__alts">
+            <button v-if="needsVerification" type="button" :disabled="loading" @click="handleResendVerification">Resend confirmation email</button>
             <button v-if="mode === 'login'" type="button" :disabled="loading" @click="openPasswordRecovery">Forgot password?</button>
             <button type="button" :disabled="loading" @click="handleGoogle">Continue with Google</button>
             <button type="button" :disabled="loading" @click="setAuthMode(mode === 'signup' ? 'login' : 'signup')">

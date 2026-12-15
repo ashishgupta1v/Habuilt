@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\Auth\LocalAuthService;
 use App\Services\Ledger\SpaCheckInLedger;
 use App\Services\Product\PartnerDay;
 use App\Support\BrowserRefreshCookie;
@@ -12,7 +13,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -21,6 +21,7 @@ final class HabitLedgerApiController
 {
     public function __construct(
         private readonly SpaCheckInLedger $checkIns,
+        private readonly LocalAuthService $auth,
     ) {
     }
 
@@ -824,9 +825,7 @@ final class HabitLedgerApiController
     }
 
     /**
-     * Delete the caller's rows in the app database and, when configured,
-     * the same caller's SPA rows on the Supabase ledger. Auth deletion runs
-     * only when a server service-role key is configured.
+     * Delete the caller's rows and auth identity atomically in the app database.
      */
     public function deleteUserAccount(Request $request): JsonResponse
     {
@@ -835,45 +834,39 @@ final class HabitLedgerApiController
             return $userId;
         }
 
-        DB::transaction(function () use ($userId): void {
+        $authDeleted = DB::transaction(function () use ($userId): bool {
             $this->deleteSpaRows($userId);
             $this->deleteDomainRows($userId);
+
+            return $this->auth->deleteAuthUser($userId);
         });
-
-        $this->deleteLedgerRows($userId);
-
-        $auth = $this->deleteSupabaseAuthUser($userId);
 
         return BrowserRefreshCookie::forget(response()->json([
             'success' => true,
             'user_id' => $userId,
             'app_data_deleted' => true,
-            'auth_user_deleted' => $auth['auth_user_deleted'],
-            'auth_user_deletion' => $auth['auth_user_deletion'],
-            'auth_user_deletion_reason' => $auth['auth_user_deletion_reason'],
-            'message' => $auth['auth_user_deleted']
-                ? 'App data and the Supabase Auth user were deleted.'
-                : 'App data was deleted. '.$auth['auth_user_deletion_reason'],
+            'auth_user_deleted' => $authDeleted,
+            'auth_user_deletion' => $authDeleted ? 'deleted' : 'not_found',
+            'auth_user_deletion_reason' => '',
+            'message' => $authDeleted
+                ? 'App data and the account identity were deleted.'
+                : 'App data was deleted.',
         ]));
     }
 
     /**
      * Remove one user's SPA rows. Partner rows are included only when this user is a party.
      */
-    private function deleteSpaRows(string $userId, ?string $connection = null): void
+    private function deleteSpaRows(string $userId): void
     {
-        $connectionName = $connection ?? (string) config('database.default');
-        $schema = Schema::connection($connectionName);
-        $db = DB::connection($connectionName);
-
         foreach (['habit_check_ins', 'user_settings', 'user_protocols', 'user_biomarkers', 'user_monthly_states', 'household_days', 'user_reward_items', 'user_reward_redemptions'] as $table) {
-            if ($schema->hasTable($table)) {
-                $db->table($table)->where('user_id', $userId)->delete();
+            if (Schema::hasTable($table)) {
+                DB::table($table)->where('user_id', $userId)->delete();
             }
         }
 
-        if ($schema->hasTable('partner_connections')) {
-            $db->table('partner_connections')
+        if (Schema::hasTable('partner_connections')) {
+            DB::table('partner_connections')
                 ->where(function ($query) use ($userId): void {
                     $query->where('user_id', $userId)
                         ->orWhere('partner_user_id', $userId);
@@ -883,22 +876,7 @@ final class HabitLedgerApiController
     }
 
     /**
-     * Delete the caller's SPA rows on the Supabase ledger without changing
-     * the application database connection.
-     */
-    private function deleteLedgerRows(string $userId): void
-    {
-        if (!$this->openLedgerConnection()) {
-            return;
-        }
-
-        DB::connection('supabase_ledger')->transaction(function () use ($userId): void {
-            $this->deleteSpaRows($userId, 'supabase_ledger');
-        });
-    }
-
-    /**
-     * Download the signed-in user's SPA rows from the app database and, when configured, the ledger.
+     * Download the signed-in user's SPA rows from the app database.
      */
     public function exportAccount(Request $request): JsonResponse
     {
@@ -911,34 +889,28 @@ final class HabitLedgerApiController
             'user_id' => $userId,
             'exported_at' => now()->toIso8601String(),
             'app' => $this->exportOwnedRows($userId),
-            'ledger' => $this->openLedgerConnection()
-                ? $this->exportOwnedRows($userId, 'supabase_ledger')
-                : null,
         ]);
     }
 
     /**
      * @return array{habit_check_ins: array<int, mixed>, user_settings: mixed, user_protocols: array<int, mixed>, user_biomarkers: array<int, mixed>, user_monthly_states: array<int, mixed>, household_days: array<int, mixed>, user_reward_items: array<int, mixed>, user_reward_redemptions: array<int, mixed>}
      */
-    private function exportOwnedRows(string $userId, ?string $connection = null): array
+    private function exportOwnedRows(string $userId): array
     {
-        $connectionName = $connection ?? (string) config('database.default');
-        $schema = Schema::connection($connectionName);
-        $db = DB::connection($connectionName);
-        $rows = static function (string $table) use ($schema, $db, $userId): array {
-            if (!$schema->hasTable($table)) {
+        $rows = static function (string $table) use ($userId): array {
+            if (!Schema::hasTable($table)) {
                 return [];
             }
 
             return array_map(
                 static fn (object $row): array => (array) $row,
-                $db->table($table)->where('user_id', $userId)->get()->all(),
+                DB::table($table)->where('user_id', $userId)->get()->all(),
             );
         };
 
         $settings = null;
-        if ($schema->hasTable('user_settings')) {
-            $record = $db->table('user_settings')->where('user_id', $userId)->first();
+        if (Schema::hasTable('user_settings')) {
+            $record = DB::table('user_settings')->where('user_id', $userId)->first();
             $settings = $record === null ? null : (array) $record;
         }
 
@@ -952,31 +924,6 @@ final class HabitLedgerApiController
             'user_reward_items' => $rows('user_reward_items'),
             'user_reward_redemptions' => $rows('user_reward_redemptions'),
         ];
-    }
-
-    private function openLedgerConnection(): bool
-    {
-        $url = trim((string) config('database.habuilt_ledger_url', ''));
-        if ($url === '') {
-            return false;
-        }
-
-        if (!is_array(config('database.connections.supabase_ledger'))) {
-            $base = config('database.connections.pgsql');
-            if (!is_array($base)) {
-                $base = ['driver' => 'pgsql'];
-            }
-
-            config([
-                'database.connections.supabase_ledger' => array_merge($base, [
-                    'driver' => 'pgsql',
-                    'url' => $url,
-                ]),
-            ]);
-            DB::purge('supabase_ledger');
-        }
-
-        return true;
     }
 
     private function deleteDomainRows(string $userId): void
@@ -1000,52 +947,6 @@ final class HabitLedgerApiController
         if (Schema::hasTable('habits') && $habitIds !== []) {
             DB::table('habits')->where('user_id', $userId)->delete();
         }
-    }
-
-    /**
-     * @return array{auth_user_deleted: bool, auth_user_deletion: string, auth_user_deletion_reason: string}
-     */
-    private function deleteSupabaseAuthUser(string $userId): array
-    {
-        $key = trim((string) config('services.supabase.service_role_key', ''));
-        $url = rtrim(trim((string) config('services.supabase.url', '')), '/');
-
-        if ($key === '' || $url === '') {
-            return [
-                'auth_user_deleted' => false,
-                'auth_user_deletion' => 'skipped',
-                'auth_user_deletion_reason' => 'Supabase Auth user deletion was skipped because the server key is not configured.',
-            ];
-        }
-
-        try {
-            $response = Http::timeout(8)
-                ->withHeaders([
-                    'apikey' => $key,
-                    'Authorization' => 'Bearer '.$key,
-                ])
-                ->delete($url.'/auth/v1/admin/users/'.rawurlencode($userId));
-        } catch (\Throwable) {
-            return [
-                'auth_user_deleted' => false,
-                'auth_user_deletion' => 'failed',
-                'auth_user_deletion_reason' => 'Supabase Auth user deletion could not be reached.',
-            ];
-        }
-
-        if ($response->successful() || $response->status() === 404) {
-            return [
-                'auth_user_deleted' => true,
-                'auth_user_deletion' => 'deleted',
-                'auth_user_deletion_reason' => '',
-            ];
-        }
-
-        return [
-            'auth_user_deleted' => false,
-            'auth_user_deletion' => 'failed',
-            'auth_user_deletion_reason' => 'Supabase Auth user deletion was rejected.',
-        ];
     }
 
     private function userIsParty(object $row, string $userId): bool

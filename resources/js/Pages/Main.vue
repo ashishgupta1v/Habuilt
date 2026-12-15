@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed, defineAsyncComponent } from 'vue';
-import { callLocalApi, supabase, isSupabaseConfigured, updateAuthUser } from '@/lib/supabase';
-import { describeOAuthExchangeError } from '@/lib/authFlow';
+import { callLocalApi } from '@/lib/apiClient';
+import { describeOAuthExchangeError, exchangeOAuthCode, updateAccountProfile } from '@/lib/authFlow';
 import { clearNativeWidgetSession, refreshNativeWidgetToken } from '@/Composables/useNativeWidget';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
 import { settingsColumns, unmarkedEmptyList } from '@/lib/savedHabitList';
@@ -10,7 +10,6 @@ import {
   clearBrowserSession,
   clearMemorySession,
   getMemoryUser,
-  handoffRefreshToken,
   isGuestMode,
   restoreBrowserSession,
 } from '@/lib/browserSession';
@@ -218,14 +217,12 @@ const handleOnboardingComplete = async (payload) => {
 
   isOnboardingComplete.value = true;
 
-  if (isSupabaseConfigured() && activeUser.value?.id && activeUser.value.id !== 'guest') {
-    updateAuthUser({
-      data: {
-        full_name: payload.displayName,
-        onboarding_completed: true,
-        preferred_archetype: payload.archetypeId,
-        focus_goal: payload.goal,
-      },
+  if (activeUser.value?.id && activeUser.value.id !== 'guest') {
+    updateAccountProfile({
+      full_name: payload.displayName,
+      onboarding_completed: true,
+      preferred_archetype: payload.archetypeId,
+      focus_goal: payload.goal,
     }).catch(() => {});
   }
 };
@@ -333,20 +330,11 @@ const importGuestList = async (user) => {
 };
 
 const handleLoginSuccess = async (user) => {
-  await importGuestList(user);
-  enterUserSession(user);
-};
-
-const adoptSupabaseSession = async (session) => {
   try { localStorage.removeItem('habuilt_guest_mode'); } catch { /* guest flag is optional */ }
   isGuestActive.value = false;
-  const refresh = session?.refresh_token;
-  const user = await handoffRefreshToken(refresh);
-  try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* cookie holds the refresh token */ }
-  if (!user) return null;
   await importGuestList(user);
   enterUserSession(user);
-  return user;
+  refreshNativeWidgetToken().catch(() => {});
 };
 
 const handleSignOut = async () => {
@@ -366,9 +354,6 @@ const handleSignOut = async () => {
   }
   try {
     await clearNativeWidgetSession({ wipeDisplay: false });
-  } catch {}
-  try {
-    await supabase.auth.signOut({ scope: 'local' });
   } catch {}
   // Reset history state to clean landing page
   try {
@@ -407,33 +392,6 @@ onMounted(async () => {
   const processUrlAuthTokens = async () => {
     if (typeof window === 'undefined') return false;
 
-    // 1. Process URL Hash (#access_token=...&refresh_token=... or #error=...)
-    const rawHash = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
-    if (rawHash) {
-      const hashParams = new URLSearchParams(rawHash);
-      const accessToken = hashParams.get('access_token');
-      const refreshToken = hashParams.get('refresh_token');
-      const errorDesc = hashParams.get('error_description') || hashParams.get('error');
-
-      if (accessToken && refreshToken) {
-        try {
-          const user = await adoptSupabaseSession({ refresh_token: refreshToken });
-          if (user) {
-            window.history.replaceState({}, document.title, '/');
-            return true;
-          }
-          publishAuthError(null, 'Sign-in did not start a session.');
-        } catch (err) {
-          console.warn('[MainAuth] Error setting session from hash:', err);
-          publishAuthError(err, 'Sign-in did not start a session.');
-        }
-      } else if (errorDesc) {
-        console.warn('[MainAuth] OAuth error in hash:', errorDesc);
-        publishAuthError({ message: errorDesc }, errorDesc);
-      }
-    }
-
-    // 2. Process URL Query (?code=... or ?error=...)
     const rawSearch = window.location.search;
     if (rawSearch) {
       const searchParams = new URLSearchParams(rawSearch);
@@ -442,10 +400,9 @@ onMounted(async () => {
 
       if (code) {
         try {
-          const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-          if (error) throw error;
-          const user = await adoptSupabaseSession(data?.session);
+          const user = await exchangeOAuthCode({ code });
           if (user) {
+            await handleLoginSuccess(user);
             window.history.replaceState({}, document.title, '/');
             return true;
           }
@@ -463,9 +420,8 @@ onMounted(async () => {
     return false;
   };
 
-  // 1. Check if returning with OAuth tokens or code in URL
+  // 1. Check if returning with OAuth code or error in URL
   const hasAuthParams = typeof window !== 'undefined' && (
-    (window.location.hash && (window.location.hash.includes('access_token=') || window.location.hash.includes('error='))) ||
     (window.location.search && (window.location.search.includes('code=') || window.location.search.includes('error=')))
   );
 
@@ -499,13 +455,6 @@ onMounted(async () => {
     authLoading.value = false;
   }
 
-  supabase.auth.onAuthStateChange((event) => {
-    if (event === 'SIGNED_OUT' && !getMemoryUser()) {
-      activeUser.value = null;
-      isGuestActive.value = false;
-    }
-  });
-
   try {
     const { App } = await import('@capacitor/app');
     App.addListener('appStateChange', async ({ isActive }) => {
@@ -527,44 +476,31 @@ onMounted(async () => {
       try { await Browser.close(); } catch { /* ignore */ }
 
       let searchStr = '';
-      let hashStr = '';
       try {
         const rawUrl = url
           .replace('habuilt://', 'https://www.habuilt.com/')
           .replace('com.habuilt.app://', 'https://www.habuilt.com/');
         const parsed = new URL(rawUrl);
         searchStr = parsed.search.replace(/^\?/, '');
-        hashStr = parsed.hash.replace(/^#/, '');
       } catch {}
 
-      if (!searchStr && !hashStr) {
+      if (!searchStr) {
         const queryIdx = url.indexOf('?');
-        const hashIdx = url.indexOf('#');
         if (queryIdx !== -1) searchStr = url.substring(queryIdx + 1).split('#')[0];
-        if (hashIdx !== -1) hashStr = url.substring(hashIdx + 1);
       }
 
-      const hashParams = new URLSearchParams(hashStr);
       const searchParams = new URLSearchParams(searchStr);
-      const accessToken = hashParams.get('access_token') || searchParams.get('access_token');
-      const refreshToken = hashParams.get('refresh_token') || searchParams.get('refresh_token');
-      const code = searchParams.get('code') || hashParams.get('code');
-      const errorDesc = hashParams.get('error_description') || searchParams.get('error_description') || hashParams.get('error') || searchParams.get('error');
+      const code = searchParams.get('code');
+      const errorDesc = searchParams.get('error_description') || searchParams.get('error');
 
-      if (accessToken && refreshToken) {
+      if (code) {
         try {
-          const user = await adoptSupabaseSession({ refresh_token: refreshToken });
-          if (!user) publishAuthError(null, 'Sign-in did not start a session.');
-        } catch (e) {
-          console.warn('[MainDeepLink] Error setting session:', e);
-          publishAuthError(e, 'Sign-in did not start a session.');
-        }
-      } else if (code) {
-        try {
-          const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-          if (error) throw error;
-          const user = await adoptSupabaseSession(data?.session);
-          if (!user) publishAuthError(null, 'Sign-in did not start a session.');
+          const user = await exchangeOAuthCode({ code });
+          if (user) {
+            await handleLoginSuccess(user);
+          } else {
+            publishAuthError(null, 'Sign-in did not start a session.');
+          }
         } catch (e) {
           console.warn('[MainDeepLink] Error exchanging code:', e);
           publishAuthError(e, 'Google sign-in could not be completed. Try again.');

@@ -3,7 +3,7 @@
  * The website keeps the refresh token in an httpOnly cookie.
  * The bundled Android app cannot store that cookie, so it keeps the refresh
  * token in Capacitor Preferences and sends a Bearer token to habuilt.com.
- * This module never writes habuilt_cached_user or a Supabase auth token to localStorage.
+ * This module never writes habuilt_cached_user or any auth token to localStorage.
  */
 
 export const NATIVE_API_ORIGIN = 'https://habuilt.com';
@@ -174,6 +174,16 @@ async function persistNativeRotation() {
   return true;
 }
 
+export async function adoptSessionResponse(response) {
+  const user = await readSessionResponse(response);
+  if (!user) return null;
+  if (isNativeApp()) {
+    const saved = await persistNativeRotation();
+    if (!saved) return null;
+  }
+  return user;
+}
+
 async function postRefresh(refreshToken) {
   const headers = {
     Accept: 'application/json',
@@ -186,13 +196,7 @@ async function postRefresh(refreshToken) {
     headers,
     body: JSON.stringify({ refresh_token: refreshToken }),
   });
-  const user = await readSessionResponse(response);
-  if (!user) return null;
-  if (isNativeApp()) {
-    const saved = await persistNativeRotation();
-    if (!saved) return null;
-  }
-  return user;
+  return adoptSessionResponse(response);
 }
 
 async function restoreNativeSession() {

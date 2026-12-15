@@ -14,8 +14,6 @@ final class FollowUpGatesTest extends TestCase
     {
         parent::setUp();
 
-        config(['database.habuilt_ledger_url' => '']);
-
         DB::statement('CREATE TABLE IF NOT EXISTS habit_check_ins (
             id TEXT PRIMARY KEY,
             user_id TEXT NOT NULL,

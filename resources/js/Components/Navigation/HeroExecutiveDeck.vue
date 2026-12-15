@@ -168,7 +168,7 @@ onUnmounted(() => {
           type="button"
           class="hero-launch-btn hero-launch-btn--sync"
           @click="emit('sync-app')"
-          :title="isSyncingCloud ? 'Syncing with Supabase cloud database...' : 'Manual Sync Database'"
+          :title="isSyncingCloud ? 'Syncing with cloud database...' : 'Manual Sync Database'"
         >
           <RefreshCw class="icon-xs" :class="{ 'animate-spin': isSyncingCloud }" />
           <span>{{ isSyncingCloud ? 'Syncing...' : 'Sync' }}</span>

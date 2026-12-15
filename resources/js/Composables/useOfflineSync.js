@@ -3,7 +3,7 @@
  * Habuilt Composable for Sovereign Offline Mutation Sync & Network Telemetry
  * 
  * Exposes reactive state for UI capsules and controls to trigger manual or automated
- * background sync across Supabase and local storage.
+ * background sync across the server API and local storage.
  */
 
 import { ref, computed, onMounted, onUnmounted } from 'vue';

@@ -61,44 +61,8 @@ Artisan::command('sentry:configure {dsn}', function (string $dsn): void {
     $this->call('config:clear');
 })->purpose('Configure SENTRY_LARAVEL_DSN in .env and refresh config cache.');
 
-Artisan::command('habuilt:secure-ledger {--database-url=}', function (): int {
-    $passed = trim((string) $this->option('database-url'));
-    $configured = trim((string) config('database.habuilt_ledger_url', ''));
-    $target = (new \App\Services\Ledger\LedgerDatabaseTarget())->useUrl($passed !== '' ? $passed : $configured);
-    $this->info('target='.$target);
+Artisan::command('habuilt:import-users {file : Path to JSON export from auth.users}', function (string $file): int {
+    $importer = app(\App\Services\Auth\SupabaseUserImporter::class);
 
-    try {
-        $result = (new \App\Services\Ledger\SpaLedgerGuard())->ensure();
-    } catch (\App\Services\Ledger\CheckInConstraintConflict $exception) {
-        $this->error($exception->getMessage());
-        $this->error('conflicting_groups='.$exception->conflictingGroups);
-        $this->error('unique_index=not_created');
-        $this->error('rls=not_applied');
-
-        return 1;
-    } catch (\Throwable $exception) {
-        if ($target !== 'supabase') {
-            throw $exception;
-        }
-
-        $this->error('ledger_error='.$exception::class);
-        $this->error('unique_index=not_created');
-        $this->error('rls=not_applied');
-
-        return 1;
-    }
-
-    $collapse = $result['collapse'];
-    $this->info('collapsed_groups='.$collapse['collapsed_groups']);
-    $this->info('conflicting_groups='.$collapse['conflicting_groups']);
-    $this->info('unique_index='.$result['unique_index']);
-    $this->info('rls='.$result['rls']);
-
-    if ($collapse['aborted'] || $result['unique_index'] === 'not_created') {
-        $this->error('Unique check-in constraint was not created.');
-
-        return 1;
-    }
-
-    return 0;
-})->purpose('Collapse safe duplicate check-ins, add the unique key, and apply Supabase row-level security.');
+    return $importer->run($file, $this);
+})->purpose('Import exported users (UUID, email, bcrypt password hash, verified timestamp, Google identity) into Habuilt.');

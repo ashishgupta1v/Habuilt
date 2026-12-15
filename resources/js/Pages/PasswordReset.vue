@@ -1,27 +1,25 @@
 <script setup>
 import { ref } from 'vue';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
-import { FORGOT_PASSWORD_HASH } from '@/lib/authFlow';
-import { supabase } from '@/lib/supabase';
+import { completePasswordReset, FORGOT_PASSWORD_HASH } from '@/lib/authFlow';
 
 const url = typeof window === 'undefined' ? null : new URL(window.location.href);
 const fragment = new URLSearchParams(url?.hash.slice(1));
-const tokenHash = fragment.get('type') === 'recovery' ? fragment.get('token_hash') : null;
-const code = url?.searchParams.get('code');
-const flowId = url?.searchParams.get('sb_flow_id') || undefined;
+const token = (fragment.get('type') === 'recovery' ? fragment.get('token') : null)
+  || url?.searchParams.get('token')
+  || '';
 if (url?.search || url?.hash) {
   window.history.replaceState(window.history.state, '', url.pathname);
 }
 
 const requestLink = '/auth' + FORGOT_PASSWORD_HASH;
 const expiredMessage = 'This reset link is invalid or has expired.';
-const invalidLink = ref(!tokenHash && !code);
+const invalidLink = ref(!token);
 const password = ref('');
 const confirmation = ref('');
 const error = ref('');
 const saving = ref(false);
 const updated = ref(false);
-let verified = false;
 
 const savePassword = async () => {
   if (saving.value || invalidLink.value) return;
@@ -33,42 +31,24 @@ const savePassword = async () => {
 
   saving.value = true;
   try {
-    if (!verified) {
-      const { data, error: recoveryError } = tokenHash
-        ? await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' })
-        : await supabase.auth.exchangeCodeForSession(code, flowId);
-      if (recoveryError?.name === 'AuthRetryableFetchError' || recoveryError?.status >= 500) {
-        error.value = 'We couldn’t verify the link. Check your connection and try again.';
-        return;
-      }
-      if (!data?.session || (!tokenHash && data.redirectType !== 'recovery')) {
-        if (data?.session) await supabase.auth.signOut({ scope: 'local' });
-        invalidLink.value = true;
-        return;
-      }
-      verified = true;
-    }
-
-    const { error: updateError } = await supabase.auth.updateUser({ password: password.value });
-    if (updateError) {
-      if (updateError.code === 'same_password') {
-        error.value = 'Choose a password different from your current one.';
-      } else if (updateError.code === 'weak_password') {
-        error.value = 'Choose a stronger password, then try again.';
-      } else if (updateError.status === 401 || updateError.code === 'session_not_found') {
-        invalidLink.value = true;
-      } else {
-        error.value = 'We couldn’t save your password. Try again in a moment.';
-      }
-      return;
-    }
-
+    await completePasswordReset({
+      token,
+      password: password.value,
+      passwordConfirmation: confirmation.value,
+    });
     updated.value = true;
     password.value = '';
     confirmation.value = '';
-    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
-  } catch {
-    error.value = 'We couldn’t complete the reset. Check your connection and try again.';
+  } catch (err) {
+    if (err?.code === 'same_password') {
+      error.value = 'Choose a password different from your current one.';
+    } else if (err?.code === 'weak_password') {
+      error.value = 'Choose a stronger password, then try again.';
+    } else if (err?.code === 'invalid_token' || err?.status === 400 || err?.status === 401) {
+      invalidLink.value = true;
+    } else {
+      error.value = err?.message || 'We couldn’t save your password. Try again in a moment.';
+    }
   } finally {
     saving.value = false;
   }

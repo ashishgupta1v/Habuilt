@@ -21,7 +21,7 @@ import {
   loadLatestBiomarker,
   flushOfflineQueue,
   callLocalApi,
-} from '@/lib/supabase';
+} from '@/lib/apiClient';
 import { getMemoryUser } from '@/lib/browserSession';
 import { editDefinitions, rebaseHabitEdits, sameEditDefinitions } from '@/lib/habitEditing';
 import { useAccountEditSave } from '@/Composables/useAccountEditSave';
@@ -3013,7 +3013,7 @@ const calculateHistoricalTotals = async () => {
     console.warn('LocalStorage historical scan warning:', e);
   }
 
-  // 2. Fetch remote months from Supabase if logged in
+  // 2. Fetch remote months from the server API if logged in
   if (effectiveUserId.value && effectiveUserId.value !== 'guest') {
     try {
       const remoteMonths = await loadAllUserMonthlyStates(effectiveUserId.value);

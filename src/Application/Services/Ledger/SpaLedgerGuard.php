@@ -10,8 +10,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * Creates the SPA ledger tables when they are missing, collapses safe duplicate
- * check-ins, adds the unique key the API upsert uses, and applies Supabase RLS
- * when this connection is the Supabase database.
+ * check-ins, and adds the unique key the API upsert uses.
  */
 final class SpaLedgerGuard
 {
@@ -20,8 +19,7 @@ final class SpaLedgerGuard
     /**
      * @return array{
      *   collapse: array{collapsed_groups: int, conflicting_groups: int, aborted: bool},
-     *   unique_index: string,
-     *   rls: string
+     *   unique_index: string
      * }
      */
     public function ensure(): array
@@ -34,14 +32,12 @@ final class SpaLedgerGuard
                 return [
                     'collapse' => $collapse,
                     'unique_index' => 'not_created',
-                    'rls' => $this->applyRlsIfPostgres(),
                 ];
             }
 
             return [
                 'collapse' => $collapse,
                 'unique_index' => $this->ensureUniqueIndex(),
-                'rls' => $this->applyRlsIfPostgres(),
             ];
         });
     }
@@ -213,22 +209,5 @@ final class SpaLedgerGuard
         );
 
         return $rows !== [];
-    }
-
-    private function applyRlsIfPostgres(): string
-    {
-        if (Schema::getConnection()->getDriverName() !== 'pgsql') {
-            return 'skipped-not-pgsql';
-        }
-
-        $hasAuth = DB::select("SELECT 1 FROM pg_namespace WHERE nspname = 'auth'");
-        if ($hasAuth === []) {
-            return 'skipped-no-auth-schema';
-        }
-
-        $sql = (string) file_get_contents(base_path('database/sql/2026_11_02_row_level_security.sql'));
-        DB::unprepared($sql);
-
-        return 'applied';
     }
 }

@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue';
-import { callLocalApi } from '@/lib/supabase';
+import { callLocalApi } from '@/lib/apiClient';
 import { biomarkerRowsToCsv, downloadCsv } from '@/lib/biomarkerExport';
 import {
   Download,

@@ -65,7 +65,7 @@ jobs:
       DB_SSLMODE: disable
       CACHE_STORE: array
       SESSION_DRIVER: array
-      SUPABASE_JWT_SECRET: habuilt-test-only-jwt-secret
+      AUTH_JWT_SECRET: habuilt-test-only-jwt-secret
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2

@@ -1,5 +1,5 @@
 import { runGuestImport } from './followUpGates.js';
-import { callLocalApi, loadUserSettings } from './supabase.js';
+import { callLocalApi, loadUserSettings } from './apiClient.js';
 
 export function importGuestListForSignedInUser(userId, storage) {
   if (!userId || userId === 'guest') {

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Api\AccountProductController;
+use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BrowserSessionController;
 use App\Http\Controllers\Api\HabitLedgerApiController;
 use App\Http\Controllers\Api\ReadinessController;
@@ -17,7 +18,18 @@ Route::get('/ready', ReadinessController::class);
 Route::get('/telemetry/health', [TelemetryApiController::class, 'health']);
 Route::post('/telemetry/tunnel', [TelemetryApiController::class, 'tunnel']);
 
-// Refresh material is an httpOnly cookie. The body user id is ignored.
+// Habuilt Auth & Session Endpoints (refresh token is an httpOnly cookie on web).
+Route::middleware('throttle:20,1')->group(function (): void {
+    Route::post('/auth/register', [AuthController::class, 'register']);
+    Route::post('/auth/resend-verification', [AuthController::class, 'resendVerification']);
+    Route::post('/auth/login', [AuthController::class, 'login']);
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword']);
+    Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
+    Route::post('/auth/google/start', [AuthController::class, 'googleStart']);
+    Route::get('/auth/google/callback', [AuthController::class, 'googleCallback']);
+    Route::post('/auth/exchange', [AuthController::class, 'exchange']);
+});
+
 Route::post('/auth/session', [BrowserSessionController::class, 'store']);
 Route::get('/auth/session', [BrowserSessionController::class, 'show']);
 Route::delete('/auth/session', [BrowserSessionController::class, 'destroy']);
@@ -60,6 +72,7 @@ Route::middleware([VerifyApiAuthorization::class])->group(function (): void {
     Route::post('/rewards/{id}/redeem', [AccountProductController::class, 'redeemReward']);
 
     // Account & Data Management (Apple Guideline 5.1.1(v) & GDPR Right to Erasure)
+    Route::patch('/auth/profile', [AuthController::class, 'updateProfile']);
     Route::get('/account-export', [HabitLedgerApiController::class, 'exportAccount']);
     Route::delete('/user-account', [HabitLedgerApiController::class, 'deleteUserAccount']);
 

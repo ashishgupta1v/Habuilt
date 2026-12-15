@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue';
-import { callLocalApi } from '@/lib/supabase';
+import { callLocalApi } from '@/lib/apiClient';
 
 const props = defineProps({
   partnerStatus: { type: String, default: null },

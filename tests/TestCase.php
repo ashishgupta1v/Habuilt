@@ -14,18 +14,18 @@ abstract class TestCase extends BaseTestCase
     {
         parent::setUp();
 
-        $secret = config('services.supabase.jwt_secret');
+        $secret = config('services.auth.jwt_secret');
         if (!is_string($secret) || $secret === '') {
-            config(['services.supabase.jwt_secret' => self::TEST_JWT_SECRET]);
+            config(['services.auth.jwt_secret' => self::TEST_JWT_SECRET]);
         }
 
         // Keep real server credentials out of the test process even if a local env file is present.
         config([
             'services.zoeticoach.api_key' => '',
             'services.zoeticoach.api_url' => '',
-            'services.supabase.service_role_key' => '',
-            'services.supabase.url' => '',
-            'services.supabase.anon_key' => '',
+            'services.google.client_id' => '',
+            'services.google.client_secret' => '',
+            'services.google.redirect_uri' => '',
         ]);
     }
 
@@ -35,7 +35,7 @@ abstract class TestCase extends BaseTestCase
      */
     protected function createMockJwt(string $userId, int $ttl = 3600, ?string $secret = null): string
     {
-        $signingSecret = $secret ?? (string) config('services.supabase.jwt_secret');
+        $signingSecret = $secret ?? (string) config('services.auth.jwt_secret');
         $header = $this->base64UrlEncode((string) json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
         $payload = $this->base64UrlEncode((string) json_encode([
             'sub' => $userId,

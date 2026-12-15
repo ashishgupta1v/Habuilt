@@ -3,10 +3,6 @@
 return [
     'default' => env('DB_CONNECTION', 'pgsql'),
 
-    // Supabase ledger only. Web requests keep using DB_URL / DB_HOST.
-    // Read by habuilt:secure-ledger and by account deletion for the caller's rows.
-    'habuilt_ledger_url' => env('HABUILT_LEDGER_DATABASE_URL', ''),
-
     'connections' => [
         'sqlite' => [
             'driver' => 'sqlite',
@@ -41,7 +37,7 @@ return [
 
         'pgsql' => [
             'driver' => 'pgsql',
-            'url' => env('SUPABASE_DB_URL', env('DB_URL')),
+            'url' => env('DB_URL'),
             'host' => env('DB_HOST', '127.0.0.1'),
             'port' => env('DB_PORT', '5432'),
             'database' => env('DB_DATABASE', 'postgres'),

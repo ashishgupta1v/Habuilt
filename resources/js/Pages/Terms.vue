@@ -182,7 +182,7 @@ const scrollToSection = (id) => {
               <span>8. Termination &amp; Self-Service Account Purge</span>
             </h2>
             <p>
-              You may delete your app data from Protocol Settings. That removes your rows in both ledgers and partner rows where you are a party. Points are not cash and are not paid out. The Supabase Auth user is deleted only when the server has the service-role key. When it does not, the account data is removed and the login identity may remain until the operator completes Auth deletion.
+              You may delete your account from Protocol Settings. That atomically removes your account identity, refresh sessions, habit records, and partner rows where you are a party. Points are not cash and are not paid out.
             </p>
           </section>
 

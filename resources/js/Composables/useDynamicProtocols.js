@@ -1,5 +1,5 @@
 import { ref, computed } from 'vue';
-import { callLocalApi } from '@/lib/supabase';
+import { callLocalApi } from '@/lib/apiClient';
 import { protocolActivateBody } from '@/lib/protocolChecklist';
 
 const PUBLIC_PROTOCOL_KEYS = ['founder', 'longevity', 'postpartum', 'athlete'];
@@ -232,7 +232,7 @@ export function useDynamicProtocols(userId = 'guest', defaultArchetypeId = null,
     };
   });
 
-  // Load custom protocols from localStorage and Supabase
+  // Load custom protocols from localStorage and server API
   const loadProtocols = async () => {
     isLoading.value = true;
     try {

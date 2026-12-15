@@ -1,4 +1,4 @@
-import { callLocalApi } from '@/lib/supabase';
+import { callLocalApi } from '@/lib/apiClient';
 import { partnerAcceptPayload, partnerConnectionFromAccept } from '@/lib/followUpGates';
 
 const LOCAL_PAIR_PREFIX = 'habuilt_partner_connection_';

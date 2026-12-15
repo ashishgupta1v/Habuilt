@@ -53,7 +53,7 @@ import {
   AlertTriangle,
   Bug,
 } from 'lucide-vue-next';
-import { callLocalApi, purgeUserAccount, supabase } from '@/lib/supabase';
+import { callLocalApi, purgeUserAccount } from '@/lib/apiClient';
 import { clearBrowserSession } from '@/lib/browserSession';
 import { clearNativeWidgetSession } from '@/Composables/useNativeWidget';
 import { useDialogFocus } from '@/Composables/useDialogFocus';
@@ -790,16 +790,13 @@ const handleConfirmAccountDeletion = async () => {
     try {
       await clearNativeWidgetSession({ wipeDisplay: true });
     } catch {}
-    try {
-      await supabase.auth.signOut({ scope: 'local' });
-    } catch {}
     if (typeof localStorage !== 'undefined') {
       const keysToRemove = Object.keys(localStorage).filter(k => k.startsWith('habuilt_'));
       keysToRemove.forEach(k => localStorage.removeItem(k));
     }
     emit('toast', result.auth_user_deleted
-      ? 'App data and the login identity were deleted.'
-      : 'App data was removed. The login identity may remain until the operator completes Auth deletion.');
+      ? 'App data and your account were deleted.'
+      : 'App data was removed.');
     setTimeout(() => {
       window.location.href = '/auth';
     }, 1600);

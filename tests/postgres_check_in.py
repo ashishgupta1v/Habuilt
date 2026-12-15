@@ -112,10 +112,8 @@ def check():
     assert os.environ.get("DB_CONNECTION") == "pgsql"
     assert os.environ.get("DB_HOST") == "127.0.0.1"
     assert os.environ.get("DB_DATABASE") == "habuilt_ci"
-    assert all(os.environ.get(name) in ("", "(null)", None) for name in ("DB_URL", "DATABASE_URL", "SUPABASE_DB_URL"))
-    assert os.environ.get("HABUILT_LEDGER_DATABASE_URL") in ("", "(null)", None)
-    assert os.environ.get("SUPABASE_SERVICE_ROLE_KEY") in ("", "(null)", None)
-    secret = os.environ["SUPABASE_JWT_SECRET"]
+    assert all(os.environ.get(name) in ("", "(null)", None) for name in ("DB_URL", "DATABASE_URL"))
+    secret = os.environ["AUTH_JWT_SECRET"]
 
     with ExitStack() as stack:
         origins = [start_server(stack), start_server(stack)]

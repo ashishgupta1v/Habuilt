@@ -14,9 +14,6 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
     {
         parent::setUp();
 
-        // Keep the suite off the real Supabase ledger. The ledger test sets its own connection.
-        config(['database.habuilt_ledger_url' => '']);
-
         // Ensure sqlite in-memory tables exist for testing
         DB::statement('CREATE TABLE IF NOT EXISTS habit_check_ins (
             id TEXT PRIMARY KEY,
@@ -91,6 +88,39 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
             updated_at TIMESTAMP
         )');
 
+        DB::statement('CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY,
+            email TEXT UNIQUE NOT NULL,
+            email_verified_at TIMESTAMP,
+            password TEXT,
+            google_sub TEXT UNIQUE,
+            user_metadata TEXT,
+            created_at TIMESTAMP,
+            updated_at TIMESTAMP
+        )');
+
+        DB::statement('CREATE TABLE IF NOT EXISTS auth_refresh_tokens (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            token_hash TEXT UNIQUE NOT NULL,
+            expires_at TIMESTAMP NOT NULL,
+            revoked_at TIMESTAMP,
+            last_used_at TIMESTAMP,
+            created_at TIMESTAMP
+        )');
+
+        DB::statement('CREATE TABLE IF NOT EXISTS auth_action_tokens (
+            id TEXT PRIMARY KEY,
+            purpose TEXT NOT NULL,
+            user_id TEXT,
+            email TEXT,
+            token_hash TEXT UNIQUE NOT NULL,
+            payload TEXT,
+            expires_at TIMESTAMP NOT NULL,
+            consumed_at TIMESTAMP,
+            created_at TIMESTAMP
+        )');
+
         DB::statement('CREATE UNIQUE INDEX IF NOT EXISTS habit_check_ins_composite_uniq ON habit_check_ins (user_id, habit_id, month_key, day)');
     }
 
@@ -155,6 +185,14 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        DB::table('users')->insert([
+            'id' => $carolId,
+            'email' => 'carol@example.test',
+            'email_verified_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         // Verify data exists
         $this->assertEquals(1, DB::table('habit_check_ins')->where('user_id', $carolId)->count());
         $this->assertEquals(1, DB::table('user_settings')->where('user_id', $carolId)->count());
@@ -167,327 +205,135 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath('user_id', $carolId)
             ->assertJsonPath('app_data_deleted', true)
-            ->assertJsonPath('auth_user_deleted', false)
-            ->assertJsonPath('auth_user_deletion', 'skipped');
+            ->assertJsonPath('auth_user_deleted', true)
+            ->assertJsonPath('auth_user_deletion', 'deleted');
 
         // Verify all records purged
         $this->assertEquals(0, DB::table('habit_check_ins')->where('user_id', $carolId)->count());
         $this->assertEquals(0, DB::table('user_settings')->where('user_id', $carolId)->count());
+        $this->assertEquals(0, DB::table('users')->where('id', $carolId)->count());
     }
 
-    public function test_account_deletion_clears_caller_rows_on_app_and_ledger_connections(): void
+    public function test_account_export_returns_only_the_caller_rows_from_the_app_database(): void
     {
-        config([
-            'database.habuilt_ledger_url' => 'sqlite://ledger-test',
-            'database.connections.supabase_ledger' => [
-                'driver' => 'sqlite',
-                'database' => ':memory:',
-                'prefix' => '',
-                'foreign_key_constraints' => true,
-            ],
-        ]);
-        DB::purge('supabase_ledger');
         DB::statement('CREATE TABLE IF NOT EXISTS user_monthly_states (
             user_id TEXT NOT NULL,
             month_key TEXT NOT NULL,
             state_data TEXT,
             updated_at TIMESTAMP
         )');
-
-        foreach ([
-            'CREATE TABLE habit_check_ins (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                habit_id TEXT NOT NULL,
-                habit_name TEXT,
-                month_key TEXT NOT NULL,
-                day INTEGER NOT NULL,
-                completed_on DATE NOT NULL,
-                points INTEGER NOT NULL DEFAULT 1,
-                canonical_key TEXT,
-                source TEXT DEFAULT "web",
-                created_at TIMESTAMP,
-                updated_at TIMESTAMP
-            )',
-            'CREATE TABLE user_settings (
-                user_id TEXT PRIMARY KEY,
-                day_type TEXT,
-                dark_mode BOOLEAN,
-                updated_at TIMESTAMP
-            )',
-            'CREATE TABLE user_protocols (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                name TEXT,
-                created_at TIMESTAMP,
-                updated_at TIMESTAMP
-            )',
-            'CREATE TABLE user_biomarkers (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                log_date DATE NOT NULL,
-                created_at TIMESTAMP,
-                updated_at TIMESTAMP
-            )',
-            'CREATE TABLE partner_connections (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                partner_user_id TEXT,
-                invite_code TEXT UNIQUE,
-                status TEXT,
-                created_at TIMESTAMP,
-                updated_at TIMESTAMP
-            )',
-            'CREATE TABLE user_monthly_states (
-                user_id TEXT NOT NULL,
-                month_key TEXT NOT NULL,
-                state_data TEXT,
-                updated_at TIMESTAMP
-            )',
-        ] as $sql) {
-            DB::connection('supabase_ledger')->statement($sql);
-        }
-
-        $callerId = 'usr_caller_'.uniqid();
-        $otherId = 'usr_other_'.uniqid();
-        $now = now();
-
-        $seed = function (?string $connection) use ($callerId, $otherId, $now): void {
-            $db = DB::connection($connection);
-            $suffix = $connection ?? 'app';
-            foreach ([$callerId => 'water', $otherId => 'read'] as $userId => $habitId) {
-                $db->table('habit_check_ins')->insert([
-                    'id' => $suffix.'-'.$habitId,
-                    'user_id' => $userId,
-                    'habit_id' => $habitId,
-                    'month_key' => '2026-11',
-                    'day' => 2,
-                    'completed_on' => '2026-11-02',
-                    'points' => 1,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-                $db->table('user_settings')->insert([
-                    'user_id' => $userId,
-                    'day_type' => 'home',
-                    'updated_at' => $now,
-                ]);
-                $db->table('user_protocols')->insert([
-                    'id' => $suffix.'-protocol-'.$habitId,
-                    'user_id' => $userId,
-                    'name' => 'Protocol',
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-                $db->table('user_biomarkers')->insert([
-                    'id' => $suffix.'-bio-'.$habitId,
-                    'user_id' => $userId,
-                    'log_date' => '2026-11-02',
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-                $db->table('user_monthly_states')->insert([
-                    'user_id' => $userId,
-                    'month_key' => '2026-11',
-                    'state_data' => '{}',
-                    'updated_at' => $now,
-                ]);
-            }
-            $db->table('partner_connections')->insert([
-                'id' => $suffix.'-caller-partner',
-                'user_id' => $callerId,
-                'partner_user_id' => null,
-                'invite_code' => $suffix.'-caller',
-                'status' => 'pending',
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-            $db->table('partner_connections')->insert([
-                'id' => $suffix.'-other-partner',
-                'user_id' => $otherId,
-                'partner_user_id' => 'usr_someone_else',
-                'invite_code' => $suffix.'-other',
-                'status' => 'pending',
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-        };
-
-        $seed(null);
-        $seed('supabase_ledger');
-
-        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt($callerId))
-            ->deleteJson('/api/user-account')
-            ->assertStatus(200)
-            ->assertJsonPath('app_data_deleted', true);
-
-        foreach ([null, 'supabase_ledger'] as $connection) {
-            $db = DB::connection($connection);
-            $this->assertSame(0, $db->table('habit_check_ins')->where('user_id', $callerId)->count());
-            $this->assertSame(0, $db->table('user_settings')->where('user_id', $callerId)->count());
-            $this->assertSame(0, $db->table('user_protocols')->where('user_id', $callerId)->count());
-            $this->assertSame(0, $db->table('user_biomarkers')->where('user_id', $callerId)->count());
-            $this->assertSame(0, $db->table('user_monthly_states')->where('user_id', $callerId)->count());
-            $this->assertSame(0, $db->table('partner_connections')->where('user_id', $callerId)->count());
-            $this->assertSame(1, $db->table('habit_check_ins')->where('user_id', $otherId)->count());
-            $this->assertSame(1, $db->table('user_settings')->where('user_id', $otherId)->count());
-            $this->assertSame(1, $db->table('user_protocols')->where('user_id', $otherId)->count());
-            $this->assertSame(1, $db->table('user_biomarkers')->where('user_id', $otherId)->count());
-            $this->assertSame(1, $db->table('user_monthly_states')->where('user_id', $otherId)->count());
-            $this->assertSame(1, $db->table('partner_connections')->where('user_id', $otherId)->count());
-        }
-    }
-
-    public function test_account_export_returns_only_the_caller_rows_from_both_connections(): void
-    {
-        config([
-            'database.habuilt_ledger_url' => 'sqlite://ledger-export',
-            'database.connections.supabase_ledger' => [
-                'driver' => 'sqlite',
-                'database' => ':memory:',
-                'prefix' => '',
-                'foreign_key_constraints' => true,
-            ],
-        ]);
-        DB::purge('supabase_ledger');
-        DB::statement('CREATE TABLE IF NOT EXISTS user_monthly_states (
-            user_id TEXT NOT NULL,
-            month_key TEXT NOT NULL,
-            state_data TEXT,
-            updated_at TIMESTAMP
-        )');
-        DB::connection('supabase_ledger')->statement('CREATE TABLE habit_check_ins (
+        DB::statement('CREATE TABLE IF NOT EXISTS household_days (
             id TEXT PRIMARY KEY,
             user_id TEXT NOT NULL,
-            habit_id TEXT NOT NULL,
-            month_key TEXT NOT NULL,
-            day INTEGER NOT NULL,
-            completed_on DATE NOT NULL,
-            points INTEGER NOT NULL DEFAULT 1
+            day_key TEXT NOT NULL,
+            day_type TEXT,
+            anchors TEXT
         )');
-        DB::connection('supabase_ledger')->statement('CREATE TABLE user_settings (user_id TEXT PRIMARY KEY, day_type TEXT)');
-        DB::connection('supabase_ledger')->statement('CREATE TABLE user_protocols (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT)');
-        DB::connection('supabase_ledger')->statement('CREATE TABLE user_biomarkers (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, log_date DATE NOT NULL)');
-        DB::connection('supabase_ledger')->statement('CREATE TABLE user_monthly_states (user_id TEXT NOT NULL, month_key TEXT NOT NULL, state_data TEXT)');
-        foreach ([null, 'supabase_ledger'] as $connection) {
-            $db = DB::connection($connection);
-            $db->statement('CREATE TABLE IF NOT EXISTS household_days (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                day_key TEXT NOT NULL,
-                day_type TEXT,
-                anchors TEXT
-            )');
-            $db->statement('CREATE TABLE IF NOT EXISTS user_reward_items (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                name TEXT,
-                cost_points INTEGER NOT NULL
-            )');
-            $db->statement('CREATE TABLE IF NOT EXISTS user_reward_redemptions (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                reward_id TEXT NOT NULL,
-                cost_points INTEGER NOT NULL
-            )');
-        }
+        DB::statement('CREATE TABLE IF NOT EXISTS user_reward_items (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            name TEXT,
+            cost_points INTEGER NOT NULL
+        )');
+        DB::statement('CREATE TABLE IF NOT EXISTS user_reward_redemptions (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            reward_id TEXT NOT NULL,
+            cost_points INTEGER NOT NULL
+        )');
 
         $this->getJson('/api/account-export')->assertStatus(401);
 
         $callerId = 'usr_export_'.uniqid();
         $otherId = 'usr_hidden_'.uniqid();
-        foreach ([null, 'supabase_ledger'] as $connection) {
-            $db = DB::connection($connection);
-            $suffix = $connection ?? 'app';
-            $db->table('habit_check_ins')->insert([
-                'id' => $suffix.'-caller',
-                'user_id' => $callerId,
-                'habit_id' => 'water',
-                'month_key' => '2026-11',
-                'day' => 2,
-                'completed_on' => '2026-11-02',
-                'points' => 1,
-            ]);
-            $db->table('habit_check_ins')->insert([
-                'id' => $suffix.'-other',
-                'user_id' => $otherId,
-                'habit_id' => 'read',
-                'month_key' => '2026-11',
-                'day' => 2,
-                'completed_on' => '2026-11-02',
-                'points' => 1,
-            ]);
-            $db->table('user_settings')->insert(['user_id' => $callerId, 'day_type' => 'home']);
-            $db->table('user_settings')->insert(['user_id' => $otherId, 'day_type' => 'office']);
-            $db->table('user_monthly_states')->insert([
-                'user_id' => $callerId,
-                'month_key' => '2026-11',
-                'state_data' => '{"owner":"caller"}',
-            ]);
-            $db->table('user_monthly_states')->insert([
-                'user_id' => $otherId,
-                'month_key' => '2026-11',
-                'state_data' => '{"owner":"other"}',
-            ]);
-            $db->table('user_protocols')->insert([
-                'id' => $suffix.'-protocol-caller',
-                'user_id' => $callerId,
-                'name' => 'Caller protocol',
-            ]);
-            $db->table('user_protocols')->insert([
-                'id' => $suffix.'-protocol-other',
-                'user_id' => $otherId,
-                'name' => 'Hidden protocol',
-            ]);
-            $db->table('user_biomarkers')->insert([
-                'id' => $suffix.'-bio-caller',
-                'user_id' => $callerId,
-                'log_date' => '2026-11-02',
-            ]);
-            $db->table('user_biomarkers')->insert([
-                'id' => $suffix.'-bio-other',
-                'user_id' => $otherId,
-                'log_date' => '2026-11-02',
-            ]);
-            $db->table('household_days')->insert([
-                'id' => $suffix.'-day-caller',
-                'user_id' => $callerId,
-                'day_key' => '2026-11-02',
-                'day_type' => 'home',
-                'anchors' => '[]',
-            ]);
-            $db->table('household_days')->insert([
-                'id' => $suffix.'-day-other',
-                'user_id' => $otherId,
-                'day_key' => '2026-11-02',
-                'day_type' => 'office',
-                'anchors' => '[]',
-            ]);
-            $db->table('user_reward_items')->insert([
-                'id' => $suffix.'-reward-caller',
-                'user_id' => $callerId,
-                'name' => 'Caller reward',
-                'cost_points' => 2,
-            ]);
-            $db->table('user_reward_items')->insert([
-                'id' => $suffix.'-reward-other',
-                'user_id' => $otherId,
-                'name' => 'Hidden reward',
-                'cost_points' => 9,
-            ]);
-            $db->table('user_reward_redemptions')->insert([
-                'id' => $suffix.'-redeem-caller',
-                'user_id' => $callerId,
-                'reward_id' => $suffix.'-reward-caller',
-                'cost_points' => 2,
-            ]);
-            $db->table('user_reward_redemptions')->insert([
-                'id' => $suffix.'-redeem-other',
-                'user_id' => $otherId,
-                'reward_id' => $suffix.'-reward-other',
-                'cost_points' => 9,
-            ]);
-        }
+        DB::table('habit_check_ins')->insert([
+            'id' => 'app-caller',
+            'user_id' => $callerId,
+            'habit_id' => 'water',
+            'month_key' => '2026-11',
+            'day' => 2,
+            'completed_on' => '2026-11-02',
+            'points' => 1,
+        ]);
+        DB::table('habit_check_ins')->insert([
+            'id' => 'app-other',
+            'user_id' => $otherId,
+            'habit_id' => 'read',
+            'month_key' => '2026-11',
+            'day' => 2,
+            'completed_on' => '2026-11-02',
+            'points' => 1,
+        ]);
+        DB::table('user_settings')->insert(['user_id' => $callerId, 'day_type' => 'home']);
+        DB::table('user_settings')->insert(['user_id' => $otherId, 'day_type' => 'office']);
+        DB::table('user_monthly_states')->insert([
+            'user_id' => $callerId,
+            'month_key' => '2026-11',
+            'state_data' => '{"owner":"caller"}',
+        ]);
+        DB::table('user_monthly_states')->insert([
+            'user_id' => $otherId,
+            'month_key' => '2026-11',
+            'state_data' => '{"owner":"other"}',
+        ]);
+        DB::table('user_protocols')->insert([
+            'id' => 'app-protocol-caller',
+            'user_id' => $callerId,
+            'name' => 'Caller protocol',
+        ]);
+        DB::table('user_protocols')->insert([
+            'id' => 'app-protocol-other',
+            'user_id' => $otherId,
+            'name' => 'Hidden protocol',
+        ]);
+        DB::table('user_biomarkers')->insert([
+            'id' => 'app-bio-caller',
+            'user_id' => $callerId,
+            'log_date' => '2026-11-02',
+        ]);
+        DB::table('user_biomarkers')->insert([
+            'id' => 'app-bio-other',
+            'user_id' => $otherId,
+            'log_date' => '2026-11-02',
+        ]);
+        DB::table('household_days')->insert([
+            'id' => 'app-day-caller',
+            'user_id' => $callerId,
+            'day_key' => '2026-11-02',
+            'day_type' => 'home',
+            'anchors' => '[]',
+        ]);
+        DB::table('household_days')->insert([
+            'id' => 'app-day-other',
+            'user_id' => $otherId,
+            'day_key' => '2026-11-02',
+            'day_type' => 'office',
+            'anchors' => '[]',
+        ]);
+        DB::table('user_reward_items')->insert([
+            'id' => 'app-reward-caller',
+            'user_id' => $callerId,
+            'name' => 'Caller reward',
+            'cost_points' => 2,
+        ]);
+        DB::table('user_reward_items')->insert([
+            'id' => 'app-reward-other',
+            'user_id' => $otherId,
+            'name' => 'Hidden reward',
+            'cost_points' => 9,
+        ]);
+        DB::table('user_reward_redemptions')->insert([
+            'id' => 'app-redeem-caller',
+            'user_id' => $callerId,
+            'reward_id' => 'app-reward-caller',
+            'cost_points' => 2,
+        ]);
+        DB::table('user_reward_redemptions')->insert([
+            'id' => 'app-redeem-other',
+            'user_id' => $otherId,
+            'reward_id' => 'app-reward-other',
+            'cost_points' => 9,
+        ]);
 
         $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt($callerId))
             ->getJson('/api/account-export?user_id='.$otherId)
@@ -499,31 +345,30 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
             ->assertJsonPath('user_id', $callerId);
 
         $body = $export->json();
-        foreach (['app', 'ledger'] as $store) {
-            $checkIns = $body[$store]['habit_check_ins'];
-            $this->assertCount(1, $checkIns);
-            $this->assertSame($callerId, $checkIns[0]['user_id']);
-            $this->assertSame($callerId, $body[$store]['user_settings']['user_id']);
-            $this->assertCount(1, $body[$store]['user_monthly_states']);
-            $this->assertSame($callerId, $body[$store]['user_monthly_states'][0]['user_id']);
-            $this->assertCount(1, $body[$store]['user_protocols']);
-            $this->assertSame($callerId, $body[$store]['user_protocols'][0]['user_id']);
-            $this->assertSame('Caller protocol', $body[$store]['user_protocols'][0]['name']);
-            $this->assertCount(1, $body[$store]['user_biomarkers']);
-            $this->assertSame($callerId, $body[$store]['user_biomarkers'][0]['user_id']);
-            $this->assertArrayHasKey('household_days', $body[$store]);
-            $this->assertArrayHasKey('user_reward_items', $body[$store]);
-            $this->assertArrayHasKey('user_reward_redemptions', $body[$store]);
-            $this->assertCount(1, $body[$store]['household_days']);
-            $this->assertSame($callerId, $body[$store]['household_days'][0]['user_id']);
-            $this->assertCount(1, $body[$store]['user_reward_items']);
-            $this->assertSame('Caller reward', $body[$store]['user_reward_items'][0]['name']);
-            $this->assertCount(1, $body[$store]['user_reward_redemptions']);
-            $this->assertSame($callerId, $body[$store]['user_reward_redemptions'][0]['user_id']);
-            $this->assertStringNotContainsString($otherId, json_encode($body[$store]));
-            $this->assertStringNotContainsString('Hidden protocol', json_encode($body[$store]));
-            $this->assertStringNotContainsString('Hidden reward', json_encode($body[$store]));
-        }
+        $this->assertArrayNotHasKey('ledger', $body);
+        $checkIns = $body['app']['habit_check_ins'];
+        $this->assertCount(1, $checkIns);
+        $this->assertSame($callerId, $checkIns[0]['user_id']);
+        $this->assertSame($callerId, $body['app']['user_settings']['user_id']);
+        $this->assertCount(1, $body['app']['user_monthly_states']);
+        $this->assertSame($callerId, $body['app']['user_monthly_states'][0]['user_id']);
+        $this->assertCount(1, $body['app']['user_protocols']);
+        $this->assertSame($callerId, $body['app']['user_protocols'][0]['user_id']);
+        $this->assertSame('Caller protocol', $body['app']['user_protocols'][0]['name']);
+        $this->assertCount(1, $body['app']['user_biomarkers']);
+        $this->assertSame($callerId, $body['app']['user_biomarkers'][0]['user_id']);
+        $this->assertArrayHasKey('household_days', $body['app']);
+        $this->assertArrayHasKey('user_reward_items', $body['app']);
+        $this->assertArrayHasKey('user_reward_redemptions', $body['app']);
+        $this->assertCount(1, $body['app']['household_days']);
+        $this->assertSame($callerId, $body['app']['household_days'][0]['user_id']);
+        $this->assertCount(1, $body['app']['user_reward_items']);
+        $this->assertSame('Caller reward', $body['app']['user_reward_items'][0]['name']);
+        $this->assertCount(1, $body['app']['user_reward_redemptions']);
+        $this->assertSame($callerId, $body['app']['user_reward_redemptions'][0]['user_id']);
+        $this->assertStringNotContainsString($otherId, json_encode($body['app']));
+        $this->assertStringNotContainsString('Hidden protocol', json_encode($body['app']));
+        $this->assertStringNotContainsString('Hidden reward', json_encode($body['app']));
     }
 
     public function test_forged_signature_is_rejected_when_jwt_secret_is_configured(): void
@@ -547,7 +392,7 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
     public function test_well_formed_token_is_rejected_when_jwt_secret_is_empty(): void
     {
         $token = $this->createMockJwt('usr_alice');
-        config(['services.supabase.jwt_secret' => '']);
+        config(['services.auth.jwt_secret' => '']);
 
         $response = $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson('/api/user-settings?user_id=usr_alice');
@@ -820,8 +665,7 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
             ->deleteJson('/api/user-account', ['user_id' => $carolId]);
 
         $response->assertStatus(200)
-            ->assertJsonPath('auth_user_deleted', false)
-            ->assertJsonPath('auth_user_deletion', 'skipped');
+            ->assertJsonPath('app_data_deleted', true);
 
         $this->assertEquals(0, DB::table('habit_check_ins')->where('user_id', $carolId)->count());
         $this->assertEquals(0, DB::table('user_protocols')->where('user_id', $carolId)->count());
@@ -993,17 +837,25 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
         });
     }
 
-    public function test_auth_user_deletion_uses_service_role_only_when_configured(): void
+    public function test_account_deletion_removes_local_auth_identity_and_refresh_tokens(): void
     {
-        config([
-            'services.supabase.url' => 'https://project.test',
-            'services.supabase.service_role_key' => 'test-service-role',
+        $userId = '11111111-2222-4333-8444-555555555555';
+        $now = now()->utc();
+        DB::table('users')->insert([
+            'id' => $userId,
+            'email' => 'erase@example.test',
+            'email_verified_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
         ]);
-        Http::fake([
-            'https://project.test/auth/v1/admin/users/*' => Http::response('', 200),
+        DB::table('auth_refresh_tokens')->insert([
+            'id' => 'tok-1',
+            'user_id' => $userId,
+            'token_hash' => hash('sha256', 'refresh-token-value'),
+            'expires_at' => $now->copy()->addDays(7),
+            'created_at' => $now,
         ]);
 
-        $userId = '11111111-2222-4333-8444-555555555555';
         $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt($userId))
             ->deleteJson('/api/user-account')
             ->assertStatus(200)
@@ -1011,11 +863,8 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
             ->assertJsonPath('auth_user_deleted', true)
             ->assertJsonPath('auth_user_deletion', 'deleted');
 
-        Http::assertSent(function ($request) use ($userId): bool {
-            return $request->method() === 'DELETE'
-                && $request->url() === 'https://project.test/auth/v1/admin/users/'.$userId
-                && $request->hasHeader('Authorization', 'Bearer test-service-role');
-        });
+        $this->assertSame(0, DB::table('users')->where('id', $userId)->count());
+        $this->assertSame(0, DB::table('auth_refresh_tokens')->where('user_id', $userId)->count());
     }
 
     public function test_stored_habit_points_override_client_points(): void
@@ -1106,7 +955,7 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
         $signature = $this->base64UrlEncode(hash_hmac(
             'sha256',
             $header.'.'.$payload,
-            (string) config('services.supabase.jwt_secret'),
+            (string) config('services.auth.jwt_secret'),
             true,
         ));
 

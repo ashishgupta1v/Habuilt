@@ -17,6 +17,14 @@ Route::get('/auth', static fn () => Inertia::render('Auth'))->name('auth');
 Route::get('/login', static fn () => Inertia::render('Auth'))->name('login');
 Route::get('/landing', static fn () => Inertia::render('Auth'))->name('landing');
 Route::get('/auth/callback', DashboardController::class)->name('auth.callback');
+Route::get('/auth/verify-email', static function (Request $request, \App\Services\Auth\LocalAuthService $auth) {
+    $token = $request->query('token');
+    $ok = is_string($token) && $auth->verifyEmailToken($token);
+
+    return redirect($ok ? '/auth?verified=1#auth-station' : '/auth?verify_error=1#auth-station')
+        ->header('Cache-Control', 'no-store')
+        ->header('Referrer-Policy', 'no-referrer');
+})->name('auth.verify-email');
 Route::get('/auth/reset-password', static function (Request $request) {
     $response = Inertia::render('PasswordReset')->toResponse($request);
     $response->headers->set('Cache-Control', 'no-store');

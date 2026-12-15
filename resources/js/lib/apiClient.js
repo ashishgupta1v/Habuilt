@@ -1,33 +1,11 @@
-import { createClient } from '@supabase/supabase-js';
-import { Capacitor } from '@capacitor/core';
 import { dispatchZoetiCoachEvent } from './zoetiCoachBridge.js';
 import { syncEngine, enqueueOfflineMutation, flushOfflineMutationQueue } from './syncEngine.js';
 import { isRetryableAccountId } from './syncQueuePolicy.js';
 import { apiUrl, getMemoryAccessToken, getMemoryUser, isNativeApp, purgeLegacyAuthStorage, restoreBrowserSession } from './browserSession.js';
 import { settingsReadFromBody } from './followUpGates.js';
 import { CHECK_IN_REJECTED_EVENT, CHECK_IN_SAVED_EVENT, classifyCheckInWrite } from './checkInWrite.js';
-import { createTabAuthStorage, HABUILT_AUTH_FLOW } from './authFlow.js';
 
 purgeLegacyAuthStorage();
-
-function persistentVerifier() {
-  try {
-    return Capacitor.isNativePlatform();
-  } catch {
-    return false;
-  }
-}
-
-const tabAuthStorage = createTabAuthStorage(null, { persistentVerifier: persistentVerifier() });
-
-const PROD_SUPABASE_URL = 'https://eefrpxxcztapatyqokpv.supabase.co';
-const PROD_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVlZnJweHhjenRhcGF0eXFva3B2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM0NjQ5MDAsImV4cCI6MjA4OTA0MDkwMH0.1pct7C4PK0q9MicvOOM0CW99cc6pJLsV4jKVMoy9b5c';
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || PROD_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || PROD_SUPABASE_ANON_KEY;
-
-// ── Native Hostinger KVM 2 Local API Transport (Default & Primary) ──
-const USE_LOCAL_API = true;
 
 const collectAccountIds = (endpoint, body) => {
   const ids = [];
@@ -128,91 +106,6 @@ export const purgeUserAccount = async (userId) => {
   }
 };
 
-export const isSupabaseConfigured = () => Boolean(supabaseUrl && supabaseAnonKey);
-
-const requestUrl = (input) => {
-  if (typeof input === 'string') return input;
-  if (typeof URL !== 'undefined' && input instanceof URL) return input.toString();
-  if (typeof Request !== 'undefined' && input instanceof Request) return input.url;
-  return '';
-};
-
-const guardedSupabaseFetch = async (input, init = {}) => {
-  const url = requestUrl(input);
-  if (url.includes('/rest/v1/') || url.includes('/realtime/v1/')) {
-    return new Response(JSON.stringify({ message: 'Habuilt data is served by the app API', code: '403' }), {
-      status: 403,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
-  return fetch(input, init);
-};
-
-export const supabase = createClient(
-  supabaseUrl,
-  supabaseAnonKey,
-  {
-    auth: {
-      storage: tabAuthStorage,
-      persistSession: true,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-      flowType: HABUILT_AUTH_FLOW,
-    },
-    global: {
-      fetch: guardedSupabaseFetch,
-    },
-    realtime: {
-      params: {
-        eventsPerSecond: 10,
-      },
-    },
-  }
-);
-
-export const updateAuthUser = async (body) => {
-  let token = getMemoryAccessToken();
-  if (!token) {
-    try {
-      const sessionRes = await supabase.auth.getSession();
-      const sessionToken = sessionRes?.data?.session?.access_token;
-      if (typeof sessionToken === 'string') token = sessionToken;
-    } catch {
-      token = '';
-    }
-  }
-  if (!token) {
-    return { data: null, error: { message: 'Sign in before updating the account.' } };
-  }
-
-  try {
-    const res = await fetch(`${supabaseUrl}/auth/v1/user`, {
-      method: 'PUT',
-      headers: {
-        apikey: supabaseAnonKey,
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(body || {}),
-    });
-    if (!res.ok) {
-      let message = 'Could not update the account.';
-      try {
-        const parsed = await res.json();
-        message = parsed?.msg || parsed?.error_description || parsed?.message || message;
-      } catch {
-        // Keep the generic message.
-      }
-      return { data: null, error: { message } };
-    }
-    return { data: await res.json(), error: null };
-  } catch (err) {
-    return { data: null, error: { message: err?.message || 'Could not update the account.' } };
-  }
-};
-
 // Cross-tab broadcast channel for instant zero-latency UI synchronization
 const tabSyncChannel = typeof window !== 'undefined' && window.BroadcastChannel
   ? new BroadcastChannel('habuilt-local-sync-channel')
@@ -246,59 +139,55 @@ export const recordHabitCheckIn = async ({
     return true;
   }
 
-  // 1. Primary: Save directly to Hostinger KVM 2 PostgreSQL via local API
-  if (USE_LOCAL_API) {
-    const localRes = await callLocalApi('/api/habits/check-ins', 'POST', {
-      user_id: userId,
-      habit_id: String(habitId),
-      habit_name: habitName,
-      month_key: monthKey,
-      day: Number(day),
-      completed_on: dateStr,
-      canonical_key: canonicalKey || null,
-      source: source,
-    }, { returnError: true });
+  const localRes = await callLocalApi('/api/habits/check-ins', 'POST', {
+    user_id: userId,
+    habit_id: String(habitId),
+    habit_name: habitName,
+    month_key: monthKey,
+    day: Number(day),
+    completed_on: dateStr,
+    canonical_key: canonicalKey || null,
+    source: source,
+  }, { returnError: true });
 
-    if (classifyCheckInWrite(localRes) === 'rejected') {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent(CHECK_IN_REJECTED_EVENT, {
-          detail: {
-            userId,
-            habitId: String(habitId),
-            monthKey,
-            day: Number(day),
-            error: localRes?.error || 'Unknown habit',
-          },
-        }));
-      }
-      return { rejected: true, error: localRes?.error || 'Unknown habit' };
-    }
-
-    if (localRes?.guest) {
-      return true;
-    }
-
-    if (localRes && localRes.success) {
-      window.dispatchEvent(new CustomEvent(CHECK_IN_SAVED_EVENT, {
-        detail: { userId, habitId, monthKey, day, kept: true, points: localRes.points },
+  if (classifyCheckInWrite(localRes) === 'rejected') {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(CHECK_IN_REJECTED_EVENT, {
+        detail: {
+          userId,
+          habitId: String(habitId),
+          monthKey,
+          day: Number(day),
+          error: localRes?.error || 'Unknown habit',
+        },
       }));
-      // Notify other open tabs immediately
-      if (tabSyncChannel) {
-        tabSyncChannel.postMessage({ type: 'CHECKINS_CHANGED' });
-      }
-
-      if (coachRecordedAt) void dispatchZoetiCoachEvent({
-        externalParticipantId: userId,
-        eventType: 'habit_completed',
-        eventValue: habitName,
-        habitId: habitId,
-        occurredAt: dateStr,
-        recordedAt: coachRecordedAt,
-        source: source,
-      }).catch(() => {});
-
-      return true;
     }
+    return { rejected: true, error: localRes?.error || 'Unknown habit' };
+  }
+
+  if (localRes?.guest) {
+    return true;
+  }
+
+  if (localRes && localRes.success) {
+    window.dispatchEvent(new CustomEvent(CHECK_IN_SAVED_EVENT, {
+      detail: { userId, habitId, monthKey, day, kept: true, points: localRes.points },
+    }));
+    if (tabSyncChannel) {
+      tabSyncChannel.postMessage({ type: 'CHECKINS_CHANGED' });
+    }
+
+    if (coachRecordedAt) void dispatchZoetiCoachEvent({
+      externalParticipantId: userId,
+      eventType: 'habit_completed',
+      eventValue: habitName,
+      habitId: habitId,
+      occurredAt: dateStr,
+      recordedAt: coachRecordedAt,
+      source: source,
+    }).catch(() => {});
+
+    return true;
   }
 
   // The Laravel API is the only writer. A failure stays in the offline queue.
@@ -329,39 +218,36 @@ export const removeHabitCheckIn = async ({ userId, habitId, monthKey, day, recor
     return true;
   }
 
-  // 1. Primary: Hostinger KVM 2 local API
-  if (USE_LOCAL_API) {
-    const localRes = await callLocalApi('/api/habits/check-ins', 'DELETE', {
-      user_id: userId,
-      habit_id: String(habitId),
-      month_key: monthKey,
-      day: Number(day),
-    });
+  const localRes = await callLocalApi('/api/habits/check-ins', 'DELETE', {
+    user_id: userId,
+    habit_id: String(habitId),
+    month_key: monthKey,
+    day: Number(day),
+  });
 
-    if (localRes?.guest) {
-      return true;
+  if (localRes?.guest) {
+    return true;
+  }
+
+  if (localRes && localRes.success) {
+    window.dispatchEvent(new CustomEvent(CHECK_IN_SAVED_EVENT, {
+      detail: { userId, habitId, monthKey, day, kept: false },
+    }));
+    if (tabSyncChannel) {
+      tabSyncChannel.postMessage({ type: 'CHECKINS_CHANGED' });
     }
 
-    if (localRes && localRes.success) {
-      window.dispatchEvent(new CustomEvent(CHECK_IN_SAVED_EVENT, {
-        detail: { userId, habitId, monthKey, day, kept: false },
-      }));
-      if (tabSyncChannel) {
-        tabSyncChannel.postMessage({ type: 'CHECKINS_CHANGED' });
-      }
+    if (coachRecordedAt) void dispatchZoetiCoachEvent({
+      externalParticipantId: userId,
+      eventType: 'habit_unmarked',
+      eventValue: String(habitId),
+      habitId: habitId,
+      occurredAt: `${monthKey}-${String(day).padStart(2, '0')}`,
+      recordedAt: coachRecordedAt,
+      source: 'web',
+    }).catch(() => {});
 
-      if (coachRecordedAt) void dispatchZoetiCoachEvent({
-        externalParticipantId: userId,
-        eventType: 'habit_unmarked',
-        eventValue: String(habitId),
-        habitId: habitId,
-        occurredAt: `${monthKey}-${String(day).padStart(2, '0')}`,
-        recordedAt: coachRecordedAt,
-        source: 'web',
-      }).catch(() => {});
-
-      return true;
-    }
+    return true;
   }
 
   if (!skipQueue) {
@@ -381,15 +267,11 @@ export const removeHabitCheckIn = async ({ userId, habitId, monthKey, day, recor
  */
 export const loadMonthCheckIns = async (userId, monthKey) => {
   if (!userId || !monthKey) return [];
-
-  // 1. Primary: Local Hostinger KVM 2 PostgreSQL API (< 2ms)
   if (!isRetryableAccountId(String(userId))) return [];
 
-  if (USE_LOCAL_API) {
-    const localData = await callLocalApi(`/api/habits/check-ins?month_key=${encodeURIComponent(monthKey)}`);
-    if (Array.isArray(localData)) {
-      return localData;
-    }
+  const localData = await callLocalApi(`/api/habits/check-ins?month_key=${encodeURIComponent(monthKey)}`);
+  if (Array.isArray(localData)) {
+    return localData;
   }
 
   return null;
@@ -400,14 +282,11 @@ export const loadMonthCheckIns = async (userId, monthKey) => {
  */
 export const loadAllCheckIns = async (userId) => {
   if (!userId) return [];
-
   if (!isRetryableAccountId(String(userId))) return [];
 
-  if (USE_LOCAL_API) {
-    const localData = await callLocalApi('/api/habits/check-ins');
-    if (Array.isArray(localData)) {
-      return localData;
-    }
+  const localData = await callLocalApi('/api/habits/check-ins');
+  if (Array.isArray(localData)) {
+    return localData;
   }
 
   return [];
@@ -433,19 +312,13 @@ export const saveUserSettings = async (userId, settingsPayload) => {
     body.expected_updated_at = source.expected_updated_at;
   }
 
-  if (USE_LOCAL_API) {
-    const localRes = await callLocalApi('/api/user-settings', 'POST', body, { returnError: true });
-    if (!localRes) return { success: false, offline: true };
-    return localRes;
-  }
-
-  return { success: false };
+  const localRes = await callLocalApi('/api/user-settings', 'POST', body, { returnError: true });
+  if (!localRes) return { success: false, offline: true };
+  return localRes;
 };
 
 export const loadUserSettings = async (userId) => {
   if (!userId) return null;
-
-  if (!USE_LOCAL_API) return { error: true, offline: true };
 
   const localData = await callLocalApi(`/api/user-settings?user_id=${encodeURIComponent(userId)}`, 'GET', null, { returnError: true });
   if (localData == null) return settingsReadFromBody(null);
@@ -471,7 +344,6 @@ export const subscribeToHabitCheckIns = (userId, reload) => {
 // 4. OFFLINE QUEUE & SYNC ENGINE BRIDGE
 // ═══════════════════════════════════════════════════════════════════════════════
 
-// Register executors for the background sync engine
 syncEngine.registerExecutor('INSERT', async (payload) => {
   return await recordHabitCheckIn(payload, true /* skipQueue to prevent re-enqueue loop */);
 });
@@ -488,7 +360,6 @@ export const queueOfflineAction = (action) => {
 export const flushOfflineQueue = async () => {
   return await flushOfflineMutationQueue();
 };
-
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // 5. LEGACY FALLBACK API
@@ -524,18 +395,12 @@ export const saveUserBiomarker = async ({
     notes: notes || null,
   };
 
-  if (USE_LOCAL_API) {
-    const localRes = await callLocalApi('/api/user-biomarkers', 'POST', payload);
-    if (localRes && localRes.success) return true;
-  }
-
-  return false;
+  const localRes = await callLocalApi('/api/user-biomarkers', 'POST', payload);
+  return Boolean(localRes && localRes.success);
 };
 
 export const loadUserBiomarkers = async (userId, limit = 30) => {
   if (!userId) return [];
-
-  if (!USE_LOCAL_API) return { error: true, offline: true };
 
   const localData = await callLocalApi(`/api/user-biomarkers?user_id=${encodeURIComponent(userId)}`, 'GET', null, { returnError: true });
   if (Array.isArray(localData)) return localData;
@@ -544,8 +409,6 @@ export const loadUserBiomarkers = async (userId, limit = 30) => {
 
 export const loadLatestBiomarker = async (userId, logDate) => {
   if (!userId || !logDate) return null;
-
-  if (!USE_LOCAL_API) return { error: true, offline: true };
 
   const localData = await callLocalApi(
     `/api/user-biomarkers?user_id=${encodeURIComponent(userId)}&latest=true`,

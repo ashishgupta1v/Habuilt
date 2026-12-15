@@ -54,9 +54,6 @@ if grep -q "^VITE_SENTRY_DSN=" .env; then
     sed -i "s|^VITE_SENTRY_DSN=.*|VITE_SENTRY_DSN=|" .env
 fi
 
-# Fill a missing public Supabase URL or anon key without printing either value.
-php "${APP_DIR}/scripts/ensure-public-supabase-env.php" "${APP_DIR}/.env" "${APP_DIR}/resources/js/lib/supabase.js"
-
 # 3. Backend Dependencies
 echo "--> Installing PHP composer dependencies..."
 composer install --no-dev --optimize-autoloader --no-interaction
@@ -82,24 +79,6 @@ php artisan view:clear
 php artisan config:cache
 php artisan route:cache
 php artisan view:cache
-
-# Apply ledger owner policies only when a separate ledger URL is configured.
-# Keep the command output to status tokens so a URL cannot land in the deploy log.
-ledger_line="$(grep -E '^HABUILT_LEDGER_DATABASE_URL=' .env | head -n 1 || true)"
-ledger_value="${ledger_line#HABUILT_LEDGER_DATABASE_URL=}"
-ledger_value="${ledger_value#\"}"
-ledger_value="${ledger_value%\"}"
-ledger_value="${ledger_value#\'}"
-ledger_value="${ledger_value%\'}"
-if [ -n "${ledger_value}" ]; then
-    echo "ledger_url=set"
-    php artisan habuilt:secure-ledger > /tmp/habuilt-ledger.out 2>&1 || true
-    grep -E 'target=|collapsed_groups=|conflicting_groups=|unique_index=|rls=|ledger_error=' /tmp/habuilt-ledger.out || echo "ledger_error=unreadable"
-    rm -f /tmp/habuilt-ledger.out
-else
-    echo "ledger_url=empty"
-fi
-unset ledger_line ledger_value
 
 # 7. File Ownership & Permissions
 echo "--> Setting permissions for storage and bootstrap/cache..."

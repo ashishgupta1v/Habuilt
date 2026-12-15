@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 
 /**
- * Account access is the Supabase session and the device lock.
+ * Account access is the signed-in session and the device lock.
  * This composable stays so older imports keep rendering, and it never unlocks a section.
  */
 const isVaultConfigured = ref(false);

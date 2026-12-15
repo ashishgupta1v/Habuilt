@@ -15,12 +15,16 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
-    'supabase' => [
-        'jwt_secret' => env('SUPABASE_JWT_SECRET', ''),
-        'jwks_url' => env('SUPABASE_JWKS_URL', ''),
-        'url' => env('SUPABASE_URL', env('VITE_SUPABASE_URL', '')),
-        'anon_key' => env('SUPABASE_ANON_KEY', env('VITE_SUPABASE_ANON_KEY', '')),
-        'service_role_key' => env('SUPABASE_SERVICE_ROLE_KEY', ''),
+    'auth' => [
+        'jwt_secret' => env('AUTH_JWT_SECRET') ?: env('SUPABASE_JWT_SECRET', ''),
+        'access_ttl' => (int) env('AUTH_ACCESS_TTL', 3600),
+        'refresh_ttl_days' => (int) env('AUTH_REFRESH_TTL_DAYS', 30),
+    ],
+
+    'google' => [
+        'client_id' => env('GOOGLE_CLIENT_ID', ''),
+        'client_secret' => env('GOOGLE_CLIENT_SECRET', ''),
+        'redirect_uri' => env('GOOGLE_REDIRECT_URI', ''),
     ],
 
     'zoeticoach' => [

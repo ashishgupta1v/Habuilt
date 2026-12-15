@@ -40,9 +40,6 @@ jobs:
       - run: npm audit --audit-level=high
       - run: node --test tests/js/*.test.js tests/js/*.test.mjs
       - name: Build web assets
-        env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run build
       - run: npx cap sync android
 
@@ -60,14 +57,10 @@ jobs:
           KEYSTORE_ALIAS: ${{ secrets.HABUILT_ANDROID_KEY_ALIAS }}
           KEYSTORE_KEY_PASSWORD: ${{ secrets.HABUILT_ANDROID_KEY_PASSWORD }}
           RELEASE_CERT_SHA256: ${{ vars.HABUILT_ANDROID_RELEASE_CERT_SHA256 }}
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
           : "${HABUILT_KEYSTORE_BASE64:?Configure the approved release keystore}"
           : "${RELEASE_CERT_SHA256:?Configure the approved signer fingerprint}"
-          : "${VITE_SUPABASE_URL:?Configure Supabase for the release}"
-          : "${VITE_SUPABASE_ANON_KEY:?Configure Supabase for the release}"
           umask 077
           key_file=$(mktemp "$RUNNER_TEMP/habuilt-signing.XXXXXX")
           trap 'rm -f "$key_file"' EXIT
