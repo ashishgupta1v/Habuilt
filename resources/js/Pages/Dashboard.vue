@@ -38,7 +38,7 @@ import {
   unmarkedEmptyList,
 } from '@/lib/savedHabitList';
 import { isHabitScheduledForDayNumber } from '@/lib/habitSchedule';
-import { summarizeSundayReview, checkInsFromHabits } from '@/lib/sundayReview';
+import { checkInDayCounts, checkInsFromHabits, scheduleDefinitionsOnDate, summarizeSundayReview } from '@/lib/sundayReview';
 import { buildTodayChecklist, todayMutationIds } from '@/lib/todaySummary';
 import { CHECKLIST_REPLACE_COPY, starterListReplacesChecklist } from '@/lib/protocolChecklist';
 import { accountMenuAction, guestBlobIsWaiting } from '@/lib/followUpGates';
@@ -1170,10 +1170,6 @@ const visibleHabits = computed(() => (localHabits.value || []).filter(h => !isHa
 const totalHabits = computed(() => visibleHabits.value.length); // MASTER count — every habit the user has, used for the "Master Checklist" toggle only
 
 // Schedule Filtering Engine
-const getDayOfWeek = (dayNum) => {
-  return new Date(props.year, props.month - 1, dayNum).getDay();
-};
-
 const isHabitScheduledForDay = (habit, dayNum) => (
   isHabitScheduledForDayNumber(habit, dayNum, props.year, props.month)
 );
@@ -1250,30 +1246,35 @@ const activeHabitsForMobileDay = computed(() => {
 });
 
 const activeTimeFilter = ref('all');
+const dailySlotForHabit = (habit) => {
+  const slot = getTimeSlotForHabit(habit.id, habit);
+  return slot === 'weekly' ? 'anytime' : slot;
+};
+
+const todayPhaseForHabit = (habit) => {
+  const slot = dailySlotForHabit(habit);
+  return slot === 'work' ? 'midday' : slot;
+};
+
 const filteredHabits = computed(() => {
   const source = activeHabitsForMobileDay.value;
   if (activeTimeFilter.value === 'all') return source;
-  return source.filter(h => getTimeSlotForHabit(h.id, h) === activeTimeFilter.value);
-});
-
-const isMobileDayWeekend = computed(() => {
-  const dow = getDayOfWeek(mobileDay.value);
-  return dow === 0 || dow === 6;
+  return source.filter(h => dailySlotForHabit(h) === activeTimeFilter.value);
 });
 
 const dynamicTimeSlotDefinitions = computed(() => {
   const customSlots = progressiveSettings.value?.customTimeSlots;
-  const baseSlots = (customSlots && Object.keys(customSlots).length > 0)
-    ? customSlots
-    : (protocolTimeSlotDefinitions.value || timeSlotDefinitions);
-
-  if (isMobileDayWeekend.value && baseSlots.work) {
-    return {
-      ...baseSlots,
-      work: { label: 'Weekend Focus & Family', time: baseSlots.work?.time || '08:30–18:30', color: 'var(--brand-amber)' },
-    };
-  }
-  return baseSlots;
+  return Object.fromEntries(['morning', 'work', 'evening', 'anytime'].map((key) => {
+    const definition = timeSlotDefinitions[key];
+    const customLabel = customSlots?.[key]?.label;
+    return [key, {
+      ...definition,
+      ...(protocolTimeSlotDefinitions.value?.[key] || {}),
+      ...(customSlots?.[key] || {}),
+      label: definition.label,
+      description: customLabel && customLabel !== definition.label ? customLabel : '',
+    }];
+  }));
 });
 
 const timeSlotCounts = computed(() => {
@@ -1282,11 +1283,15 @@ const timeSlotCounts = computed(() => {
   const counts = { all: source.length };
   Object.keys(defs).forEach(k => { counts[k] = 0; });
   source.forEach(h => {
-    const slot = getTimeSlotForHabit(h.id, h);
+    const slot = dailySlotForHabit(h);
     if (counts[slot] === undefined) counts[slot] = 0;
     counts[slot]++;
   });
   return counts;
+});
+
+watch(timeSlotCounts, (counts) => {
+  if (activeTimeFilter.value !== 'all' && !counts[activeTimeFilter.value]) activeTimeFilter.value = 'all';
 });
 
 const timeSlotCompleted = computed(() => {
@@ -1298,7 +1303,7 @@ const timeSlotCompleted = computed(() => {
   source.forEach(h => {
     if (hasCompletedDay(h, day)) {
       comp.all++;
-      const slot = getTimeSlotForHabit(h.id, h);
+      const slot = dailySlotForHabit(h);
       if (comp[slot] === undefined) comp[slot] = 0;
       comp[slot]++;
     }
@@ -1317,7 +1322,7 @@ const timelineGroupedHabits = computed(() => {
   }));
   const groupMap = Object.fromEntries(groups.map(g => [g.slot, g.habits]));
   source.forEach(h => {
-    const slot = getTimeSlotForHabit(h.id, h);
+    const slot = dailySlotForHabit(h);
     if (groupMap[slot]) groupMap[slot].push(h);
     else if (groupMap.anytime) groupMap.anytime.push(h);
     else if (groups.length > 0) groups[0].habits.push(h);
@@ -1661,6 +1666,7 @@ const monthlyTotalEarned = computed(() => {
 
 const rewardBalanceFromServer = ref(null);
 const serverSundaySummary = ref(null);
+const habitScheduleHistory = ref([]);
 
 const reviewDate = computed(() => {
   if (props.today) return props.today;
@@ -1668,10 +1674,24 @@ const reviewDate = computed(() => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 });
 
+const monthReviewCheckIns = computed(() => storedPointsReady.value
+  ? storedCheckInRows.value.map((row) => ({
+    habit_id: row.habit_id,
+    completed_on: `${row.month_key}-${String(row.day).padStart(2, '0')}`,
+  }))
+  : checkInsFromHabits(localHabits.value, props.year, props.month));
+
 const localSundaySummary = computed(() => summarizeSundayReview({
   today: reviewDate.value,
-  habits: localHabits.value || [],
-  checkIns: checkInsFromHabits(localHabits.value || [], props.year, props.month),
+  habits: visibleHabits.value,
+  history: habitScheduleHistory.value,
+  checkIns: [
+    ...monthReviewCheckIns.value,
+    ...lifetimeLedgerRows.value.filter((row) => row.month_key !== monthScope.value).map((row) => ({
+      habit_id: row.habit_id,
+      completed_on: `${row.month_key}-${String(row.day).padStart(2, '0')}`,
+    })),
+  ],
 }));
 
 const sundaySummary = computed(() => (
@@ -1737,14 +1757,17 @@ const refreshSundayReview = async () => {
   if (isGuestActive.value) return;
   const date = reviewDate.value;
   const revision = storedCheckInRevision;
+  const schedule = habitScheduleHistory.value;
   const data = await callLocalApi(`/api/sunday-review?date=${date}`, 'GET', null, { returnError: true });
-  if (date !== reviewDate.value || revision !== storedCheckInRevision) return;
+  if (date !== reviewDate.value || revision !== storedCheckInRevision || schedule !== habitScheduleHistory.value) return;
   if (data?.week_end === date && Number.isFinite(data.open_slots) && Number.isFinite(data.completed_slots)) {
     serverSundaySummary.value = {
       title: data.title || '',
       week_start: data.week_start || '',
       week_end: data.week_end || '',
       completed_slots: Number(data.completed_slots) || 0,
+      scheduled_completed_slots: Number(data.scheduled_completed_slots ?? data.completed_slots) || 0,
+      unknown_schedule_days: Number(data.unknown_schedule_days) || 0,
       open_slots: data.open_slots,
       missed_slots: Number(data.missed_slots) || 0,
       streak: Number(data.streak) || 0,
@@ -1851,12 +1874,18 @@ const levelTitle = computed(() => {
 
 // Heatmap Data
 const heatmapData = computed(() => {
+  const keptByDate = new Map();
+  for (const row of monthReviewCheckIns.value) {
+    if (!keptByDate.has(row.completed_on)) keptByDate.set(row.completed_on, new Set());
+    keptByDate.get(row.completed_on).add(String(row.habit_id));
+  }
   return days.value.map(day => {
-    const scheduledForDay = visibleHabits.value.filter(h => isHabitScheduledForDay(h, day));
-    const completed = scheduledForDay.filter(h => hasCompletedDay(h, day)).length;
-    const total = scheduledForDay.length;
+    const key = `${monthScope.value}-${String(day).padStart(2, '0')}`;
+    const date = new Date(props.year, props.month - 1, day);
+    const definitions = scheduleDefinitionsOnDate(key, reviewDate.value, visibleHabits.value, habitScheduleHistory.value);
+    const counts = checkInDayCounts(date, definitions, keptByDate.get(key) ?? new Set());
     const points = getDayTotal(day);
-    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+    const pct = counts.scheduled > 0 ? Math.round((counts.scheduledCompleted / counts.scheduled) * 100) : 0;
     let level = 0;
     if (pct > 75) level = 4;
     else if (pct > 50) level = 3;
@@ -1864,8 +1893,8 @@ const heatmapData = computed(() => {
     else if (pct > 0) level = 1;
     return {
       day,
-      completed,
-      total,
+      ...counts,
+      total: counts.scheduled,
       points,
       pct,
       level,
@@ -2611,6 +2640,8 @@ function localDashboardPayload() {
   return {
     habits: localHabits.value,
     allHistoricalHabits: allHistoricalHabits.value,
+    habitScheduleHistory: habitScheduleHistory.value,
+    savedCheckIns: storedPointsReady.value ? storedCheckInRows.value.filter((row) => !row.pending) : null,
     rewards: rewards.value,
     rewardLedger: rewardLedger.value,
     progressiveSettings: progressiveSettings.value,
@@ -2681,12 +2712,19 @@ async function readSavedSettings() {
 
 function installServerHabits(settings, ledgerRows) {
   if (!listIsSaved(settings?.weekly_reviews) || !Array.isArray(settings?.custom_habits)) return false;
+  installScheduleHistory(settings);
   localHabits.value = overlayCheckIns(habitsFromDefinitions(settings.custom_habits), ledgerRows);
   weeklyReview.value = applyPersonalReview(weeklyReview.value, settings.weekly_reviews);
   revisionReady = true;
   rememberedUpdatedAt = settings.updated_at ?? null;
   writeLocalDashboardCache();
   return true;
+}
+
+function installScheduleHistory(settings) {
+  if (!Array.isArray(settings?.habit_schedule_history)) return;
+  habitScheduleHistory.value = settings.habit_schedule_history;
+  serverSundaySummary.value = null;
 }
 
 function showPresetList(ledgerRows) {
@@ -2741,6 +2779,8 @@ async function postHabitList(expectedUpdatedAt) {
   savedListRetryAttempt = 0;
   revisionReady = true;
   rememberedUpdatedAt = result.updated_at ?? expectedUpdatedAt;
+  installScheduleHistory(result);
+  writeLocalDashboardCache();
 }
 
 async function persistSavedHabitList({ source = 'edit', settings = null, ledgerRows = null, editorVersion } = {}) {
@@ -2799,6 +2839,8 @@ async function persistSavedHabitList({ source = 'edit', settings = null, ledgerR
     openedWithoutLocalList = false;
     revisionReady = true;
     rememberedUpdatedAt = readAt;
+    installScheduleHistory(read);
+    writeLocalDashboardCache();
     return;
   }
   if (action === 'wait-guest') {
@@ -3145,6 +3187,10 @@ const loadLocalState = () => {
       }
       openedWithoutLocalList = false;
       applyLoadedState(parsed, false);
+      if (Array.isArray(parsed.habitScheduleHistory) && habitScheduleHistory.value.length === 0) {
+        habitScheduleHistory.value = parsed.habitScheduleHistory;
+      }
+      if (Array.isArray(parsed.savedCheckIns) && !storedPointsReady.value) replaceStoredCheckIns(parsed.savedCheckIns);
       armSavedSchedule();
       if (lastVersion !== PRESET_VERSION) {
         localStorage.setItem(`habuilt.preset_version.${effectiveUserId.value}.${monthScope.value}`, PRESET_VERSION);
@@ -3327,8 +3373,10 @@ function writeHabitEdit(record) {
       if (response?.status >= 400 && response.status < 500 && ![408, 425, 429].includes(response.status)) return 'failed';
       if (!response?.success || response.guest) return 'queued';
       rememberedUpdatedAt = response.updated_at ?? fresh?.updated_at ?? null;
+      installScheduleHistory(response);
     } else {
       rememberedUpdatedAt = fresh.updated_at ?? null;
+      installScheduleHistory(fresh);
     }
     revisionReady = true;
     openedWithoutLocalList = false;
@@ -3347,6 +3395,7 @@ function writeHabitEdit(record) {
 
 function installEditorAccountList(settings) {
   if (!Array.isArray(settings?.custom_habits)) return;
+  installScheduleHistory(settings);
   revisionReady = true;
   openedWithoutLocalList = false;
   rememberedUpdatedAt = settings.updated_at ?? null;
@@ -4253,6 +4302,7 @@ onBeforeUnmount(() => {
         :points="todayPoints"
         :thresholds="tierThresholds"
         :habit-start="(habit) => getScheduleForHabit(habit)?.start || ''"
+        :habit-phase="todayPhaseForHabit"
         :category-for="getHabitCategory"
         :category-meta-for="getTaxonomyCategoryMeta"
         @toggle="toggleTodayHabit"
@@ -4291,7 +4341,7 @@ onBeforeUnmount(() => {
             <div class="calm-account__group">
               <button type="button" @click="closeAccountMenu(false); isProtocolSettingsOpen = true"><Settings :size="18" aria-hidden="true" /> Settings <ChevronRight :size="16" aria-hidden="true" /></button>
               <button type="button" @click="closeAccountMenu(false); isUniversalPartnerPairModalOpen = true"><Users :size="18" aria-hidden="true" /> Partner <ChevronRight :size="16" aria-hidden="true" /></button>
-              <button type="button" @click="startAccountExport"><Download :size="18" aria-hidden="true" /> Export account</button>
+              <button type="button" @click="startAccountExport"><Download :size="18" aria-hidden="true" /> Export account (JSON)</button>
               <button type="button" @click="closeAccountMenu(false); emit('sign-out')">Sign out</button>
             </div>
           </div>
@@ -4399,7 +4449,6 @@ onBeforeUnmount(() => {
             :mobile-day-label="mobileDayLabel"
             :mobile-day-is-today="mobileDayIsToday"
             :mobile-day-is-future="mobileDayIsFuture"
-            :is-weekend="isMobileDayWeekend"
             :month-days="props.monthDays"
             :month="props.month"
             :year="props.year"
@@ -4473,7 +4522,16 @@ onBeforeUnmount(() => {
         id="analytics"
       >
         <div class="calm-page__head">
-          <div><h1>Insights</h1><p>Check-ins for {{ monthLabel }} {{ props.year }}.</p></div>
+          <h1>Insights</h1>
+          <div class="insights-period" role="group" aria-label="Insights month">
+            <button type="button" class="btn btn--secondary" aria-label="Previous insights month" :disabled="!props.canNavigatePrevMonth" @click="emit('navigate-month', props.previousMonth)">
+              <ChevronLeft :size="18" aria-hidden="true" />
+            </button>
+            <span aria-live="polite">{{ monthLabel }} {{ props.year }}</span>
+            <button type="button" class="btn btn--secondary" aria-label="Next insights month" :disabled="!props.canNavigateNextMonth || props.isCurrentMonth || props.isFutureMonth" @click="emit('navigate-month', props.nextMonth)">
+              <ChevronRight :size="18" aria-hidden="true" />
+            </button>
+          </div>
         </div>
         <PerformanceAnalytics
           v-if="shellTab === 'insights'"
@@ -4491,6 +4549,8 @@ onBeforeUnmount(() => {
           :display-name="displayName"
           @update:hovered-heatmap-day="val => hoveredHeatmapDay = val"
           @select-heatmap-day="showHabitDay"
+          @open-habits="shellTab = 'habits'"
+          @open-review="shellTab = 'review'"
           @toast="msg => showToast(msg)"
         />
       </section>
@@ -4591,6 +4651,8 @@ onBeforeUnmount(() => {
           :title="sundaySummary.title"
           :share-text="sundayShareText"
           :completed-slots="sundaySummary.completed_slots"
+          :scheduled-completed-slots="sundaySummary.scheduled_completed_slots"
+          :unknown-schedule-days="sundaySummary.unknown_schedule_days"
           :open-slots="sundaySummary.open_slots"
           :missed-slots="sundaySummary.missed_slots"
           :streak-days="sundaySummary.streak"
@@ -5055,6 +5117,28 @@ onBeforeUnmount(() => {
   letter-spacing: -.035em;
 }
 .calm-page__head p { margin: .45rem 0 0; color: #50594b; line-height: 1.5; }
+
+.insights-period {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  max-width: 100%;
+}
+
+.insights-period .btn {
+  display: grid;
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  place-items: center;
+}
+
+.insights-period span {
+  min-width: 0;
+  font-weight: 650;
+  text-align: center;
+}
 .calm-focus-wrap, .calm-tool { margin-top: 1.5rem; }
 .calm-advanced { border-top: 1px solid var(--surface-line, #dce1d3); margin-top: 1.75rem; }
 .calm-advanced summary {

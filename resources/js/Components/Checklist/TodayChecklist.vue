@@ -18,7 +18,6 @@ const props = defineProps({
   mobileDayLabel: { type: String, default: '' },
   mobileDayIsToday: { type: Boolean, default: true },
   mobileDayIsFuture: { type: Boolean, default: false },
-  isWeekend: { type: Boolean, default: false },
   monthDays: { type: Number, default: 31 },
   month: { type: Number, required: true },
   year: { type: Number, required: true },
@@ -151,7 +150,7 @@ const availableTimeSlots = computed(() => {
     .filter(key => (props.timeSlotCounts[key] || 0) > 0)
     .map(key => ({
       key,
-      label: key === 'work' && props.isWeekend ? 'Weekend' : (defs[key]?.label || key),
+      label: defs[key]?.label || key,
       icon: SLOT_ICON_MAP[key] || Sparkles,
     }));
 });
@@ -583,9 +582,9 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
 .mobile-daily .time-filter-bar {
   position: static;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: auto;
+  overflow: visible;
   background: transparent !important;
   padding: 4px 0 8px;
   margin: 0 0 8px;

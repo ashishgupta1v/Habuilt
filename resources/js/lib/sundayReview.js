@@ -1,7 +1,7 @@
 /**
  * Weekly review counts from loaded check-ins.
  * An unchecked habit stays open on its scheduled day. Only past days can add misses.
- * An archived habit leaves the denominator. Its check-ins stay on the habit.
+ * Historical schedules and saved check-ins are independent.
  */
 
 import { isHabitScheduledOnDate } from './habitSchedule.js';
@@ -43,78 +43,48 @@ export function weekReviewTitle(weekStart, weekEnd) {
   return `Week of ${start.getDate()} ${MONTHS[start.getMonth()]}-${end.getDate()} ${MONTHS[end.getMonth()]}`;
 }
 
-function habitEntries(habits, habitIds) {
-  const source = Array.isArray(habits) ? habits : (habitIds || []).map((id) => ({ id }));
-  const entries = [];
-  for (const habit of source) {
-    if (habit == null) continue;
-    if (typeof habit === 'string' || typeof habit === 'number') {
-      const id = String(habit).trim();
-      if (!id) continue;
-      entries.push({ id, archived: false, definition: { id } });
-      continue;
-    }
-    const id = String(habit.id || habit.habit_id || '').trim();
-    if (!id) continue;
-    entries.push({
-      id,
-      archived: habit.archived === true,
-      definition: habit,
-    });
+export function scheduleDefinitionsOnDate(date, currentDate, habits, history) {
+  if (date >= currentDate) return habits;
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (history[index].from <= date) return history[index].habits;
   }
-  return entries;
+  return null;
 }
 
-export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = null, today }) {
+export function checkInDayCounts(date, definitions, keptIds) {
+  const scheduled = new Set();
+  for (const habit of definitions || []) {
+    const rawId = typeof habit === 'object' ? habit?.id ?? habit?.habit_id : habit;
+    const id = String(rawId ?? '').trim();
+    if (id && habit?.archived !== true && isHabitScheduledOnDate(habit, date)) scheduled.add(id);
+  }
+  return {
+    scheduled: scheduled.size,
+    completed: keptIds.size,
+    scheduledCompleted: [...keptIds].filter((id) => scheduled.has(id)).length,
+    scheduleKnown: definitions !== null,
+  };
+}
+
+export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = null, today, history = [], currentDate = today }) {
   const todayDate = parseDay(today) || new Date();
   const todayText = dayKey(todayDate);
   const weekStart = mondayOf(todayDate);
-  const dates = [];
-  for (let cursor = new Date(weekStart); cursor <= todayDate; cursor.setDate(cursor.getDate() + 1)) {
-    dates.push(dayKey(cursor));
-  }
-
-  const entries = habitEntries(habits, habitIds);
-  const active = new Map();
-  const paused = new Set();
-  for (const entry of entries) {
-    if (entry.archived) {
-      paused.add(entry.id);
-      continue;
-    }
-    active.set(entry.id, entry.definition);
-  }
-
-  const done = new Set();
-  const daysWithCheckIn = new Set();
+  const start = dayKey(weekStart);
+  const done = new Map();
   for (const row of checkIns) {
     const date = String(row?.completed_on || row?.completedOn || '').slice(0, 10);
     const habitId = String(row?.habit_id || row?.habitId || '').trim();
-    if (!date || !habitId || paused.has(habitId)) continue;
-    daysWithCheckIn.add(date);
-    if (date >= dates[0] && date <= todayText) done.add(`${habitId}|${date}`);
+    if (!date || !habitId || date > todayText) continue;
+    if (!done.has(date)) done.set(date, new Set());
+    done.get(date).add(habitId);
   }
 
   let completed = 0;
+  let scheduledCompleted = 0;
+  let unknownDays = 0;
   let open = 0;
   let missed = 0;
-  if (active.size === 0) {
-    completed = done.size;
-  } else {
-    for (const date of dates) {
-      const dateObject = parseDay(date);
-      for (const [habitId, definition] of active) {
-        if (!isHabitScheduledOnDate(definition, dateObject)) continue;
-        if (done.has(`${habitId}|${date}`)) completed += 1;
-        else if (date === todayText) open += 1;
-        else missed += 1;
-      }
-    }
-    for (const key of done) {
-      if (!active.has(key.split('|')[0])) completed += 1;
-    }
-  }
-
   const days = [];
   for (let offset = 0; offset < 7; offset += 1) {
     const dayDate = new Date(weekStart);
@@ -122,29 +92,22 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
     const key = dayKey(dayDate);
     const isToday = key === todayText;
     const isFuture = key > todayText;
-    let dayScheduled = 0;
-    let dayCompleted = 0;
-
-    if (active.size === 0) {
-      if (!isFuture) {
-        for (const doneKey of done) {
-          if (doneKey.endsWith(`|${key}`)) dayCompleted += 1;
-        }
-      }
-    } else {
-      for (const [habitId, definition] of active) {
-        if (!isHabitScheduledOnDate(definition, dayDate)) continue;
-        dayScheduled += 1;
-        if (!isFuture && done.has(`${habitId}|${key}`)) dayCompleted += 1;
-      }
+    const definitions = scheduleDefinitionsOnDate(key, currentDate || todayText, habits ?? habitIds, history);
+    const counts = checkInDayCounts(dayDate, definitions, done.get(key) ?? new Set());
+    if (!isFuture) {
+      completed += counts.completed;
+      scheduledCompleted += counts.scheduledCompleted;
+      if (!counts.scheduleKnown) unknownDays += 1;
+      const unkept = counts.scheduled - counts.scheduledCompleted;
+      if (isToday) open += unkept;
+      else missed += unkept;
     }
 
     days.push({
       date: key,
       label: DAYS[dayDate.getDay()],
       day: dayDate.getDate(),
-      scheduled: dayScheduled,
-      completed: dayCompleted,
+      ...counts,
       isToday,
       isFuture,
     });
@@ -152,24 +115,27 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
 
   let streak = 0;
   const cursor = new Date(todayDate);
-  if (!daysWithCheckIn.has(dayKey(cursor))) cursor.setDate(cursor.getDate() - 1);
-  while (daysWithCheckIn.has(dayKey(cursor))) {
+  if (!done.has(dayKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+  while (done.has(dayKey(cursor))) {
     streak += 1;
     cursor.setDate(cursor.getDate() - 1);
     if (streak > 3660) break;
   }
 
-  const title = weekReviewTitle(dates[0], todayText);
+  const title = weekReviewTitle(start, todayText);
+  const coverage = unknownDays ? `\nSchedule history unavailable for ${unknownDays} ${unknownDays === 1 ? 'day' : 'days'}` : '';
   return {
     title,
-    week_start: dates[0],
+    week_start: start,
     week_end: todayText,
     completed_slots: completed,
+    scheduled_completed_slots: scheduledCompleted,
+    unknown_schedule_days: unknownDays,
     open_slots: open,
     missed_slots: missed,
     streak,
     days,
-    share_text: `${title}\nCompleted: ${completed}\nOpen today: ${open}\nMissed: ${missed}\nStreak: ${streak} days`,
+    share_text: `${title}\nCompleted: ${completed}\nOpen today: ${open}\nMissed: ${missed}\nStreak: ${streak} days${coverage}`,
   };
 }
 

@@ -174,31 +174,31 @@ async function saveStartingList(userId, habits) {
   return result?.success === true && !result.guest;
 }
 
-const handleOnboardingComplete = async (payload) => {
+const handleOnboardingComplete = async (startingHabits) => {
   const uid = activeUser.value?.id;
   if (!uid || onboardingSaving.value) return;
   onboardingSaveError.value = '';
   if (uid !== 'guest') {
     onboardingSaving.value = true;
     try {
-      const saved = await saveStartingList(uid, payload.startingHabits);
+      const saved = await saveStartingList(uid, startingHabits);
       if (activeUser.value?.id !== uid) return;
       if (!saved) {
         onboardingSaveError.value = 'Couldn’t save your starting list. Try again when connected.';
         return;
       }
+    } catch {
+      if (activeUser.value?.id === uid) {
+        onboardingSaveError.value = 'Couldn’t save your starting list. Try again when connected.';
+      }
+      return;
     } finally {
       onboardingSaving.value = false;
     }
   }
 
   if (typeof window !== 'undefined') {
-    localStorage.setItem(`habuilt_onboarding_completed_${uid}`, 'true');
-    localStorage.setItem(`habuilt_user_name_${uid}`, payload.displayName);
-    localStorage.setItem(`habuilt_active_protocol_id_${uid}`, payload.archetypeId);
-    if (payload.circadian) {
-      localStorage.setItem(`habuilt_circadian_${uid}`, JSON.stringify(payload.circadian));
-    }
+    try { localStorage.setItem(`habuilt_onboarding_completed_${uid}`, 'true'); } catch { /* continue with the account setting */ }
   }
 
   if (activeUser.value) {
@@ -206,10 +206,7 @@ const handleOnboardingComplete = async (payload) => {
       ...activeUser.value,
       user_metadata: {
         ...(activeUser.value.user_metadata || {}),
-        full_name: payload.displayName,
         onboarding_completed: true,
-        preferred_archetype: payload.archetypeId,
-        focus_goal: payload.goal,
       }
     };
     activeUser.value = updated;
@@ -218,22 +215,8 @@ const handleOnboardingComplete = async (payload) => {
   isOnboardingComplete.value = true;
 
   if (activeUser.value?.id && activeUser.value.id !== 'guest') {
-    updateAccountProfile({
-      full_name: payload.displayName,
-      onboarding_completed: true,
-      preferred_archetype: payload.archetypeId,
-      focus_goal: payload.goal,
-    }).catch(() => {});
+    updateAccountProfile({ onboarding_completed: true }).catch(() => {});
   }
-};
-
-const handleOnboardingSkip = () => {
-  if (onboardingSaving.value) return;
-  const uid = activeUser.value?.id || 'guest';
-  if (typeof window !== 'undefined') {
-    localStorage.setItem(`habuilt_onboarding_completed_${uid}`, 'true');
-  }
-  isOnboardingComplete.value = true;
 };
 
 const handleNavigateMonth = (target) => {
@@ -561,13 +544,9 @@ onUnmounted(() => {
       <!-- First-Run Guided Onboarding Flow -->
       <FirstRunOnboarding
         v-if="!isOnboardingComplete"
-        :initial-name="userDisplayName"
-        :user-email="activeUser.email"
-        :user-id="activeUser.id"
         :saving="onboardingSaving"
         :save-error="onboardingSaveError"
         @complete="handleOnboardingComplete"
-        @skip="handleOnboardingSkip"
       />
 
       <!-- Main Habit Matrix & Workspace -->

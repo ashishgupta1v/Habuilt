@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\Review\HabitScheduleHistory;
+
 use App\Services\Auth\LocalAuthService;
 use App\Services\Ledger\SpaCheckInLedger;
 use App\Services\Product\PartnerDay;
@@ -130,7 +132,7 @@ final class HabitLedgerApiController
         }
 
         $data = (array) $record;
-        foreach (['progressive_settings', 'custom_habits', 'rewards', 'reward_ledger', 'weekly_reviews', 'enhanced_state'] as $jsonCol) {
+        foreach (['progressive_settings', 'custom_habits', 'rewards', 'reward_ledger', 'weekly_reviews', 'enhanced_state', 'habit_schedule_history'] as $jsonCol) {
             if (isset($data[$jsonCol]) && is_string($data[$jsonCol])) {
                 $data[$jsonCol] = json_decode($data[$jsonCol], true);
             }
@@ -218,9 +220,12 @@ final class HabitLedgerApiController
         }
 
         $version = $this->nextSettingsVersion($existing->updated_at ?? null);
+        $history = HabitScheduleHistory::read($existing);
         $update = ['updated_at' => $version];
         if ($writesHabits) {
             $update['custom_habits'] = json_encode(array_values($incomingHabits), JSON_UNESCAPED_UNICODE);
+            $history = HabitScheduleHistory::record($existing, $incomingHabits);
+            $update['habit_schedule_history'] = json_encode($history, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         }
         if ($writesReviews) {
             $update['weekly_reviews'] = json_encode($incomingReview, JSON_UNESCAPED_UNICODE);
@@ -259,6 +264,7 @@ final class HabitLedgerApiController
         return response()->json([
             'success' => true,
             'updated_at' => $version,
+            'habit_schedule_history' => $history,
         ]);
     }
 
@@ -339,6 +345,8 @@ final class HabitLedgerApiController
             $update = ['updated_at' => $version];
             if ($writesHabits) {
                 $update['custom_habits'] = json_encode(array_values($incomingHabits), JSON_UNESCAPED_UNICODE);
+                $history = HabitScheduleHistory::record($existing, $incomingHabits);
+                $update['habit_schedule_history'] = json_encode($history, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
             }
             if ($writesReviews) {
                 $update['weekly_reviews'] = json_encode($incomingReview, JSON_UNESCAPED_UNICODE);
@@ -1200,6 +1208,7 @@ final class HabitLedgerApiController
             'updated_at' => $row->updated_at ?? null,
             'custom_habits' => $habits,
             'weekly_reviews' => $reviews,
+            'habit_schedule_history' => HabitScheduleHistory::read($row),
         ], 409);
     }
 

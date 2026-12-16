@@ -69,7 +69,7 @@ export function habitPhaseForStart(startTime) {
  * Keep the active spotlight item first for fast primary focus and group remaining
  * open items into Morning, Midday, Evening, and Anytime blocks.
  */
-export function groupRemainingHabits({ remaining, nextHabitId, startTimeFor }) {
+export function groupRemainingHabits({ remaining, nextHabitId, startTimeFor, phaseForHabit }) {
   if (!Array.isArray(remaining) || remaining.length === 0) return [];
   const startFn = typeof startTimeFor === 'function' ? startTimeFor : ((habit) => habit?.startTime || '');
   const hasSpotlight = nextHabitId != null && String(remaining[0]?.habit?.id) === String(nextHabitId);
@@ -89,8 +89,8 @@ export function groupRemainingHabits({ remaining, nextHabitId, startTimeFor }) {
 
   const grouped = new Map(PHASE_BUCKETS.map((bucket) => [bucket.id, []]));
   for (const row of tail) {
-    const phase = habitPhaseForStart(startFn(row.habit));
-    grouped.get(phase.id).push(row);
+    const phase = phaseForHabit?.(row.habit) ?? habitPhaseForStart(startFn(row.habit)).id;
+    grouped.get(phase).push(row);
   }
 
   for (const bucket of PHASE_BUCKETS) {

@@ -165,6 +165,7 @@ const currentTierLabel = computed(() => {
 });
 
 const claimedSampleRewards = ref([]);
+const sampleRewardNotice = ref('');
 const sampleRewards = [
   { id: 'rew-1', title: 'Thirty minutes unhurried reading', cost: 2 },
   { id: 'rew-2', title: 'Afternoon espresso outside', cost: 4 },
@@ -177,6 +178,7 @@ const sampleSpentPoints = computed(() =>
 const sampleAvailablePoints = computed(() => Math.max(0, previewEarnedPoints.value - sampleSpentPoints.value));
 
 const toggleSampleReward = (reward) => {
+  sampleRewardNotice.value = '';
   if (claimedSampleRewards.value.includes(reward.id)) {
     claimedSampleRewards.value = claimedSampleRewards.value.filter((id) => id !== reward.id);
     return;
@@ -199,36 +201,36 @@ const sampleReviewDays = [
 const selectedFocusPreset = ref(25);
 const selectedFocusSound = ref('rain');
 
-const architectureSpecs = [
+const productDetails = [
   {
-    tag: 'Ledger',
+    tag: 'Points',
     tone: 'work',
-    title: 'Server-owned point ledger',
-    copy: 'Past check-in points remain immutable even when you change a habit definition or value later.',
+    title: 'Saved point history',
+    copy: 'Keep the points you already earned when you edit or pause a habit.',
   },
   {
     tag: 'Offline',
     tone: 'fitness',
-    title: 'Offline check-in queue and safe reconciliation',
-    copy: 'Check-ins save locally when signal drops, sync on reconnect, and revert unknown items cleanly.',
+    title: 'Check in offline',
+    copy: 'Keep checking off saved habits while offline. Habuilt syncs them when you reconnect.',
   },
   {
     tag: 'Privacy',
     tone: 'family',
-    title: 'Minimal partner visibility',
-    copy: 'Household pairing shares only Kept or Not yet for your local day. Titles and reflections stay private.',
+    title: 'Share only today’s status',
+    copy: 'A connected partner sees Kept or Not yet for your current local day. Your habit names and notes stay private.',
   },
   {
-    tag: 'Ownership',
+    tag: 'Account',
     tone: 'rest',
-    title: 'Portable export and instant deletion',
-    copy: 'Browser telemetry stays off unless opted in. Export JSON or CSV records or purge your account anytime.',
+    title: 'Download your data',
+    copy: 'Export your account as JSON from Settings, or download saved observations as CSV from Insights.',
   },
   {
     tag: 'Android',
     tone: 'nutrition',
-    title: 'Signed Android APK and Due Now widget',
-    copy: 'Install the signed build directly for home-screen Due Now status and scheduled habit notifications.',
+    title: 'Habits on your Android home screen',
+    copy: 'Install the Android app for habit reminders and the Due Now widget.',
   },
 ];
 
@@ -236,16 +238,18 @@ const togglePreviewItem = (id) => {
   previewItems.value = previewItems.value.map((item) =>
     item.id === id ? { ...item, kept: !item.kept } : item
   );
+  const previousClaimCount = claimedSampleRewards.value.length;
   let spent = 0;
   claimedSampleRewards.value = claimedSampleRewards.value.filter((rewardId) => {
     const reward = sampleRewards.find((item) => item.id === rewardId);
-    const cost = reward ? reward.cost : 0;
-    if (spent + cost <= previewEarnedPoints.value) {
-      spent += cost;
-      return true;
-    }
-    return false;
+    if (!reward || spent + reward.cost > previewEarnedPoints.value) return false;
+    spent += reward.cost;
+    return true;
   });
+  const removed = previousClaimCount - claimedSampleRewards.value.length;
+  sampleRewardNotice.value = removed
+    ? `${removed === 1 ? 'A sample claim was' : `${removed} sample claims were`} undone when your points changed.`
+    : '';
 };
 
 onMounted(() => {
@@ -437,8 +441,8 @@ const openSignup = () => setAuthMode('signup');
     <header class="calm-landing__bar">
       <HabuiltLogo with-text :show-badge="false" size="sm" />
       <nav class="calm-landing__nav" aria-label="Landing">
-        <a class="calm-landing__nav-link" href="#how-it-works">Workflow</a>
-        <a class="calm-landing__nav-link" href="#architecture">Architecture</a>
+        <a class="calm-landing__nav-link" href="#how-it-works">How it works</a>
+        <a class="calm-landing__nav-link" href="#architecture">Privacy &amp; access</a>
         <a class="calm-landing__nav-link" href="#calm-preview">Preview</a>
         <a class="calm-btn calm-btn--quiet calm-btn--nav" href="#auth-station" @click.prevent="setAuthMode('login')">Sign in</a>
       </nav>
@@ -449,7 +453,7 @@ const openSignup = () => setAuthMode('signup');
         <div class="calm-landing__copy">
           <h1 data-calm-reveal>Keep today’s habits.</h1>
           <p class="calm-landing__lead" data-calm-reveal>
-            One calm workspace for daily habits, shared accountability, rewards, and review.
+            Check off a small daily list, earn rewards you choose, and see what worked this week.
           </p>
           <div class="calm-landing__actions" data-calm-reveal>
             <button class="calm-btn" type="button" @click="openSignup">
@@ -480,8 +484,8 @@ const openSignup = () => setAuthMode('signup');
 
           <dl class="calm-hero-metrics" data-calm-reveal>
             <div class="calm-hero-metric">
-              <dt>Point ledger</dt>
-              <dd>Server verified check-ins</dd>
+              <dt>Point history</dt>
+              <dd>Saved across edits and pauses</dd>
             </div>
             <div class="calm-hero-metric">
               <dt>Partner sharing</dt>
@@ -489,7 +493,7 @@ const openSignup = () => setAuthMode('signup');
             </div>
             <div class="calm-hero-metric">
               <dt>Offline ready</dt>
-              <dd>Web, PWA, Android APK</dd>
+              <dd>Check in without a connection</dd>
             </div>
           </dl>
         </div>
@@ -610,7 +614,7 @@ const openSignup = () => setAuthMode('signup');
 
                 <div class="calm-stage__boundary">
                   <Lock :size="15" aria-hidden="true" />
-                  <span>Only today’s binary status crosses household accounts. Schedules and notes stay on your ledger.</span>
+                  <span>Your partner sees Kept or Not yet for your current local day. Your habits and notes stay private.</span>
                 </div>
 
                 <div class="calm-stage__foot">
@@ -627,13 +631,13 @@ const openSignup = () => setAuthMode('signup');
                 <div class="calm-stage__panel-head">
                   <div>
                     <h2 class="calm-stage__panel-title">Personal reward shop</h2>
-                    <p class="calm-stage__panel-sub">Spend points earned from verified check-ins.</p>
+                    <p class="calm-stage__panel-sub">Try spending the points you earn in the sample checklist.</p>
                   </div>
                   <span class="calm-phone__pts mono-num">{{ sampleAvailablePoints }} pts ready</span>
                 </div>
 
                 <div class="calm-stage__rewards-list">
-                  <div v-for="rew in sampleRewards" :key="rew.id" class="calm-stage__reward-row">
+                  <div v-for="rew in sampleRewards" :key="rew.id" class="calm-stage__reward-row" role="group" :aria-label="rew.title">
                     <div class="calm-stage__reward-copy">
                       <strong>{{ rew.title }}</strong>
                       <span class="mono-num">{{ rew.cost }} pts</span>
@@ -652,7 +656,7 @@ const openSignup = () => setAuthMode('signup');
 
                 <div class="calm-stage__boundary">
                   <Sparkles :size="15" aria-hidden="true" />
-                  <span>Tick habits on the Today tab to earn points for sample rewards here.</span>
+                  <span role="status">{{ sampleRewardNotice || 'Tick habits on the Today tab to earn points for sample rewards here.' }}</span>
                 </div>
 
                 <div class="calm-stage__foot">
@@ -763,8 +767,7 @@ const openSignup = () => setAuthMode('signup');
 
       <section id="how-it-works" class="calm-workflow" data-calm-section aria-labelledby="workflow-heading">
         <div class="calm-section-head">
-          <h2 id="workflow-heading">Every day connects cleanly to your week.</h2>
-          <p>Four synchronized surfaces built on one saved definition list and one check-in ledger.</p>
+          <h2 id="workflow-heading">From daily habits to weekly progress</h2>
         </div>
 
         <div class="calm-bento">
@@ -773,7 +776,7 @@ const openSignup = () => setAuthMode('signup');
               <h3>Today and daily goals</h3>
               <span class="calm-pillar__tag">Checklist</span>
             </div>
-            <p>Habits group by Morning, Midday, and Evening windows with adaptive Light, Solid, and Full point targets.</p>
+            <p>See what’s next, keep your daily habits, and watch your points add up.</p>
             <div class="calm-pillar__preview" aria-hidden="true">
               <div class="calm-pillar__row is-done">
                 <span class="calm-fact__check is-done"><Check :size="12" stroke-width="2.8" /></span>
@@ -793,7 +796,7 @@ const openSignup = () => setAuthMode('signup');
               <h3>Shared day privacy</h3>
               <span class="calm-pillar__tag calm-pillar__tag--family">Partner view</span>
             </div>
-            <p>Accountability without surveillance. Paired households see Kept or Not yet for your local day.</p>
+            <p>Check in with a partner while keeping your routine private.</p>
             <div class="calm-fact__chips" aria-hidden="true">
               <span class="is-on">Kept</span>
               <span class="is-pending">Not yet</span>
@@ -805,11 +808,7 @@ const openSignup = () => setAuthMode('signup');
               <h3>Reward shop</h3>
               <span class="calm-pillar__tag calm-pillar__tag--reward">Point wallet</span>
             </div>
-            <p>Redeem points earned through completed check-ins on personal rewards without rewriting past history.</p>
-            <div class="calm-pillar__balance" aria-hidden="true">
-              <span>Current balance</span>
-              <strong class="mono-num">Verified from check-ins</strong>
-            </div>
+            <p>Use points from your check-ins to claim rewards you set for yourself.</p>
           </article>
 
           <article class="calm-pillar calm-pillar--review">
@@ -817,7 +816,7 @@ const openSignup = () => setAuthMode('signup');
               <h3>Sunday review and Focus</h3>
               <span class="calm-pillar__tag calm-pillar__tag--rest">Weekly loop</span>
             </div>
-            <p>Inspect seven-day completion trends, log private Sunday reflections, and launch focused work blocks.</p>
+            <p>See how the week went, write a private note, or start a focus timer.</p>
             <div class="calm-fact__dots" aria-hidden="true">
               <span class="is-on"></span>
               <span class="is-on"></span>
@@ -834,8 +833,8 @@ const openSignup = () => setAuthMode('signup');
       <section id="architecture" class="calm-arch-section" data-calm-section aria-labelledby="arch-heading">
         <div class="calm-arch-layout">
           <div class="calm-arch-intro">
-            <h2 id="arch-heading">Engineered for permanence and trust.</h2>
-            <p>Reliable offline state reconciliation, clear privacy boundaries, and full data portability.</p>
+            <h2 id="arch-heading">Privacy, offline use, and access</h2>
+            <p>Use Habuilt in your browser or install it on supported devices.</p>
             <div class="calm-arch-actions">
               <a
                 v-if="!isNativeApp && apkDownloadUrl && isAndroidBrowser"
@@ -844,7 +843,7 @@ const openSignup = () => setAuthMode('signup');
                 download="Habuilt.apk"
               >
                 <Download :size="17" aria-hidden="true" />
-                <span>Install Android APK</span>
+                <span>Install on Android</span>
               </a>
               <button
                 v-else-if="!isNativeApp && apkDownloadUrl"
@@ -855,7 +854,7 @@ const openSignup = () => setAuthMode('signup');
                 @click="openInstallModal('android', archInstallTrigger)"
               >
                 <Download :size="17" aria-hidden="true" />
-                <span>Install Android APK</span>
+                <span>Install on Android</span>
               </button>
               <button
                 ref="allDevicesTrigger"
@@ -871,7 +870,7 @@ const openSignup = () => setAuthMode('signup');
 
           <ul class="calm-spec-list">
             <li
-              v-for="spec in architectureSpecs"
+              v-for="spec in productDetails"
               :key="spec.title"
               class="calm-spec-row"
               :class="`calm-spec-row--${spec.tone}`"
@@ -900,7 +899,7 @@ const openSignup = () => setAuthMode('signup');
           </p>
           <div class="calm-auth__trust">
             <ShieldCheck :size="16" aria-hidden="true" />
-            <span>Syncs across browser, installed PWA, and signed Android APK with offline check-ins.</span>
+            <span>Check in offline. Your list syncs when you’re back online.</span>
           </div>
         </div>
 
@@ -1883,14 +1882,6 @@ footer button {
   line-height: 1.05;
 }
 
-.calm-section-head p {
-  margin: 0;
-  color: var(--pub-muted);
-  font-size: 16px;
-  line-height: 1.55;
-  max-width: 44ch;
-}
-
 .calm-bento {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -2015,24 +2006,6 @@ footer button {
 .calm-pillar__tiers .tier-full {
   background: var(--pub-accent);
   border-color: var(--pub-ink);
-}
-
-.calm-pillar__balance {
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--reward-warm) 32%, var(--pub-border));
-  background: var(--page-bg);
-  font-size: 13.5px;
-}
-
-.calm-pillar__balance strong {
-  color: var(--reward-warm-ink);
-  font-size: 13.5px;
 }
 
 .calm-fact__check {

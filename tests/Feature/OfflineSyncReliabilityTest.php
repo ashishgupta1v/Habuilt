@@ -33,6 +33,7 @@ final class OfflineSyncReliabilityTest extends TestCase
         DB::statement('CREATE TABLE IF NOT EXISTS user_settings (
             user_id TEXT PRIMARY KEY,
             custom_habits TEXT DEFAULT "[]",
+            habit_schedule_history TEXT,
             weekly_reviews TEXT DEFAULT "{}",
             created_at TIMESTAMP,
             updated_at TIMESTAMP

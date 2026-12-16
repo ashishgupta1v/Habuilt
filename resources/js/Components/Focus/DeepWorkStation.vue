@@ -288,7 +288,40 @@ onUnmounted(() => {
     </div>
 
     <div v-else class="focus-deck__launcher">
-      <div class="focus-deck__group">
+      <div class="focus-deck__hero">
+        <button
+          id="focus-btn-start"
+          type="button"
+          class="focus-deck__launch-btn"
+          @click="emit('start-timer', activeMinutes, timerLauncherHabitId || null)"
+        >
+          <Play :size="17" aria-hidden="true" />
+          <span>Start {{ activeMinutes }}-minute focus</span>
+        </button>
+
+        <div class="focus-deck__quick-row" role="group" aria-label="Quick focus durations">
+          <button
+            v-for="quickMin in [25, 50]"
+            :key="'focus-quick-' + quickMin"
+            type="button"
+            class="focus-deck__quick-btn"
+            :class="{ 'is-active': timerLauncherDuration === quickMin && !customTimerMin }"
+            :aria-pressed="timerLauncherDuration === quickMin && !customTimerMin"
+            @click="emit('update:timerLauncherDuration', quickMin); emit('update:customTimerMin', null)"
+          >
+            <strong class="mono-num">{{ quickMin }}m</strong>
+            <span>{{ quickMin === 25 ? 'Sprint' : 'Deep block' }}</span>
+          </button>
+        </div>
+      </div>
+
+      <details class="focus-deck__options">
+        <summary>
+          <span>Durations, soundscape &amp; habit ({{ activeMinutes }}m, {{ activeSoundscape.name }})</span>
+          <ChevronDown :size="16" class="focus-deck__chevron" aria-hidden="true" />
+        </summary>
+        <div class="focus-deck__options-body">
+          <div class="focus-deck__group">
         <span class="focus-deck__label">
           <Clock :size="14" aria-hidden="true" />
           <span>Duration</span>
@@ -364,23 +397,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <button
-        id="focus-btn-start"
-        type="button"
-        class="focus-deck__launch-btn"
-        @click="emit('start-timer', activeMinutes, timerLauncherHabitId || null)"
-      >
-        <Play :size="17" aria-hidden="true" />
-        <span>Start {{ activeMinutes }}-minute focus</span>
-      </button>
-
-      <details class="focus-deck__options">
-        <summary>
-          <span>More options (custom time, chime, link habit)</span>
-          <ChevronDown :size="16" class="focus-deck__chevron" aria-hidden="true" />
-        </summary>
-        <div class="focus-deck__options-body">
-          <div class="focus-deck__options-row">
+      <div class="focus-deck__options-row">
             <label class="focus-deck__field" for="focus-custom-input">
               <span>Custom duration (minutes)</span>
               <input
@@ -1134,6 +1151,59 @@ onUnmounted(() => {
   font-size: 0.9rem;
 }
 
+.focus-deck__hero {
+  display: grid;
+  gap: 10px;
+}
+
+.focus-deck__quick-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.focus-deck__quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--surface-line);
+  border-radius: 12px;
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.focus-deck__quick-btn:hover {
+  border-color: var(--focus-border);
+  background: var(--focus-tint-strong);
+}
+
+.focus-deck__quick-btn:active {
+  transform: scale(0.985);
+}
+
+.focus-deck__quick-btn.is-active {
+  border-color: var(--focus-border);
+  background: var(--focus-tint-strong);
+  box-shadow: inset 0 0 0 1px var(--focus-border);
+}
+
+.focus-deck__quick-btn strong {
+  font-weight: 700;
+}
+
+.focus-deck__quick-btn span {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
 .focus-deck :is(button, summary, input, select):focus-visible {
   outline: 2px solid var(--semantic-success);
   outline-offset: 2px;
@@ -1159,6 +1229,7 @@ onUnmounted(() => {
   .focus-deck__preview-btn,
   .focus-deck__sound-toggle,
   .focus-deck__launch-btn,
+  .focus-deck__quick-btn,
   .focus-deck__chevron {
     transition: none;
   }

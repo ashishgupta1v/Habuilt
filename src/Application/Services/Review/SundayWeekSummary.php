@@ -7,118 +7,55 @@ namespace App\Services\Review;
 use DateInterval;
 use DateTimeImmutable;
 
-/**
- * Counts a week from real check-ins.
- * An unchecked habit stays open on its scheduled day. Archived habits leave the denominator.
- * Check-in rows are not deleted here.
- */
 final class SundayWeekSummary
 {
     /**
      * @param array<int, array{habit_id?: string, completed_on?: string}> $checkIns
      * @param array<int, string|array<string, mixed>> $habitIds
-     * @return array{
-     *   title: string,
-     *   week_start: string,
-     *   week_end: string,
-     *   completed_slots: int,
-     *   open_slots: int,
-     *   missed_slots: int,
-     *   streak: int,
-     *   days: array<int, array{date: string, label: string, day: int, scheduled: int, completed: int, isToday: bool, isFuture: bool}>,
-     *   share_text: string
-     * }
      */
-    public function summarize(array $checkIns, array $habitIds, string $today): array
+    public function summarize(array $checkIns, array $habitIds, string $today, array $history, string $currentDate): array
     {
         $todayDate = new DateTimeImmutable($today);
         $weekStart = $todayDate->modify('monday this week');
-        $dates = [];
-        for ($cursor = $weekStart; $cursor <= $todayDate; $cursor = $cursor->add(new DateInterval('P1D'))) {
-            $dates[] = $cursor->format('Y-m-d');
-        }
-
-        $entries = $this->habitEntries($habitIds);
-        $active = [];
-        $paused = [];
-        foreach ($entries as $entry) {
-            if ($entry['archived']) {
-                $paused[$entry['id']] = true;
-                continue;
-            }
-            $active[$entry['id']] = $entry['definition'];
-        }
-
         $done = [];
-        $daysWithCheckIn = [];
         foreach ($checkIns as $row) {
             $date = substr((string) ($row['completed_on'] ?? ''), 0, 10);
             $habitId = trim((string) ($row['habit_id'] ?? ''));
-            if ($date === '' || $habitId === '' || isset($paused[$habitId])) {
-                continue;
-            }
-            $daysWithCheckIn[$date] = true;
-            if ($dates !== [] && $date >= $dates[0] && $date <= $today) {
-                $done[$habitId.'|'.$date] = true;
+            if ($date !== '' && $habitId !== '' && $date <= $today) {
+                $done[$date][$habitId] = true;
             }
         }
 
         $completed = 0;
+        $scheduledCompleted = 0;
+        $unknownDays = 0;
         $open = 0;
         $missed = 0;
-        if ($active === []) {
-            $completed = count($done);
-        } else {
-            foreach ($dates as $date) {
-                $dateObject = new DateTimeImmutable($date);
-                foreach ($active as $habitId => $definition) {
-                    if (!$this->scheduledOn($definition, $dateObject)) {
-                        continue;
-                    }
-                    if (isset($done[$habitId.'|'.$date])) {
-                        $completed++;
-                    } elseif ($date === $today) {
-                        $open++;
-                    } else {
-                        $missed++;
-                    }
-                }
-            }
-            foreach (array_keys($done) as $key) {
-                $habitId = explode('|', $key, 2)[0];
-                if (!isset($active[$habitId])) {
-                    $completed++;
-                }
-            }
-        }
-
         $days = [];
         for ($offset = 0; $offset < 7; $offset++) {
             $dayDate = $weekStart->add(new DateInterval('P'.$offset.'D'));
             $key = $dayDate->format('Y-m-d');
             $isToday = $key === $today;
             $isFuture = $key > $today;
-            $dayScheduled = 0;
-            $dayCompleted = 0;
-
-            if ($active === []) {
-                if (!$isFuture) {
-                    $suffix = '|'.$key;
-                    foreach (array_keys($done) as $doneKey) {
-                        if (str_ends_with($doneKey, $suffix)) {
-                            $dayCompleted++;
-                        }
-                    }
+            $definitions = $key >= $currentDate ? $habitIds : HabitScheduleHistory::onDate($history, $key);
+            $scheduled = [];
+            foreach ($this->habitEntries($definitions ?? []) as $entry) {
+                if (!$entry['archived'] && $this->scheduledOn($entry['definition'], $dayDate)) {
+                    $scheduled[$entry['id']] = true;
                 }
-            } else {
-                foreach ($active as $habitId => $definition) {
-                    if (!$this->scheduledOn($definition, $dayDate)) {
-                        continue;
-                    }
-                    $dayScheduled++;
-                    if (!$isFuture && isset($done[$habitId.'|'.$key])) {
-                        $dayCompleted++;
-                    }
+            }
+            $checkInsOnDay = $done[$key] ?? [];
+            $dayCompleted = count($checkInsOnDay);
+            $dayScheduledCompleted = count(array_intersect_key($scheduled, $checkInsOnDay));
+            if (!$isFuture) {
+                $completed += $dayCompleted;
+                $scheduledCompleted += $dayScheduledCompleted;
+                $unknownDays += (int) ($definitions === null);
+                $unkept = count($scheduled) - $dayScheduledCompleted;
+                if ($isToday) {
+                    $open += $unkept;
+                } else {
+                    $missed += $unkept;
                 }
             }
 
@@ -126,16 +63,18 @@ final class SundayWeekSummary
                 'date' => $key,
                 'label' => $dayDate->format('D'),
                 'day' => (int) $dayDate->format('j'),
-                'scheduled' => $dayScheduled,
+                'scheduled' => count($scheduled),
                 'completed' => $dayCompleted,
+                'scheduledCompleted' => $dayScheduledCompleted,
+                'scheduleKnown' => $definitions !== null,
                 'isToday' => $isToday,
                 'isFuture' => $isFuture,
             ];
         }
 
         $streak = 0;
-        $cursor = isset($daysWithCheckIn[$today]) ? $todayDate : $todayDate->sub(new DateInterval('P1D'));
-        while (isset($daysWithCheckIn[$cursor->format('Y-m-d')])) {
+        $cursor = isset($done[$today]) ? $todayDate : $todayDate->sub(new DateInterval('P1D'));
+        while (isset($done[$cursor->format('Y-m-d')])) {
             $streak++;
             $cursor = $cursor->sub(new DateInterval('P1D'));
             if ($streak > 3660) {
@@ -143,14 +82,20 @@ final class SundayWeekSummary
             }
         }
 
-        $title = $this->weekTitle($dates[0] ?? $today, $today);
+        $start = $weekStart->format('Y-m-d');
+        $title = $this->weekTitle($start, $today);
         $share = "{$title}\nCompleted: {$completed}\nOpen today: {$open}\nMissed: {$missed}\nStreak: {$streak} days";
+        if ($unknownDays > 0) {
+            $share .= "\nSchedule history unavailable for {$unknownDays} ".($unknownDays === 1 ? 'day' : 'days');
+        }
 
         return [
             'title' => $title,
-            'week_start' => $dates[0] ?? $today,
+            'week_start' => $start,
             'week_end' => $today,
             'completed_slots' => $completed,
+            'scheduled_completed_slots' => $scheduledCompleted,
+            'unknown_schedule_days' => $unknownDays,
             'open_slots' => $open,
             'missed_slots' => $missed,
             'streak' => $streak,

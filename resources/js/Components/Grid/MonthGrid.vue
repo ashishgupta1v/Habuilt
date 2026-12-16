@@ -29,12 +29,15 @@ function dayLabel(day) {
   const date = new Date(props.year, props.month - 1, day.day);
   const label = date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   if (day.isFuture) return label;
-  return label + (day.total ? ', ' + day.completed + ' of ' + day.total + ' kept' : ', no habits scheduled');
+  if (!day.scheduleKnown) return `${label}, ${day.completed} kept, schedule history unavailable`;
+  if (!day.total) return day.completed ? `${label}, ${day.completed} kept` : `${label}, no habits scheduled`;
+  const extra = day.completed - day.scheduledCompleted;
+  return `${label}, ${day.scheduledCompleted} of ${day.total} kept${extra > 0 ? `, ${extra} additional` : ''}`;
 }
 
 function dayTone(day) {
-  if (day.isFuture || !day.total || !day.completed) return 'none';
-  const ratio = day.completed / day.total;
+  if (day.isFuture || !day.total || !day.scheduledCompleted) return 'none';
+  const ratio = day.scheduledCompleted / day.total;
   if (ratio >= 0.8) return 'high';
   if (ratio >= 0.4) return 'mid';
   return 'low';
@@ -92,7 +95,9 @@ function moveDayFocus(event, day) {
         @click="emit('select-day', day.day)"
       >
         <span>{{ day.day }}</span>
-        <small v-if="day.total && !day.isFuture">{{ day.completed }}/{{ day.total }}</small>
+        <small v-if="!day.isFuture && (day.total || day.completed)">
+          {{ day.total && day.completed === day.scheduledCompleted ? `${day.scheduledCompleted}/${day.total}` : `${day.completed} kept` }}
+        </small>
       </button>
     </div>
   </section>

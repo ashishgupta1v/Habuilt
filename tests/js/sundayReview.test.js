@@ -6,6 +6,7 @@ test('sunday summary counts real check-ins and leaves future days out', () => {
   const summary = summarizeSundayReview({
     today: '2026-11-04',
     habitIds: ['a', 'b'],
+    history: [{ from: '2026-11-02', habits: ['a', 'b'] }],
     checkIns: [
       { habit_id: 'a', completed_on: '2026-11-01' },
       { habit_id: 'a', completed_on: '2026-11-02' },
@@ -35,16 +36,21 @@ test('today stays open until the next local day, for timed and anytime habits', 
   assert.equal(monday.open_slots, 2);
   assert.equal(monday.missed_slots, 0);
 
-  const tuesday = summarizeSundayReview({ today: '2026-12-08', habits, checkIns });
+  const history = [{ from: '2026-12-07', habits }];
+  const tuesday = summarizeSundayReview({ today: '2026-12-08', habits, checkIns, history });
   assert.equal(tuesday.open_slots, 3);
   assert.equal(tuesday.missed_slots, 2);
 });
 
-test('a miss counts only on a scheduled day and an archived habit leaves the week', () => {
+test('archive and schedule edits apply to future dates and preserve earlier kept and missed slots', () => {
   const summary = summarizeSundayReview({
     today: '2026-11-07',
+    history: [
+      { from: '2026-11-02', habits: [{ id: 'weekday', schedule: 'weekdays' }, { id: 'paused', schedule: 'weekdays' }] },
+      { from: '2026-11-04', habits: [{ id: 'weekday', schedule: 'weekends' }] },
+    ],
     habits: [
-      { id: 'weekday', name: 'Desk', schedule: 'weekdays' },
+      { id: 'weekday', name: 'Desk', schedule: 'weekends' },
       { id: 'paused', name: 'Old stretch', schedule: 'weekdays', archived: true },
     ],
     checkIns: [
@@ -52,9 +58,11 @@ test('a miss counts only on a scheduled day and an archived habit leaves the wee
       { habit_id: 'paused', completed_on: '2026-11-02' },
     ],
   });
-  assert.equal(summary.missed_slots, 5);
+  assert.equal(summary.missed_slots, 3);
   assert.equal(summary.open_slots, 0);
-  assert.equal(summary.completed_slots, 0);
+  assert.equal(summary.completed_slots, 2);
+  assert.equal(summary.scheduled_completed_slots, 2);
+  assert.equal(summary.days[2].scheduled, 0);
   assert.equal(summary.title, 'Week of 2-7 Nov');
   assert.equal(summary.share_text.includes('Desk'), false);
   assert.equal(summary.share_text.includes('Old stretch'), false);
@@ -71,17 +79,22 @@ test('without a schedule, missed slots are not invented', () => {
   });
   assert.equal(summary.completed_slots, 1);
   assert.equal(summary.missed_slots, 0);
+  assert.equal(summary.unknown_schedule_days, 2);
+  assert.equal(summary.days[1].scheduleKnown, false);
+  assert.equal(summary.days[1].completed, 1);
   assert.equal(summary.streak, 1);
   assert.equal(summary.days.length, 7);
 });
 
 test('sunday summary builds seven Mon-Sun day buckets with future flags', () => {
+  const habits = [
+    { id: 'a', name: 'Walk', schedule: 'daily' },
+    { id: 'b', name: 'Read', schedule: 'weekdays' },
+  ];
   const summary = summarizeSundayReview({
     today: '2026-11-04',
-    habits: [
-      { id: 'a', name: 'Walk', schedule: 'daily' },
-      { id: 'b', name: 'Read', schedule: 'weekdays' },
-    ],
+    habits,
+    history: [{ from: '2026-11-02', habits }],
     checkIns: [
       { habit_id: 'a', completed_on: '2026-11-02' },
       { habit_id: 'b', completed_on: '2026-11-02' },
@@ -96,6 +109,8 @@ test('sunday summary builds seven Mon-Sun day buckets with future flags', () => 
     day: 2,
     scheduled: 2,
     completed: 2,
+    scheduledCompleted: 2,
+    scheduleKnown: true,
     isToday: false,
     isFuture: false,
   });
@@ -105,6 +120,8 @@ test('sunday summary builds seven Mon-Sun day buckets with future flags', () => 
     day: 4,
     scheduled: 2,
     completed: 1,
+    scheduledCompleted: 1,
+    scheduleKnown: true,
     isToday: true,
     isFuture: false,
   });
@@ -114,6 +131,8 @@ test('sunday summary builds seven Mon-Sun day buckets with future flags', () => 
     day: 7,
     scheduled: 1,
     completed: 0,
+    scheduledCompleted: 0,
+    scheduleKnown: true,
     isToday: false,
     isFuture: true,
   });

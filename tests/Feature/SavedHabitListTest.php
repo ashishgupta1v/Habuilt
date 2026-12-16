@@ -33,6 +33,7 @@ final class SavedHabitListTest extends TestCase
             time_zone TEXT,
             progressive_settings TEXT DEFAULT "{}",
             custom_habits TEXT DEFAULT "[]",
+            habit_schedule_history TEXT,
             rewards TEXT DEFAULT "[]",
             reward_ledger TEXT DEFAULT "[]",
             weekly_reviews TEXT DEFAULT "{}",

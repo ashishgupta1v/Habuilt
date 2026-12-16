@@ -2,9 +2,12 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from gzip import compress
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from json import loads
 from pathlib import Path
+from re import compile as pattern
+from sys import exc_info
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -29,11 +32,20 @@ class SilentHandler(SimpleHTTPRequestHandler):
         pass
 
 
-def account_context(browser, width, height, habits, rows=()):
+class FixtureServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # Closing a browser context can cancel in-flight asset reads.
+        if not isinstance(exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
+def account_context(browser, width, height, habits, rows=(), *, schedule_history=None, first_run=False):
     context = browser.new_context(viewport={"width": width, "height": height},
                                   timezone_id="Asia/Kolkata", service_workers="block", reduced_motion="reduce")
-    settings = {"custom_habits": list(habits), "weekly_reviews": {"listSaved": True}, "updated_at": "2026-12-06"}
-    ledger = {row["habit_id"]: row for row in rows}
+    history = [{"from": "2026-12-07", "habits": list(habits)}] if schedule_history is None else schedule_history
+    settings = {"custom_habits": list(habits), "weekly_reviews": {} if first_run else {"listSaved": True},
+                "updated_at": "2026-12-06", "habit_schedule_history": history}
+    ledger = {(row["habit_id"], row["day"]): row for row in rows}
     modes = {"network_down": False, "reject": set(), "post": [], "delete": [], "hold_settings": False}
     modes["coach_events"] = []
     coach = {"available": True, "enabled": False}
@@ -43,6 +55,7 @@ def account_context(browser, width, height, habits, rows=()):
         route.fulfill(json={"success": True, "updated_at": settings["updated_at"]})
 
     modes["save_settings"] = save_settings
+    modes["settings"] = settings
 
     def route_request(route):
         url = urlsplit(route.request.url)
@@ -79,7 +92,8 @@ def account_context(browser, width, height, habits, rows=()):
         if path == "/api/habits/check-ins":
             method = route.request.method
             if method == "GET":
-                route.fulfill(json=list(ledger.values()))
+                month = parse_qs(url.query).get("month_key", [None])[0]
+                route.fulfill(json=[row for row in ledger.values() if not month or row["month_key"] == month])
                 return
             data = route.request.post_data_json
             assert data["user_id"] == USER["id"] and data["day"] == DAY and data["month_key"] == MONTH
@@ -91,20 +105,30 @@ def account_context(browser, width, height, habits, rows=()):
                 if habit_id in modes["reject"] or not any(str(habit["id"]) == habit_id for habit in settings["custom_habits"]):
                     route.fulfill(status=422, json={"error": "Unknown habit"})
                     return
-                ledger[habit_id] = {"habit_id": habit_id, "month_key": MONTH, "day": DAY, "points": 3}
+                ledger[habit_id, DAY] = {"habit_id": habit_id, "month_key": MONTH, "day": DAY, "points": 3}
                 route.fulfill(json={"success": True, "points": 3})
             elif method == "DELETE":
                 modes["delete"].append(habit_id)
-                ledger.pop(habit_id, None)
+                ledger.pop((habit_id, DAY), None)
                 route.fulfill(json={"success": True})
             return
         if path == "/api/partner-connections":
             route.fulfill(json=[])
             return
+        if path == "/api/rewards" and route.request.method == "GET" and modes.get("rewards_payload") is not None:
+            route.fulfill(json=modes["rewards_payload"])
+            return
+        if path == "/api/user-biomarkers" and route.request.method == "GET" and modes.get("observation_rows") is not None:
+            route.fulfill(json=modes["observation_rows"])
+            return
+        if path == "/api/account-export" and modes.get("account_export") is not None:
+            route.fulfill(json=modes["account_export"])
+            return
         route.fulfill(json={"success": True})
 
     context.route("**/*", route_request)
-    context.add_init_script("localStorage.setItem('habuilt_onboarding_completed_beta-fixture', 'true')")
+    if not first_run:
+        context.add_init_script(f"localStorage.setItem('habuilt_onboarding_completed_{USER['id']}', 'true')")
     page = context.new_page()
     page.set_default_timeout(18000)
     page.set_default_navigation_timeout(45000)
@@ -189,6 +213,28 @@ def check_public_startup(browser, url):
     print("PASS homepage Android APK direct download link and install modal QR flow", flush=True)
 
 
+def check_public_copy(browser, url):
+    for width in (390, 800, 1440):
+        context = browser.new_context(viewport={"width": width, "height": 900}, service_workers="block", reduced_motion="reduce")
+        context.route("**/*", route_public)
+        page = context.new_page()
+        page.goto(url, wait_until="domcontentloaded")
+        expect(page.get_by_role("heading", name="From daily habits to weekly progress")).to_be_visible()
+        details = page.get_by_role("region", name="Privacy, offline use, and access")
+        expect(details.get_by_role("heading", name="Check in offline")).to_be_visible()
+        expect(details.get_by_text("A connected partner sees Kept or Not yet for your current local day.", exact=False)).to_be_visible()
+        expect(details.get_by_text("Export your account as JSON from Settings, or download saved observations as CSV from Insights.")).to_be_visible()
+        assert not pattern(r"\b(?:ledger|reconciliation|PWA|APK)\b").search(page.get_by_role("main").inner_text())
+        install = details.get_by_role("button", name="Install on Android", exact=True)
+        install.press("Enter")
+        dialog = page.get_by_role("dialog", name="Install Habuilt")
+        expect(dialog.get_by_role("link", name="Download APK")).to_have_attribute("download", "Habuilt.apk")
+        dialog.get_by_role("button", name="Close modal").click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px homepage copy, local-day privacy explanation, and Android install path", flush=True)
+
+
 def check_signup_entry(browser, url):
     for width in (390, 800, 1440):
         context = browser.new_context(viewport={"width": width, "height": 900}, service_workers="block", reduced_motion="reduce")
@@ -261,9 +307,27 @@ def check_preview_tabs(browser, url):
         tabs.get_by_role("tab", name="Rewards", exact=True).click()
         expect(rewards_panel.get_by_text("1 pts ready")).to_be_visible()
         expect(rewards_panel.get_by_role("button", name="Claimed")).to_have_count(0)
+        expect(rewards_panel.get_by_role("status")).to_contain_text("A sample claim was undone")
+
+        tabs.get_by_role("tab", name="Today", exact=True).click()
+        sample = page.get_by_role("group", name="Interactive sample habits")
+        for name in ("Walk outside", "Deep focus sprint", "Read a few pages"):
+            sample.get_by_role("button", name=name).click()
+        tabs.get_by_role("tab", name="Rewards", exact=True).click()
+        reading = rewards_panel.get_by_role("group", name="Thirty minutes unhurried reading")
+        espresso = rewards_panel.get_by_role("group", name="Afternoon espresso outside")
+        reading.get_by_role("button", name="Claim", exact=True).click()
+        espresso.get_by_role("button", name="Claim", exact=True).click()
+        expect(rewards_panel.get_by_text("2 pts ready")).to_be_visible()
+        tabs.get_by_role("tab", name="Today", exact=True).click()
+        sample.get_by_role("button", name="Deep focus sprint").click()
+        tabs.get_by_role("tab", name="Rewards", exact=True).click()
+        expect(reading.get_by_role("button", name="Claimed")).to_be_visible()
+        expect(espresso.get_by_role("button", name="Claim", exact=True)).to_be_disabled()
+        expect(rewards_panel.get_by_text("3 pts ready")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         context.close()
-        print(f"PASS {width}px preview tab navigation, panel associations, and focus return", flush=True)
+        print(f"PASS {width}px preview tabs, focus, and funded reward claims after undo", flush=True)
 
 
 def check_review_open_slots(browser, url):
@@ -310,6 +374,39 @@ def check_review_open_slots(browser, url):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         context.close()
         print(f"PASS {width}px Review keeps today open, rolls it over at midnight, and renders the server summary", flush=True)
+
+
+def check_historical_schedule(browser, url):
+    for width in (390, 800, 1440):
+        active = [{"id": "desk", "name": "Clear desk", "scheduleType": "weekends"}]
+        history = [
+            {"from": "2026-12-08", "habits": [{"id": "desk"}, {"id": "archived"}]},
+            {"from": "2026-12-09", "habits": active},
+        ]
+        rows = [{"habit_id": "archived", "month_key": MONTH, "day": day, "points": 3} for day in (7, 8)]
+        context, page, _ = account_context(browser, width, 900, active, rows, schedule_history=history)
+        page.clock.set_fixed_time(FIXED_TIME + timedelta(days=2))
+        page.goto(url, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Review", exact=True).press("Enter")
+        week = page.locator("#weekly-review .week-summary")
+        expect(week.get_by_text("Kept", exact=True).locator("..").locator("dd")).to_have_text("2")
+        expect(week.get_by_text("Missed", exact=True).locator("..").locator("dd")).to_have_text("1")
+        expect(week.get_by_role("button", name="Mon 7: 1 kept, schedule history unavailable")).to_be_visible()
+        expect(week.get_by_role("button", name="Tue 8: 1 of 2 kept")).to_be_visible()
+        expect(week.get_by_role("button", name="Wed 9: 0 kept")).to_be_visible()
+        nav.get_by_role("button", name="Habits", exact=True).press("Enter")
+        page.get_by_role("button", name="Calendar", exact=True).click()
+        calendar = page.get_by_role("region", name="Habit calendar")
+        expect(calendar.get_by_role("button", name=pattern(r"\b8\b.*1 of 2 kept"))).to_be_visible()
+        page.get_by_role("button", name="Account", exact=True).click()
+        page.get_by_role("dialog", name="Account", exact=True).get_by_role("button", name="Insights").click()
+        insights = page.locator("#analytics")
+        expect(insights.get_by_role("button", name="Tue, 8 Dec: 1 of 2 habits kept")).to_be_visible()
+        expect(insights.get_by_text("Kept rate", exact=True).locator("..").locator("dd")).to_have_text("50%")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Review, Calendar and Insights retain historical check-ins and schedules", flush=True)
 
 
 def check_today_checklist_structure(browser, url):
@@ -385,6 +482,257 @@ def check_habits_badge_contrast(browser, url):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         context.close()
         print(f"PASS {width}px Today Up next ({today_contrast:.2f}:1) and Habits next ({contrast:.2f}:1) contrast", flush=True)
+
+
+def check_point_targets(browser, url):
+    for width in (390, 800, 1440):
+        rows = [{"habit_id": habit["id"], "month_key": MONTH, "day": DAY, "points": habit["points"]} for habit in HABITS]
+        context, page, _ = account_context(browser, width, 900, HABITS, rows)
+        page.goto(url, wait_until="domcontentloaded")
+        expect(today(page).get_by_role("status")).to_have_text("6 of 6 kept")
+        targets = today(page).get_by_role("group", name="Daily point targets")
+        for label in ("Light", "Solid", "Full"):
+            expect(targets.get_by_text(pattern(rf"{label}.*\d+ pts?"))).to_be_visible()
+        page.get_by_role("navigation", name="Habuilt", exact=True).get_by_role("button", name="Review").press("Enter")
+        expect(page.get_by_text("Streak counts consecutive days with at least one kept habit.")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px primary kept count, point targets, and streak explanation", flush=True)
+
+
+def check_daily_filters(browser, url):
+    for width in (390, 800, 1440):
+        context, page, _ = account_context(browser, width, 900, [
+            *HABITS, {"id": "journal", "name": "Write in the journal", "timeSlot": "anytime", "points": 1},
+        ])
+        page.clock.set_fixed_time(FIXED_TIME + timedelta(days=5))
+        page.goto(url, wait_until="domcontentloaded")
+        today_filters = today(page).get_by_role("group", name="Filter remaining by time of day")
+        today_filters.get_by_role("button", name=pattern(r"^Midday")).click()
+        expect(today(page).get_by_role("button", name="Walk outside", exact=False)).to_be_visible()
+        expect(today(page).get_by_role("button", name="Write in the journal", exact=False)).to_have_count(0)
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Habits", exact=True).press("Enter")
+        habit_filters = page.get_by_role("group", name="Filter by time of day", exact=True)
+        for label in ("All", "Morning", "Midday", "Evening", "Anytime"):
+            pill = habit_filters.get_by_role("button", name=pattern(f"^{label}"))
+            expect(pill).to_be_visible()
+            box = pill.bounding_box()
+            assert box and box["x"] >= 0 and box["x"] + box["width"] <= width, f"{label} clips at {width}px"
+        habit_filters.get_by_role("button", name=pattern(r"^Midday")).click()
+        expect(page.locator("#habits").get_by_text("Walk outside", exact=True)).to_be_visible()
+        expect(page.locator("#habits").get_by_text("Write in the journal", exact=True)).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Today and Habits use the same phase filters on weekends", flush=True)
+
+
+def check_first_habit(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, [], first_run=True)
+        modes["hold_settings"] = True
+        page.goto(url, wait_until="domcontentloaded")
+        expect(page.get_by_role("heading", name="Start with one habit")).to_be_focused()
+        name = page.get_by_role("textbox", name="Habit name")
+        save = page.get_by_role("button", name="Save and open Today")
+        expect(save).to_be_disabled()
+        name.fill("Write one line")
+        name.press("Enter")
+        expect(page.get_by_role("button", name="Saving…")).to_be_disabled()
+        expect(today(page)).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        for _ in range(50):
+            if "held_settings" in modes:
+                break
+            page.wait_for_timeout(100)
+        modes.pop("held_settings").fulfill(status=503, json={"error": "Temporary failure"})
+        expect(page.get_by_role("alert")).to_contain_text("Couldn’t save your starting list")
+        expect(name).to_have_value("Write one line")
+        modes["hold_settings"] = False
+        save.click()
+        habit = today(page).get_by_role("button", name="Write one line", exact=False)
+        expect(habit).to_be_visible()
+        assert [definition["name"] for definition in modes["settings"]["custom_habits"]] == ["Write one line"]
+        habit.press("Enter")
+        expect(today(page).get_by_role("status")).to_have_text("1 of 1 kept")
+        assert len(modes["post"]) == 1
+        context.close()
+
+        context, page, modes = account_context(browser, width, 900, [], first_run=True)
+        page.goto(url, wait_until="domcontentloaded")
+        page.get_by_role("button", name="Start with an empty list").click()
+        expect(today(page).get_by_role("button", name="Add a habit", exact=True)).to_be_visible()
+        assert modes["settings"]["weekly_reviews"]["listSaved"] is True
+        assert modes["settings"]["custom_habits"] == []
+        context.close()
+        print(f"PASS {width}px one habit, save failure and retry, first check-in, and empty setup", flush=True)
+
+
+def open_account_view(page, name):
+    page.get_by_role("button", name="Account", exact=True).click()
+    page.get_by_role("dialog", name="Account", exact=True).get_by_role("button", name=name, exact=True).click()
+
+
+def check_focus_flow(browser, url):
+    for width in (390, 800, 1440):
+        context, page, _ = account_context(browser, width, 900, HABITS)
+        page.goto(url, wait_until="domcontentloaded")
+        open_account_view(page, "Focus")
+        focus = page.get_by_role("region", name="Focus session timer")
+        start = focus.get_by_role("button", name="Start 25-minute focus")
+        options = focus.locator("details").filter(has_text="Durations, soundscape & habit")
+        expect(start).to_be_visible()
+        expect(options).not_to_have_attribute("open", "")
+        assert start.bounding_box()["y"] < options.bounding_box()["y"]
+        focus.get_by_role("button", name="50m Deep block").press("Enter")
+        expect(options).to_contain_text("50m, Silent")
+        options.locator("summary").press("Enter")
+        expect(options.get_by_role("group", name="Focus session duration")).to_be_visible()
+        expect(options.get_by_role("group", name="Background soundscape")).to_be_visible()
+        focus.get_by_role("button", name="Start 50-minute focus").press("Enter")
+        focus.get_by_role("button", name="Pause", exact=True).press("Enter")
+        focus.get_by_role("button", name="Resume Session").press("Enter")
+        focus.get_by_role("button", name="End Early").press("Enter")
+        expect(focus.get_by_role("button", name="Start 50-minute focus")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Focus starts above options and can pause, resume, and end", flush=True)
+
+
+def check_review_reflection(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, HABITS)
+        context.add_init_script("""
+            Object.defineProperty(navigator, 'clipboard', {
+                value: { writeText: async (text) => { window.copiedSummary = text; } }
+            });
+        """)
+        page.goto(url, wait_until="domcontentloaded")
+        page.get_by_role("navigation", name="Habuilt", exact=True).get_by_role("button", name="Review").press("Enter")
+        review = page.locator("#weekly-review")
+        primary = review.get_by_label("What will you try next week?")
+        additional = review.locator("details").filter(has_text="More reflection notes")
+        expect(primary).to_be_visible()
+        expect(additional).not_to_have_attribute("open", "")
+        assert primary.bounding_box()["y"] < additional.bounding_box()["y"]
+        primary.fill("Keep the next step small")
+        additional.locator("summary").press("Enter")
+        review.get_by_label("What went well?").fill("This thought is private")
+        expect(additional).to_contain_text("1/3 noted")
+        review.get_by_role("button", name="Save review").click()
+        expect(review.get_by_text("Notes saved to your account.", exact=True)).to_be_visible()
+        saved = modes["settings"]["weekly_reviews"]["reflections"]
+        assert saved["nextWeekFocus"] == "Keep the next step small"
+        assert saved["wins"] == "This thought is private"
+        review.get_by_role("button", name="Copy summary").click()
+        page.wait_for_function("window.copiedSummary?.includes('Open today:')")
+        assert not page.evaluate("/Keep the next step small|This thought is private/.test(window.copiedSummary)")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px next-week reflection, optional notes, confirmed save, and private summary boundary", flush=True)
+
+
+def check_insights_flow(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, HABITS, [
+            {"habit_id": "water", "month_key": MONTH, "day": DAY, "points": 1},
+        ])
+        modes["observation_rows"] = [{"log_date": "2026-12-07", "hydration_ml": 500, "notes": "Private detail"}]
+        page.goto(url, wait_until="domcontentloaded")
+        open_account_view(page, "Insights")
+        insights = page.locator("#analytics")
+        period = insights.get_by_role("group", name="Insights month")
+        expect(period).to_contain_text("December 2026")
+        observations = insights.locator("details").filter(has_text="Saved observations")
+        expect(observations).to_contain_text("1 entry")
+        expect(observations).not_to_have_attribute("open", "")
+        expect(insights.get_by_text("Private detail", exact=True)).not_to_be_visible()
+        period.get_by_role("button", name="Previous insights month").press("Enter")
+        expect(period).to_contain_text("November 2026")
+        period.get_by_role("button", name="Next insights month").press("Enter")
+        expect(period).to_contain_text("December 2026")
+        expect(period.get_by_role("button", name="Next insights month")).to_be_disabled()
+        insights.get_by_role("button", name=pattern(r"^Mon, 7 Dec: 1 of 6 habits kept")).press("Enter")
+        insights.get_by_role("button", name="Open day", exact=True).click()
+        expect(page.locator("#habits")).to_be_visible()
+        open_account_view(page, "Insights")
+        insights.get_by_role("button", name="Open Review", exact=True).click()
+        expect(page.locator("#weekly-review")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Insights month navigation, day and Review links, and collapsed observations", flush=True)
+
+
+def check_export_formats(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, HABITS)
+        modes["observation_rows"] = [{"log_date": "2026-12-07", "hydration_ml": 500, "notes": "After lunch"}]
+        modes["account_export"] = {"user_id": USER["id"], "data": {
+            "habit_check_ins": [{"habit_id": "water"}],
+            "user_biomarkers": modes["observation_rows"],
+        }}
+        page.goto(url, wait_until="domcontentloaded")
+        with page.expect_download() as account_download:
+            open_account_view(page, "Export account (JSON)")
+        account = account_download.value
+        assert account.suggested_filename.endswith(".json")
+        assert loads(account.path().read_text(encoding="utf-8")) == modes["account_export"]
+
+        open_account_view(page, "Settings")
+        settings = page.get_by_role("dialog", name="Settings", exact=True)
+        settings.get_by_role("button", name="Account", exact=True).click()
+        account_export = settings.get_by_role("button", name="Export account (JSON)", exact=True)
+        with page.expect_download() as settings_download:
+            account_export.press("Enter")
+        exported = settings_download.value
+        assert exported.suggested_filename.endswith(".json")
+        assert loads(exported.path().read_text(encoding="utf-8")) == modes["account_export"]
+        page.keyboard.press("Escape")
+
+        open_account_view(page, "Insights")
+        details = page.locator("#analytics details").filter(has_text="Saved observations")
+        details.locator("summary").press("Enter")
+        with page.expect_download() as observation_download:
+            details.get_by_role("button", name="Export observations (CSV)").click()
+        csv = observation_download.value
+        assert csv.suggested_filename.endswith(".csv")
+        header, entry = csv.path().read_text(encoding="utf-8").splitlines()
+        assert header == "log_date,stiffness_minutes,energy_level,hydration_ml,sleep_hours,notes"
+        assert '"2026-12-07"' in entry and '"500"' in entry and '"After lunch"' in entry
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px account JSON and observation-only CSV downloads and labels", flush=True)
+
+
+def check_account_rewards(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, HABITS, [
+            {"habit_id": "water", "month_key": MONTH, "day": DAY, "points": 2},
+            {"habit_id": "tidy", "month_key": MONTH, "day": DAY, "points": 3},
+        ])
+        modes["rewards_payload"] = {
+            "balance": 5,
+            "rewards": [{"id": "tea", "name": "Loose leaf tea", "cost_points": 2}],
+            "redemptions": [],
+        }
+        page.goto(url, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Rewards", exact=True).press("Enter")
+        rewards = page.locator("#rewards")
+        expect(rewards.get_by_text("3 pts left after redeeming")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+
+        context, page, modes = account_context(browser, width, 900, HABITS)
+        modes["rewards_payload"] = {"balance": 0, "rewards": [], "redemptions": []}
+        page.goto(url, wait_until="domcontentloaded")
+        page.get_by_role("navigation", name="Habuilt", exact=True).get_by_role("button", name="Rewards").press("Enter")
+        rewards = page.locator("#rewards")
+        rewards.get_by_role("button", name="Add a reward", exact=True).click()
+        expect(rewards.get_by_role("heading", name="Edit rewards")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px account Rewards remaining balance and empty-catalog action", flush=True)
 
 
 def check_reminder_delivery(browser, url):
@@ -485,7 +833,7 @@ def check_coach_sharing(browser, url):
 
 
 def check():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
+    server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/"
     print("Local preview serving the built app", flush=True)
@@ -494,6 +842,7 @@ def check():
             print("Launching browser", flush=True)
             browser = playwright.chromium.launch(headless=True)
             check_public_startup(browser, url)
+            check_public_copy(browser, url)
             check_signup_entry(browser, url)
             check_preview_tabs(browser, url)
             context, page, modes = account_context(browser, 390, 844, HABITS, [
@@ -589,8 +938,17 @@ def check():
             print("PASS planned rest day and navigation to Habits", flush=True)
             context.close()
             check_review_open_slots(browser, url)
+            check_historical_schedule(browser, url)
             check_today_checklist_structure(browser, url)
             check_habits_badge_contrast(browser, url)
+            check_point_targets(browser, url)
+            check_daily_filters(browser, url)
+            check_first_habit(browser, url)
+            check_focus_flow(browser, url)
+            check_review_reflection(browser, url)
+            check_insights_flow(browser, url)
+            check_export_formats(browser, url)
+            check_account_rewards(browser, url)
             check_reminder_delivery(browser, url)
             check_coach_sharing(browser, url)
             browser.close()

@@ -283,9 +283,9 @@ test('Phase 4 onboarding and modals use Warm Multi-Accent Calm tokens cleanly', 
   assert.match(wizard, /calm-wizard__cat-chip/);
   assert.match(wizard, /calm-wizard__pill--cat/);
   assert.doesNotMatch(wizard, /calm-wizard__arch-card|calm-wizard__summary-card/);
-  assert.match(onboarding, /onb-tone--work/);
-  assert.match(onboarding, /onb-time--morning/);
-  assert.match(onboarding, /onb-launch__chips/);
+  assert.match(onboarding, /var\(--surface-card\)/);
+  assert.match(onboarding, /onboarding-habit-name/);
+  assert.match(onboarding, /Save and open Today/);
   assert.match(habitModal, /habit-cat-chips/);
   assert.match(habitModal, /habit-modal__cat-pill/);
   assert.match(habitModal, /habit-points-badge/);
@@ -323,4 +323,64 @@ test('Phase 5 landing, install modal, and privacy banner use Warm Multi-Accent C
   assert.match(installModal, /app-hub-tab__icon/);
   assert.match(installModal, /app-hub-status/);
   assert.doesNotMatch(installModal, /apk-qr-card|app-steps-card|windows-notif-card/);
+});
+
+test('Phase 2 unifies slot labels, promotes primary CTAs, and aligns copy across surfaces', () => {
+  const habitsState = readFileSync(new URL('../../resources/js/Composables/useHabitsState.js', import.meta.url), 'utf8');
+  const dynamicProtocols = readFileSync(new URL('../../resources/js/Composables/useDynamicProtocols.js', import.meta.url), 'utf8');
+  const todayChecklist = readFileSync(new URL('../../resources/js/Components/Checklist/TodayChecklist.vue', import.meta.url), 'utf8');
+  const todayPlan = readFileSync(new URL('../../resources/js/Components/Checklist/TodayPlan.vue', import.meta.url), 'utf8');
+  const focus = readFileSync(new URL('../../resources/js/Components/Focus/DeepWorkStation.vue', import.meta.url), 'utf8');
+  const review = readFileSync(new URL('../../resources/js/Components/Review/SundayReview.vue', import.meta.url), 'utf8');
+  const rewards = readFileSync(new URL('../../resources/js/Components/Rewards/RewardShop.vue', import.meta.url), 'utf8');
+  const installModal = readFileSync(new URL('../../resources/js/Components/Modals/AppInstallModal.vue', import.meta.url), 'utf8');
+  const householdDay = readFileSync(new URL('../../resources/js/Components/Household/HouseholdDayCard.vue', import.meta.url), 'utf8');
+  const insights = readFileSync(new URL('../../resources/js/Components/Analytics/PerformanceAnalytics.vue', import.meta.url), 'utf8');
+  const settingsModal = readFileSync(new URL('../../resources/js/Components/Modals/ProtocolSettingsModal.vue', import.meta.url), 'utf8');
+  const dashboard = readFileSync(new URL('../../resources/js/Pages/Dashboard.vue', import.meta.url), 'utf8');
+  const tokens = readFileSync(new URL('../../resources/css/design-system/tokens.css', import.meta.url), 'utf8');
+
+  for (const src of [habitsState, dynamicProtocols]) {
+    assert.match(src, /label:\s*'Morning'/);
+    assert.match(src, /label:\s*'Midday'/);
+    assert.match(src, /label:\s*'Evening'/);
+    assert.match(src, /label:\s*'Anytime'/);
+    assert.match(src, /label:\s*'Weekly'/);
+    assert.doesNotMatch(src, /Morning Routine|Deep Work & Ops|Evening & Family|Health & Mindset/);
+  }
+  assert.doesNotMatch(dashboard, /Weekend Focus & Family/);
+
+  assert.match(todayChecklist, /\.mobile-daily \.time-filter-bar[\s\S]*flex-wrap:\s*wrap;/);
+  assert.match(todayPlan, /today-plan__tiers-label/);
+  assert.match(todayPlan, /Point targets/);
+
+  const startIdx = focus.indexOf('id="focus-btn-start"');
+  const optionsIdx = focus.indexOf('<details class="focus-deck__options">');
+  assert.ok(startIdx > -1 && optionsIdx > -1 && startIdx < optionsIdx, 'Focus start CTA sits above details options');
+  assert.match(focus, /focus-deck__quick-row/);
+  assert.match(focus, /activeSoundscape\.name/);
+
+  assert.match(review, /week-summary__hint/);
+  const nextWeekIdx = review.indexOf('weeklyReview.reflections.nextWeekFocus');
+  const extraNotesIdx = review.indexOf('class="week-checklist-disclosure week-notes-disclosure"');
+  assert.ok(nextWeekIdx > -1 && extraNotesIdx > -1 && nextWeekIdx < extraNotesIdx, 'Next-week prompt sits above extra notes disclosure');
+  assert.match(review, /extraNotesCount/);
+
+  assert.match(rewards, /reward-shop__empty-card/);
+  assert.match(rewards, /Add a reward/);
+  assert.match(rewards, /reward-catalog-balance/);
+  assert.match(rewards, /left after redeeming/);
+
+  assert.match(dashboard, /Export account \(JSON\)/);
+  assert.match(settingsModal, /Export account \(JSON\)/);
+  assert.doesNotMatch(settingsModal, /Download JSON export/);
+  assert.match(installModal, /APP_CONFIG/);
+  assert.match(installModal, /v\{\{ APP_CONFIG\.version \}\}/);
+  assert.match(householdDay, /localDayLabel/);
+  assert.match(insights, /'open-habits'/);
+  assert.match(insights, /'open-review'/);
+  assert.match(insights, /Open Habits/);
+  assert.match(insights, /Open Review/);
+  assert.match(insights, /Export observations \(CSV\)/);
+  assert.match(tokens, /--calm-cookie-stack:\s*88px;/);
 });

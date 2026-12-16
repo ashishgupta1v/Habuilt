@@ -49,6 +49,7 @@ final class HouseholdSundayRewardTest extends TestCase
             time_zone TEXT,
             progressive_settings TEXT DEFAULT "{}",
             custom_habits TEXT DEFAULT "[]",
+            habit_schedule_history TEXT,
             rewards TEXT DEFAULT "[]",
             reward_ledger TEXT DEFAULT "[]",
             weekly_reviews TEXT DEFAULT "{}",
@@ -234,6 +235,7 @@ final class HouseholdSundayRewardTest extends TestCase
 
     public function test_sunday_review_uses_the_callers_check_ins(): void
     {
+        $this->travelTo(Carbon::parse('2026-11-04T12:00:00Z'));
         DB::table('user_settings')->insert([
             'user_id' => 'usr_alice',
             'custom_habits' => json_encode([
@@ -241,6 +243,7 @@ final class HouseholdSundayRewardTest extends TestCase
                 ['id' => 'b', 'name' => 'Evening check'],
             ]),
             'weekly_reviews' => json_encode(['listSaved' => true]),
+            'habit_schedule_history' => json_encode([['from' => '2026-11-02', 'habits' => [['id' => 'a'], ['id' => 'b']]]]),
             'created_at' => $this->today,
             'updated_at' => $this->today,
         ]);
@@ -297,6 +300,38 @@ final class HouseholdSundayRewardTest extends TestCase
             ->assertJsonPath('streak', 4)
             ->assertJsonPath('title', 'Week of 2-4 Nov')
             ->assertJsonPath('share_text', "Week of 2-4 Nov\nCompleted: 3\nOpen today: 1\nMissed: 2\nStreak: 4 days");
+    }
+
+    public function test_successful_local_day_edits_preserve_prior_schedule_and_ledger_points(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-07T03:45:00Z'));
+        $this->withHeader('Authorization', 'Bearer '.$this->createMockJwt('usr_alice'));
+        $this->postJson('/api/user-settings/time-zone', ['time_zone' => 'Asia/Kolkata'])->assertOk();
+        $habits = [
+            ['id' => 'walk', 'name' => 'Walk outside', 'points' => 3, 'scheduleType' => 'daily'],
+            ['id' => 'desk', 'name' => 'Clear desk', 'points' => 1, 'scheduleType' => 'weekdays'],
+        ];
+        $version = $this->postJson('/api/user-settings', ['custom_habits' => $habits, 'weekly_reviews' => ['listSaved' => true]])
+            ->assertOk()->assertJsonPath('habit_schedule_history.0.from', '2026-12-07')->json('updated_at');
+        DB::table('habit_check_ins')->insert([
+            'id' => 'walk-kept', 'user_id' => 'usr_alice', 'habit_id' => 'walk', 'habit_name' => 'Walk outside',
+            'day' => 7, 'month_key' => '2026-12', 'completed_on' => '2026-12-07', 'points' => 3,
+        ]);
+
+        $this->travelTo(Carbon::parse('2026-12-07T19:15:00Z'));
+        $habits[0]['archived'] = true;
+        $habits[0]['points'] = 10;
+        $habits[1]['scheduleType'] = 'weekends';
+        $this->postJson('/api/user-settings', ['expected_updated_at' => $version, 'custom_habits' => $habits])
+            ->assertOk()->assertJsonPath('habit_schedule_history.1.from', '2026-12-08');
+        $this->postJson('/api/user-settings', ['expected_updated_at' => $version, 'custom_habits' => $habits])
+            ->assertConflict();
+        $this->getJson('/api/user-settings')->assertOk()->assertJsonCount(2, 'habit_schedule_history');
+        $this->getJson('/api/sunday-review?date=2026-12-08')->assertOk()
+            ->assertJsonPath('completed_slots', 1)->assertJsonPath('scheduled_completed_slots', 1)
+            ->assertJsonPath('missed_slots', 1)->assertJsonPath('open_slots', 0)
+            ->assertJsonPath('days.0.scheduled', 2)->assertJsonPath('days.1.scheduled', 0);
+        $this->assertSame(3, (int) DB::table('habit_check_ins')->where('id', 'walk-kept')->value('points'));
     }
 
     public function test_reward_overspend_returns_422_and_balance_ignores_client_input(): void

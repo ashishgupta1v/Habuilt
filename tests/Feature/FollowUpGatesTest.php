@@ -33,6 +33,7 @@ final class FollowUpGatesTest extends TestCase
             user_id TEXT PRIMARY KEY,
             progressive_settings TEXT DEFAULT "{}",
             custom_habits TEXT DEFAULT "[]",
+            habit_schedule_history TEXT,
             rewards TEXT DEFAULT "[]",
             reward_ledger TEXT DEFAULT "[]",
             weekly_reviews TEXT DEFAULT "{}",
@@ -454,7 +455,7 @@ final class FollowUpGatesTest extends TestCase
         $this->assertDatabaseCount('habit_check_ins', 1);
     }
 
-    public function test_sunday_review_uses_the_saved_list_schedule_and_skips_archive(): void
+    public function test_sunday_review_keeps_archived_check_ins_without_adding_open_slots(): void
     {
         DB::statement('CREATE TABLE IF NOT EXISTS user_protocols (
             id TEXT PRIMARY KEY,
@@ -472,6 +473,7 @@ final class FollowUpGatesTest extends TestCase
                 ['id' => 'paused', 'name' => 'Old stretch', 'schedule' => 'weekdays', 'archived' => true],
             ]),
             'weekly_reviews' => json_encode(['listSaved' => true, 'reflections' => ['wins' => 'personal note']]),
+            'habit_schedule_history' => json_encode([['from' => '2026-11-02', 'habits' => [['id' => 'weekday', 'schedule' => 'weekdays']]]]),
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -501,7 +503,8 @@ final class FollowUpGatesTest extends TestCase
             ->getJson('/api/sunday-review?date=2026-11-07');
         $review->assertOk()
             ->assertJsonPath('missed_slots', 5)
-            ->assertJsonPath('completed_slots', 0)
+            ->assertJsonPath('completed_slots', 1)
+            ->assertJsonPath('scheduled_completed_slots', 0)
             ->assertJsonPath('title', 'Week of 2-7 Nov');
         $this->assertStringNotContainsString('Desk', $review->getContent());
         $this->assertStringNotContainsString('Old stretch', $review->getContent());

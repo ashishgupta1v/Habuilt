@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import {
   Calendar,
   Flame,
@@ -28,6 +28,8 @@ const props = defineProps({
 const emit = defineEmits([
   'update:hoveredHeatmapDay',
   'select-heatmap-day',
+  'open-habits',
+  'open-review',
   'toast',
 ]);
 
@@ -38,6 +40,11 @@ const savedBiomarkers = ref([]);
 const biomarkerLoadError = ref(false);
 const selectedDay = ref(null);
 
+watch(() => props.monthScope, () => {
+  selectedDay.value = null;
+  emit('update:hoveredHeatmapDay', null);
+});
+
 const activeDay = computed(() => props.hoveredHeatmapCell
   || props.heatmapData.find((cell) => cell.day === selectedDay.value && !cell.isFuture)
   || null);
@@ -47,16 +54,19 @@ const activeStreaks = computed(() => props.habitStreaks.filter((habit) => habit.
 const totals = computed(() => props.heatmapData.reduce((result, cell) => {
   if (!cell.isFuture) {
     result.kept += cell.completed;
+    result.scheduledKept += cell.scheduledCompleted;
     result.scheduled += cell.total;
     if (cell.completed > 0) result.activeDays += 1;
   }
   return result;
-}, { kept: 0, scheduled: 0, activeDays: 0 }));
+}, { kept: 0, scheduledKept: 0, scheduled: 0, activeDays: 0 }));
 
 const keptRate = computed(() => {
   if (!totals.value.scheduled) return 0;
-  return Math.round((totals.value.kept / totals.value.scheduled) * 100);
+  return Math.round((totals.value.scheduledKept / totals.value.scheduled) * 100);
 });
+
+const hasUnknownSchedules = computed(() => props.heatmapData.some((cell) => !cell.isFuture && !cell.scheduleKnown));
 
 const leadingSpacers = computed(() => {
   const firstDow = new Date(props.year, props.month - 1, 1).getDay();
@@ -70,20 +80,17 @@ function describeDay(cell) {
   const monthName = MONTH_NAMES[(props.month - 1) % 12] || '';
   const dateLabel = `${weekday}, ${cell.day} ${monthName}`;
   if (cell.isFuture) return `${dateLabel}, upcoming`;
-  if (!cell.total) return `${dateLabel}, nothing scheduled`;
-  return `${dateLabel}: ${cell.completed} of ${cell.total} habits kept`;
+  if (!cell.scheduleKnown) return `${dateLabel}: ${cell.completed} kept, schedule history unavailable`;
+  if (!cell.total) return cell.completed ? `${dateLabel}: ${cell.completed} kept` : `${dateLabel}, nothing scheduled`;
+  const extra = cell.completed - cell.scheduledCompleted;
+  return `${dateLabel}: ${cell.scheduledCompleted} of ${cell.total} habits kept${extra > 0 ? `, ${extra} additional` : ''}`;
 }
 
 const exportSavedBiomarkers = () => {
-  if (biomarkerLoadError.value) {
-    emit('toast', 'Saved observation logs could not be loaded.');
-    return;
-  }
-  const filename = `habuilt_biomarkers_${new Date().toISOString().slice(0, 10)}.csv`;
+  if (!savedBiomarkers.value.length) return;
+  const filename = `habuilt_observations_${new Date().toISOString().slice(0, 10)}.csv`;
   downloadCsv(filename, biomarkerRowsToCsv(savedBiomarkers.value));
-  emit('toast', savedBiomarkers.value.length
-    ? `Saved observation logs exported (${savedBiomarkers.value.length} rows)`
-    : 'No saved observation rows to export');
+  emit('toast', 'Observations exported as CSV.');
 };
 
 onMounted(async () => {
@@ -136,6 +143,7 @@ onMounted(async () => {
           <dd class="mono-num">{{ totals.activeDays }}</dd>
         </div>
       </dl>
+      <p v-if="hasUnknownSchedules" class="pa-detail__hint">Kept rate uses days with a saved schedule.</p>
 
       <div class="pa-calendar">
         <div class="pa-calendar__weekdays" aria-hidden="true">
@@ -177,19 +185,14 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div class="pa-detail" :class="{ 'pa-detail--selected': Boolean(activeDay && !activeDay.isFuture) }" aria-live="polite">
-        <template v-if="activeDay && !activeDay.isFuture">
-          <span class="pa-detail__text">{{ describeDay(activeDay) }}</span>
-          <button
-            v-if="selectedDay === activeDay.day"
-            type="button"
-            class="pa-detail__action"
-            @click="emit('select-heatmap-day', activeDay.day)"
-          >
-            Open day
-          </button>
-        </template>
-        <span v-else class="pa-detail__hint">Select a day to see its check-in count or open its list.</span>
+      <div class="pa-detail" :class="{ 'pa-detail--selected': Boolean(activeDay && !activeDay.isFuture) }">
+        <span v-if="activeDay && !activeDay.isFuture" class="pa-detail__text" role="status">{{ describeDay(activeDay) }}</span>
+        <span v-else class="pa-detail__hint">Select a day to see its check-ins.</span>
+        <div class="pa-detail__actions">
+          <button v-if="selectedDay !== null" type="button" class="pa-detail__action" @click="emit('select-heatmap-day', selectedDay)">Open day</button>
+          <button v-else type="button" class="pa-detail__action" @click="emit('open-habits')">Open Habits</button>
+          <button type="button" class="pa-detail__action" @click="emit('open-review')">Open Review</button>
+        </div>
       </div>
     </section>
 
@@ -199,7 +202,7 @@ onMounted(async () => {
           <span class="pa-card__badge pa-card__badge--amber" aria-hidden="true">
             <Flame :size="16" />
           </span>
-          <h2 id="pa-streaks-title">Current streaks</h2>
+          <h2 id="pa-streaks-title">Habit streaks</h2>
         </div>
       </div>
 
@@ -224,20 +227,17 @@ onMounted(async () => {
       </ul>
     </section>
 
-    <details
-      class="pa-card pa-biomarkers"
-      :open="savedBiomarkers.length > 0 || biomarkerLoadError"
-    >
+    <details class="pa-card pa-biomarkers">
       <summary class="pa-biomarkers__summary">
         <span class="pa-card__title-group">
           <span class="pa-card__badge pa-card__badge--ops" aria-hidden="true">
             <Activity :size="16" />
           </span>
-          <span>Saved biomarkers</span>
+          <span>Saved observations</span>
         </span>
         <span class="pa-biomarkers__meta">
           <span class="pa-biomarkers__count mono-num">
-            {{ savedBiomarkers.length }} {{ savedBiomarkers.length === 1 ? 'row' : 'rows' }}
+            {{ savedBiomarkers.length }} {{ savedBiomarkers.length === 1 ? 'entry' : 'entries' }}
           </span>
           <ChevronDown :size="18" class="pa-biomarkers__chevron" aria-hidden="true" />
         </span>
@@ -246,19 +246,19 @@ onMounted(async () => {
       <div class="pa-biomarkers__body">
         <div class="pa-biomarkers__bar">
           <p class="pa-biomarkers__copy">
-            Only dates you saved hydration or stiffness notes. Nothing is filled in for other days.
+            Download the dates and details of your saved observations.
           </p>
-          <button type="button" class="pa-export-btn" @click="exportSavedBiomarkers">
+          <button type="button" class="pa-export-btn" :disabled="!savedBiomarkers.length" @click="exportSavedBiomarkers">
             <FileSpreadsheet :size="16" aria-hidden="true" />
-            <span>Export saved rows</span>
+            <span>Export observations (CSV)</span>
           </button>
         </div>
 
         <p v-if="biomarkerLoadError" class="pa-biomarkers__empty" role="alert">
-          Saved biomarkers could not be loaded.
+          Saved observations could not be loaded.
         </p>
         <p v-else-if="savedBiomarkers.length === 0" class="pa-biomarkers__empty">
-          No saved biomarker rows yet.
+          No saved observations yet.
         </p>
         <ul v-else class="pa-biomarkers__list">
           <li
@@ -579,6 +579,13 @@ onMounted(async () => {
 .pa-detail__hint {
   font-size: 0.875rem;
   color: var(--pa-muted);
+}
+
+.pa-detail__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 .pa-detail__action,

@@ -188,7 +188,7 @@ body.has-calm-tabs {
 }
 
 body.has-calm-tabs:has(#cookie-consent-banner) {
-  --calm-cookie-stack: 176px;
+  --calm-cookie-stack: 88px;
 }
 
 body.has-calm-tabs:has(#offline-status-pill) {

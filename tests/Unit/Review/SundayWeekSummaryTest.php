@@ -16,7 +16,7 @@ final class SundayWeekSummaryTest extends TestCase
             ['habit_id' => 'a', 'completed_on' => '2026-11-02'],
             ['habit_id' => 'a', 'completed_on' => '2026-11-03'],
             ['habit_id' => 'b', 'completed_on' => '2026-11-04'],
-        ], ['a', 'b'], '2026-11-04');
+        ], ['a', 'b'], '2026-11-04', [['from' => '2026-11-02', 'habits' => ['a', 'b']]], '2026-11-04');
 
         self::assertSame('2026-11-02', $summary['week_start']);
         self::assertSame(3, $summary['completed_slots']);
@@ -30,7 +30,7 @@ final class SundayWeekSummaryTest extends TestCase
         );
     }
 
-    public function test_a_miss_counts_only_on_a_scheduled_day_and_archive_leaves_the_denominator(): void
+    public function test_a_miss_counts_only_on_a_scheduled_day_and_archive_preserves_check_ins(): void
     {
         $summary = (new SundayWeekSummary())->summarize([
             ['habit_id' => 'weekday', 'completed_on' => '2026-11-07'],
@@ -38,11 +38,14 @@ final class SundayWeekSummaryTest extends TestCase
         ], [
             ['id' => 'weekday', 'name' => 'Desk', 'schedule' => 'weekdays'],
             ['id' => 'paused', 'name' => 'Old stretch', 'schedule' => 'weekdays', 'archived' => true],
+        ], '2026-11-07', [
+            ['from' => '2026-11-02', 'habits' => [['id' => 'weekday', 'schedule' => 'weekdays']]],
         ], '2026-11-07');
 
         self::assertSame(5, $summary['missed_slots']);
         self::assertSame(0, $summary['open_slots']);
-        self::assertSame(0, $summary['completed_slots']);
+        self::assertSame(2, $summary['completed_slots']);
+        self::assertSame(0, $summary['scheduled_completed_slots']);
         self::assertSame('Week of 2-7 Nov', $summary['title']);
         self::assertStringNotContainsString('Desk', $summary['share_text']);
         self::assertStringNotContainsString('Old stretch', $summary['share_text']);
@@ -54,25 +57,27 @@ final class SundayWeekSummaryTest extends TestCase
             ['habit_id' => 'a', 'completed_on' => '2026-11-03'],
             ['habit_id' => 'a', 'completed_on' => '2026-11-03'],
             ['habit_id' => 'b', 'completed_on' => '2026-11-09'],
-        ], [], '2026-11-04');
+        ], [], '2026-11-04', [], '2026-11-04');
 
         self::assertSame(1, $summary['completed_slots']);
         self::assertSame(0, $summary['missed_slots']);
         self::assertSame(0, $summary['open_slots']);
         self::assertSame(1, $summary['streak']);
+        self::assertSame(2, $summary['unknown_schedule_days']);
         self::assertCount(7, $summary['days']);
     }
 
     public function test_returns_seven_day_breakdown_with_today_and_future_flags(): void
     {
+        $habits = [
+            ['id' => 'a', 'name' => 'Walk', 'schedule' => 'daily'],
+            ['id' => 'b', 'name' => 'Read', 'schedule' => 'weekdays'],
+        ];
         $summary = (new SundayWeekSummary())->summarize([
             ['habit_id' => 'a', 'completed_on' => '2026-11-02'],
             ['habit_id' => 'b', 'completed_on' => '2026-11-02'],
             ['habit_id' => 'a', 'completed_on' => '2026-11-04'],
-        ], [
-            ['id' => 'a', 'name' => 'Walk', 'schedule' => 'daily'],
-            ['id' => 'b', 'name' => 'Read', 'schedule' => 'weekdays'],
-        ], '2026-11-04');
+        ], $habits, '2026-11-04', [['from' => '2026-11-02', 'habits' => $habits]], '2026-11-04');
 
         self::assertCount(7, $summary['days']);
         self::assertSame([
@@ -81,6 +86,8 @@ final class SundayWeekSummaryTest extends TestCase
             'day' => 2,
             'scheduled' => 2,
             'completed' => 2,
+            'scheduledCompleted' => 2,
+            'scheduleKnown' => true,
             'isToday' => false,
             'isFuture' => false,
         ], $summary['days'][0]);

@@ -36,6 +36,7 @@ final class ApiSecurityAndAccountDeletionTest extends TestCase
             zoeticoach_enabled_at TIMESTAMP,
             progressive_settings TEXT DEFAULT "{}",
             custom_habits TEXT DEFAULT "[]",
+            habit_schedule_history TEXT,
             rewards TEXT DEFAULT "[]",
             reward_ledger TEXT DEFAULT "[]",
             weekly_reviews TEXT DEFAULT "{}",

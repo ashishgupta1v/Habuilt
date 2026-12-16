@@ -36,6 +36,7 @@ function slotIcon(slot) {
       </span>
       <span class="habit-slot__copy">
         <strong>{{ group.meta.label }}</strong>
+        <small v-if="group.meta.description">{{ group.meta.description }}</small>
         <small class="mono-num">{{ completedCount }}/{{ group.habits.length }} kept</small>
       </span>
       <ChevronDown class="habit-slot__chevron" :size="17" aria-hidden="true" />

@@ -224,11 +224,11 @@ export function useDynamicProtocols(userId = 'guest', defaultArchetypeId = null,
     const sleep = p.sleepTime || '22:00';
 
     return {
-      morning: { label: 'Morning Routine',  time: `${wake}–${workS}`, emoji: '🌅', color: '#D4A03E' },
-      work:    { label: 'Deep Work & Ops',   time: `${workS}–${workE}`, emoji: '⚡', color: '#D4B36A' },
-      evening: { label: 'Evening & Family', time: `${workE}–${sleep}`, emoji: '🌙', color: '#B08D3E' },
-      anytime: { label: 'Health & Mindset', time: 'All Day', emoji: '💚', color: '#6366f1' },
-      weekly:  { label: 'Weekly Recurring', time: 'Weekly',  emoji: '📅', color: '#B8865A' },
+      morning: { label: 'Morning',  time: `${wake}–${workS}`, color: '#D4A03E' },
+      work:    { label: 'Midday',   time: `${workS}–${workE}`, color: '#D4B36A' },
+      evening: { label: 'Evening', time: `${workE}–${sleep}`, color: '#B08D3E' },
+      anytime: { label: 'Anytime', time: 'All Day', color: '#6366f1' },
+      weekly:  { label: 'Weekly', time: 'Weekly',  color: '#B8865A' },
     };
   });
 

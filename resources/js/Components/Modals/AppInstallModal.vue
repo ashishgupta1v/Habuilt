@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, useId, watch } from 'vue';
 import { Bell, Check, Copy, Download, Monitor, QrCode, Share2, Smartphone, X } from 'lucide-vue-next';
-import { APK_DOWNLOAD_URL } from '@/config/appConfig';
+import { APK_DOWNLOAD_URL, APP_CONFIG } from '@/config/appConfig';
 import { useDialogFocus } from '@/Composables/useDialogFocus';
 
 const props = defineProps({
@@ -177,10 +177,13 @@ const copyLink = async () => {
             <div class="apk-download-left">
               <div class="apk-heading-row">
                 <h4 class="apk-action-title">Android app (APK)</h4>
-                <span class="app-hub-pill">Signed APK</span>
+                <div class="apk-heading-pills">
+                  <span class="app-hub-pill mono-num">v{{ APP_CONFIG.version }}</span>
+                  <span class="app-hub-pill">Signed APK</span>
+                </div>
               </div>
               <p class="apk-action-desc">
-                Download the signed Android app for offline check-ins, reminders, and the Due Now home screen widget, or install from Chrome.
+                Choose the APK for offline check-ins, reminders, and the Due Now home-screen widget, or install from Chrome for lightweight web notifications.
               </p>
               <div v-if="apkDownloadUrl || canInstallPwa" class="apk-actions-row">
                 <a
@@ -356,6 +359,13 @@ const copyLink = async () => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.apk-heading-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .app-hub-pill {

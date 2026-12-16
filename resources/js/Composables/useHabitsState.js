@@ -19,11 +19,11 @@ export function getSharedHabitInfo(habitId) {
 }
 
 export const timeSlotDefinitions = {
-  morning: { label: 'Morning Routine', time: '05:30–08:30', emoji: '🌅', color: '#D4A03E' },
-  work: { label: 'Deep Work & Execution', time: '08:30–18:00', emoji: '⚡', color: '#D4B36A' },
-  evening: { label: 'Evening & Recovery', time: '18:00–22:30', emoji: '🌙', color: '#B08D3E' },
-  anytime: { label: 'Health & Mindset', time: 'All Day', emoji: '💚', color: '#6366f1' },
-  weekly: { label: 'Weekly Review', time: 'Weekly', emoji: '📅', color: '#B8865A' },
+  morning: { label: 'Morning', time: '05:30–08:30', color: '#D4A03E' },
+  work: { label: 'Midday', time: '08:30–18:00', color: '#D4B36A' },
+  evening: { label: 'Evening', time: '18:00–22:30', color: '#B08D3E' },
+  anytime: { label: 'Anytime', time: 'All Day', color: '#6366f1' },
+  weekly: { label: 'Weekly', time: 'Weekly', color: '#B8865A' },
 };
 
 export const timeSlotOrder = {

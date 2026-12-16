@@ -248,7 +248,12 @@ const showOlderRedemptions = async () => {
         </button>
       </div>
 
-      <p v-if="!activeRewards.length" class="reward-shop__empty">Add a reward you’ll look forward to.</p>
+      <div v-if="!activeRewards.length" class="reward-shop__empty-card">
+        <p class="reward-shop__empty">Add a reward you’ll look forward to.</p>
+        <button type="button" class="btn btn--secondary btn--sm" @click="emit('start-editing')">
+          Add a reward
+        </button>
+      </div>
       <div v-else-if="!displayedRewards.length" class="reward-shop__empty-filtered">
         <p>None ready right now. Earn more points toward your next reward.</p>
         <button type="button" class="btn btn--secondary" @click="filterMode = 'all'">Show all rewards</button>
@@ -286,6 +291,9 @@ const showOlderRedemptions = async () => {
           </div>
 
           <div class="reward-catalog-card-footer">
+            <p v-if="canAffordReward(reward)" class="reward-catalog-balance mono-num">
+              {{ availableWallet - reward.cost }} {{ availableWallet - reward.cost === 1 ? 'pt' : 'pts' }} left after redeeming
+            </p>
             <button
               type="button"
               class="btn reward-redeem-btn"
@@ -520,6 +528,7 @@ const showOlderRedemptions = async () => {
   font-variant-numeric: tabular-nums;
 }
 
+.reward-shop__empty-card,
 .reward-shop__empty-filtered {
   display: grid;
   justify-items: start;
@@ -679,6 +688,15 @@ const showOlderRedemptions = async () => {
 
 .reward-catalog-card-footer {
   display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.reward-catalog-balance {
+  margin: 0;
+  color: var(--tier-full-ink);
+  font-size: 0.78rem;
+  font-weight: 650;
 }
 
 .reward-shop .reward-redeem-btn {

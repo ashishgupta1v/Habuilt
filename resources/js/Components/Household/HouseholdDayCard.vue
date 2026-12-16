@@ -33,6 +33,12 @@ const todayKey = () => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
 
+const localDayLabel = () => new Date().toLocaleDateString(undefined, {
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+});
+
 const normalizeType = (value) => {
   if (value === 'half-day' || value === 'holiday' || value === 'home') return value;
   if (String(value || '').startsWith('office')) return 'office';
@@ -100,12 +106,12 @@ onMounted(loadDay);
       </span>
       <div class="household-day__title-wrap">
         <h2 id="household-day-title" class="household-day__title">Shared day</h2>
-        <p class="household-day__sub">Today’s status for the two of you. Habit details stay private.</p>
+        <p class="household-day__sub">{{ localDayLabel() }} (your local day) — status for the two of you. Habit details stay private.</p>
       </div>
     </div>
 
     <p v-if="loading" class="household-day__note">Loading today’s shared day…</p>
-    <p v-else-if="unavailable" class="household-day__note">A shared day appears after a pairing is accepted.</p>
+    <p v-else-if="unavailable" class="household-day__note">A shared day appears once a pairing is accepted in Account &gt; Partner.</p>
 
     <template v-else-if="day">
       <div class="household-day__grid">

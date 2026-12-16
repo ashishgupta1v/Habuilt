@@ -22,6 +22,8 @@ const props = defineProps({
   title: { type: String, default: '' },
   shareText: { type: String, default: '' },
   completedSlots: { type: Number, default: 0 },
+  scheduledCompletedSlots: { type: Number, default: 0 },
+  unknownScheduleDays: { type: Number, default: 0 },
   openSlots: { type: Number, default: 0 },
   missedSlots: { type: Number, default: 0 },
   streakDays: { type: Number, default: 0 },
@@ -38,11 +40,11 @@ const selectedDayKey = ref('');
 
 const reviewTitle = computed(() => (props.title && props.title.trim()) || 'This week');
 
-const totalSlots = computed(() => props.completedSlots + props.openSlots + props.missedSlots);
+const totalSlots = computed(() => props.scheduledCompletedSlots + props.openSlots + props.missedSlots);
 
 const keptPercent = computed(() => {
   if (totalSlots.value <= 0) return 0;
-  return Math.round((props.completedSlots / totalSlots.value) * 100);
+  return Math.round((props.scheduledCompletedSlots / totalSlots.value) * 100);
 });
 
 const weekStatus = computed(() => {
@@ -54,8 +56,8 @@ const weekStatus = computed(() => {
 });
 
 const summaryCaption = computed(() => {
-  if (totalSlots.value <= 0) return 'No scheduled habits tracked yet this week.';
-  return `${props.completedSlots} of ${totalSlots.value} scheduled check-ins kept so far.`;
+  if (totalSlots.value <= 0) return props.completedSlots ? `${props.completedSlots} check-ins recorded.` : 'No scheduled habits tracked yet this week.';
+  return `${props.scheduledCompletedSlots} of ${totalSlots.value} scheduled check-ins kept so far.`;
 });
 
 const streakLabel = computed(() => `${props.streakDays} ${props.streakDays === 1 ? 'day' : 'days'}`);
@@ -63,6 +65,13 @@ const streakLabel = computed(() => `${props.streakDays} ${props.streakDays === 1
 const checklistItems = computed(() => (Array.isArray(props.weeklyReview?.checks) ? props.weeklyReview.checks : []));
 
 const checkedCount = computed(() => checklistItems.value.filter((item) => Boolean(item?.done)).length);
+
+const extraNotesCount = computed(() => [
+  props.weeklyReview?.reflections?.wins,
+  props.weeklyReview?.reflections?.misses,
+  props.weeklyReview?.reflections?.healthCheck,
+].filter((value) => String(value || '').trim().length > 0).length);
+
 
 const normalizedDays = computed(() => (Array.isArray(props.weekDays) ? props.weekDays : []));
 
@@ -77,13 +86,13 @@ const toggleDaySelection = (day) => {
 
 const dayFillPercent = (day) => {
   if (!day || day.isFuture || !day.scheduled) return 0;
-  return Math.round(Math.max(0, Math.min(1, day.completed / day.scheduled)) * 100);
+  return Math.round((day.scheduledCompleted / day.scheduled) * 100);
 };
 
 const dayIntensityTone = (day) => {
   if (!day || day.isFuture) return 'future';
-  if (!day.scheduled || !day.completed) return 'none';
-  const ratio = day.completed / day.scheduled;
+  if (!day.scheduled || !day.scheduledCompleted) return 'none';
+  const ratio = day.scheduledCompleted / day.scheduled;
   if (ratio >= 0.8) return 'high';
   if (ratio >= 0.4) return 'mid';
   return 'low';
@@ -92,9 +101,11 @@ const dayIntensityTone = (day) => {
 const dayAriaLabel = (day) => {
   if (!day) return '';
   if (day.isFuture) return `${day.label} ${day.day}: upcoming`;
+  if (!day.scheduleKnown) return `${day.label} ${day.day}: ${day.completed} kept, schedule history unavailable`;
   if (!day.scheduled) return `${day.label} ${day.day}: ${day.completed} kept`;
-  const kept = `${day.label} ${day.day}: ${day.completed} of ${day.scheduled} kept`;
-  const open = day.scheduled - day.completed;
+  const extra = day.completed - day.scheduledCompleted;
+  const kept = `${day.label} ${day.day}: ${day.scheduledCompleted} of ${day.scheduled} kept${extra > 0 ? `, ${extra} additional` : ''}`;
+  const open = day.scheduled - day.scheduledCompleted;
   return day.isToday && open > 0 ? `${kept}, ${open} open` : kept;
 };
 
@@ -161,12 +172,13 @@ const copyWhatsAppDebrief = async () => {
         </span>
       </div>
 
-      <template v-if="totalSlots > 0">
+      <template v-if="totalSlots > 0 || completedSlots > 0">
         <progress
+          v-if="totalSlots > 0"
           class="week-summary__bar"
           :value="keptPercent"
           max="100"
-          :aria-label="`${completedSlots} kept, ${openSlots} open today, ${missedSlots} missed out of ${totalSlots} scheduled habits`"
+          :aria-label="`${scheduledCompletedSlots} kept, ${openSlots} open today, ${missedSlots} missed out of ${totalSlots} scheduled habits`"
         />
 
         <dl class="week-summary__metrics">
@@ -193,7 +205,11 @@ const copyWhatsAppDebrief = async () => {
             </dd>
           </div>
         </dl>
+        <p class="week-summary__hint">Streak counts consecutive days with at least one kept habit.</p>
       </template>
+      <p v-if="unknownScheduleDays > 0" class="week-summary__hint">
+        Earlier check-ins are included. Misses only count on days with a saved schedule.
+      </p>
 
       <ul
         v-if="normalizedDays.length"
@@ -226,7 +242,7 @@ const copyWhatsAppDebrief = async () => {
               aria-hidden="true"
             />
             <span class="week-summary__day-ratio mono-num">
-              {{ day.isFuture ? '—' : `${day.completed}/${day.scheduled}` }}
+              {{ day.isFuture ? '—' : day.scheduled && day.completed === day.scheduledCompleted ? `${day.scheduledCompleted}/${day.scheduled}` : `${day.completed} kept` }}
             </span>
           </button>
         </li>
@@ -234,6 +250,7 @@ const copyWhatsAppDebrief = async () => {
       <p v-if="selectedDay" class="week-summary__day-callout" aria-live="polite">
         {{ dayAriaLabel(selectedDay) }}
       </p>
+
     </section>
 
     <section class="week-card" aria-labelledby="week-notes-title">
@@ -242,43 +259,7 @@ const copyWhatsAppDebrief = async () => {
         <p class="week-review__muted">Use what you noticed to plan next week.</p>
       </div>
 
-      <div class="week-review__notes">
-        <label class="week-field week-field--wins">
-          <span class="week-field__label">
-            <span class="week-field__icon" aria-hidden="true"><Sparkles :size="14" /></span>
-            <span>What went well?</span>
-          </span>
-          <textarea
-            v-model="weeklyReview.reflections.wins"
-            rows="3"
-            placeholder="A win, streak, or routine that felt easy..."
-            :readonly="saveDisabled"
-          ></textarea>
-        </label>
-        <label class="week-field week-field--misses">
-          <span class="week-field__label">
-            <span class="week-field__icon" aria-hidden="true"><Compass :size="14" /></span>
-            <span>What got in the way?</span>
-          </span>
-          <textarea
-            v-model="weeklyReview.reflections.misses"
-            rows="3"
-            placeholder="Time, energy, or an unexpected schedule shift..."
-            :readonly="saveDisabled"
-          ></textarea>
-        </label>
-        <label class="week-field week-field--feel">
-          <span class="week-field__label">
-            <span class="week-field__icon" aria-hidden="true"><Heart :size="14" /></span>
-            <span>How did the week feel?</span>
-          </span>
-          <textarea
-            v-model="weeklyReview.reflections.healthCheck"
-            rows="3"
-            placeholder="Pace, sleep quality, stress, or focus..."
-            :readonly="saveDisabled"
-          ></textarea>
-        </label>
+      <div class="week-review__notes week-review__notes--primary">
         <label class="week-field week-field--next">
           <span class="week-field__label">
             <span class="week-field__icon" aria-hidden="true"><TrendingUp :size="14" /></span>
@@ -292,6 +273,59 @@ const copyWhatsAppDebrief = async () => {
           ></textarea>
         </label>
       </div>
+
+      <details class="week-checklist-disclosure week-notes-disclosure">
+        <summary class="week-checklist-disclosure__trigger">
+          <span class="week-checklist-disclosure__title">More reflection notes</span>
+          <span class="week-checklist-disclosure__meta">
+            <span
+              class="week-checklist-disclosure__count mono-num"
+              :class="{ 'is-complete': extraNotesCount === 3 }"
+            >
+              {{ extraNotesCount }}/3 noted
+            </span>
+            <ChevronDown :size="18" class="week-checklist-disclosure__chevron" aria-hidden="true" />
+          </span>
+        </summary>
+        <div class="week-review__notes week-notes-disclosure__body">
+          <label class="week-field week-field--wins">
+            <span class="week-field__label">
+              <span class="week-field__icon" aria-hidden="true"><Sparkles :size="14" /></span>
+              <span>What went well?</span>
+            </span>
+            <textarea
+              v-model="weeklyReview.reflections.wins"
+              rows="3"
+              placeholder="A win, streak, or routine that felt easy..."
+              :readonly="saveDisabled"
+            ></textarea>
+          </label>
+          <label class="week-field week-field--misses">
+            <span class="week-field__label">
+              <span class="week-field__icon" aria-hidden="true"><Compass :size="14" /></span>
+              <span>What got in the way?</span>
+            </span>
+            <textarea
+              v-model="weeklyReview.reflections.misses"
+              rows="3"
+              placeholder="Time, energy, or an unexpected schedule shift..."
+              :readonly="saveDisabled"
+            ></textarea>
+          </label>
+          <label class="week-field week-field--feel">
+            <span class="week-field__label">
+              <span class="week-field__icon" aria-hidden="true"><Heart :size="14" /></span>
+              <span>How did the week feel?</span>
+            </span>
+            <textarea
+              v-model="weeklyReview.reflections.healthCheck"
+              rows="3"
+              placeholder="Pace, sleep quality, stress, or focus..."
+              :readonly="saveDisabled"
+            ></textarea>
+          </label>
+        </div>
+      </details>
 
       <details v-if="checklistItems.length" class="week-checklist-disclosure">
         <summary class="week-checklist-disclosure__trigger">
@@ -626,6 +660,13 @@ const copyWhatsAppDebrief = async () => {
   min-width: 0;
 }
 
+.week-summary__hint {
+  margin: 0.55rem 0 0;
+  color: var(--wr-muted);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
 .week-summary__day {
   display: grid;
   width: 100%;
@@ -857,6 +898,15 @@ const copyWhatsAppDebrief = async () => {
 .week-checklist-disclosure {
   margin-top: 1.25rem;
   border-top: 1px solid var(--wr-line);
+}
+
+.week-review__notes--primary {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.week-notes-disclosure__body {
+  padding-top: 0.25rem;
+  padding-bottom: 0.65rem;
 }
 
 .week-checklist-disclosure__trigger {

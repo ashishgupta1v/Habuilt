@@ -1964,12 +1964,12 @@ watch(
             <div class="pset-panel">
               <h4 id="pset-account-title" class="pset-h4">Personal data &amp; backup</h4>
               <p class="pset-muted">
-                Download a JSON archive of your check-ins, settings, routines, and observation logs saved to this account.
+                Download the check-ins, settings, routines, rewards, and observations saved to this account as JSON.
               </p>
               <div class="pset-actions-start">
                 <button id="proto-export-data-btn" type="button" class="pset-btn pset-btn--secondary" @click="handleExportAllUserData">
                   <Download :size="16" aria-hidden="true" />
-                  <span>Download JSON export</span>
+                  <span>Export account (JSON)</span>
                 </button>
               </div>
             </div>

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\Review\HabitScheduleHistory;
+
 use App\Services\Product\ProductTables;
 use App\Services\Product\PartnerDay;
 use App\Services\Review\SundayWeekSummary;
@@ -113,7 +115,16 @@ final class AccountProductController
             }
         }
 
-        $summary = $this->sunday->summarize($checkIns, $this->savedHabitIds($userId), $today);
+        $settings = Schema::hasTable('user_settings')
+            ? DB::table('user_settings')->where('user_id', $userId)->first()
+            : null;
+        $summary = $this->sunday->summarize(
+            $checkIns,
+            $this->savedHabitDefinitions($settings),
+            $today,
+            HabitScheduleHistory::read($settings),
+            HabitScheduleHistory::localDate($settings),
+        );
         $summary['week_start'] = $summary['week_start'] ?: $weekStart;
 
         return response()->json($summary);
@@ -383,14 +394,10 @@ final class AccountProductController
     }
 
     /**
-     * @return array<int, string>
+     * @return array<int, array<string, mixed>>
      */
-    private function savedHabitIds(string $userId): array
+    private function savedHabitDefinitions(?object $settings): array
     {
-        if (!Schema::hasTable('user_settings')) {
-            return [];
-        }
-        $settings = DB::table('user_settings')->where('user_id', $userId)->first();
         $decoded = is_string($settings->custom_habits ?? null)
             ? json_decode((string) $settings->custom_habits, true)
             : ($settings->custom_habits ?? []);

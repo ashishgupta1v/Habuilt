@@ -21,7 +21,6 @@ import {
   buildTodayTierSteps,
   describeTodayGoalProgress,
   groupRemainingHabits,
-  habitPhaseForStart,
 } from '@/lib/todaySummary';
 
 const props = defineProps({
@@ -36,6 +35,7 @@ const props = defineProps({
   points: { type: Number, default: 0 },
   thresholds: { type: Object, default: null },
   habitStart: { type: Function, required: true },
+  habitPhase: { type: Function, required: true },
   categoryFor: { type: Function, default: null },
   categoryMetaFor: { type: Function, default: null },
 });
@@ -68,8 +68,8 @@ const total = computed(() => props.checklist.remaining.length + props.checklist.
 const phaseFilterOptions = computed(() => {
   const counts = { morning: 0, midday: 0, evening: 0, anytime: 0 };
   for (const row of props.checklist.remaining) {
-    const phase = habitPhaseForStart(props.habitStart(row.habit));
-    counts[phase.id] = (counts[phase.id] || 0) + 1;
+    const phase = props.habitPhase(row.habit);
+    counts[phase] = (counts[phase] || 0) + 1;
   }
   const activePhases = ['morning', 'midday', 'evening', 'anytime']
     .filter((id) => counts[id] > 0)
@@ -89,14 +89,14 @@ const phaseFilterOptions = computed(() => {
 const filteredRemaining = computed(() => {
   if (activePhase.value === 'all') return props.checklist.remaining;
   return props.checklist.remaining.filter(
-    (row) => habitPhaseForStart(props.habitStart(row.habit)).id === activePhase.value,
+    (row) => props.habitPhase(row.habit) === activePhase.value,
   );
 });
 
 const remainingSections = computed(() => groupRemainingHabits({
   remaining: filteredRemaining.value,
   nextHabitId: props.checklist.nextHabitId,
-  startTimeFor: props.habitStart,
+  phaseForHabit: props.habitPhase,
 }));
 
 const goalSummary = computed(() => describeTodayGoalProgress({
@@ -219,16 +219,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
       >
         <div class="today-plan__summary-row">
           <span class="today-plan__kept-status" role="status">{{ checklist.kept.length }} of {{ total }} kept</span>
-          <div class="today-plan__summary-metrics">
-            <span class="today-plan__points">{{ goalSummary.pointsLabel }}</span>
-            <span
-              v-if="goalSummary.badgeText"
-              class="today-plan__goal-chip"
-              :class="`today-plan__goal-chip--${goalSummary.tone}`"
-            >
-              {{ goalSummary.badgeText }}
-            </span>
-          </div>
+          <span class="today-plan__points">{{ goalSummary.pointsLabel }} earned</span>
         </div>
         <progress
           class="today-plan__meter"
@@ -236,7 +227,8 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
           :value="checklist.kept.length"
           aria-label="Habits kept today"
         />
-        <div v-if="goalTierSteps.length > 0" class="today-plan__tiers" aria-label="Daily goal tiers">
+        <div v-if="goalTierSteps.length > 0" class="today-plan__tiers" role="group" aria-label="Daily point targets">
+          <span class="today-plan__tiers-label">Point targets</span>
           <span
             v-for="step in goalTierSteps"
             :key="step.id"
@@ -245,7 +237,8 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
           >
             <Check v-if="step.reached" :size="13" :stroke-width="2.75" aria-hidden="true" />
             <span>{{ step.label }}</span>
-            <span class="today-plan__tier-target">{{ step.target }}</span>
+            <span class="today-plan__tier-target">{{ step.target }} {{ step.target === 1 ? 'pt' : 'pts' }}</span>
+            <span v-if="step.reached" class="sr-only">reached</span>
           </span>
         </div>
       </div>
@@ -607,47 +600,11 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   font-variant-numeric: tabular-nums;
 }
 
-.today-plan__summary-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
 .today-plan__points {
   color: var(--tp-muted);
   font-size: 0.875rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-}
-
-.today-plan__goal-chip {
-  padding: 0.24rem 0.65rem;
-  border: 1px solid var(--tp-border);
-  border-radius: 999px;
-  background: var(--tp-surface);
-  color: var(--tp-ink);
-  font-size: 0.78rem;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-
-.today-plan__goal-chip--light {
-  border-color: color-mix(in srgb, var(--tier-light) 42%, var(--surface-border));
-  background: color-mix(in srgb, var(--tier-light) 16%, var(--surface-card));
-  color: var(--tier-light-ink);
-}
-
-.today-plan__goal-chip--solid {
-  border-color: color-mix(in srgb, var(--tier-solid) 42%, var(--surface-border));
-  background: color-mix(in srgb, var(--tier-solid) 14%, var(--surface-card));
-  color: var(--tier-solid-ink);
-}
-
-.today-plan__goal-chip--full {
-  border-color: color-mix(in srgb, var(--tier-full) 45%, var(--accent));
-  background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
-  color: var(--tier-full-ink);
 }
 
 .today-plan__meter {
@@ -681,6 +638,13 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.45rem;
+}
+
+.today-plan__tiers-label {
+  grid-column: 1 / -1;
+  color: var(--tp-muted);
+  font-size: 0.75rem;
+  font-weight: 650;
 }
 
 .today-plan__tier-pill {
