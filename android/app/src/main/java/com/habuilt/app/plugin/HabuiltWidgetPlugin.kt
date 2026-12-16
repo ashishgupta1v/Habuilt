@@ -29,6 +29,7 @@ class HabuiltWidgetPlugin : Plugin() {
             val scheduleJson = call.getString("scheduleJson", "{}") ?: "{}"
             val streak = call.getInt("streak", 0) ?: 0
             val todayPoints = call.getInt("todayPoints", 0) ?: 0
+            val remindersEnabled = call.getBoolean("remindersEnabled", true) ?: true
             val prefs = context.getSharedPreferences("habuilt_widget_prefs", Context.MODE_PRIVATE)
             val editor = prefs.edit()
                 .putString("user_id", userId)
@@ -36,6 +37,7 @@ class HabuiltWidgetPlugin : Plugin() {
                 .putString("schedule_json", scheduleJson)
                 .putInt("streak", streak)
                 .putInt("today_points", todayPoints)
+                .putBoolean("reminders_enabled", remindersEnabled)
                 .remove("adherence_rate")
                 .remove("compliance_status")
                 .remove("clinical_directive")

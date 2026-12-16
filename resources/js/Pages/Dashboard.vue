@@ -2313,8 +2313,14 @@ const toggleTravelMode = cycleDayType; // Backward-compatible alias
 // ── PWA Due Now Notification & Background 1-Tap Action Hook ──
 const {
   isSupported: notificationsSupported,
+  isNative: isNativeNotifications,
+  deviceEnvironment: reminderDeviceEnvironment,
+  isIosSafariTab: reminderIosInstallNeeded,
   permissionState: notificationPermission,
+  exactAlarmState,
   notificationsEnabled: dueNowNotificationsEnabled,
+  recheckPermission: recheckNotificationPermission,
+  openExactAlarmSettings,
   armSavedSchedule,
   toggleNotifications: toggleDueNowNotifications,
   sendTestNotification,
@@ -2335,6 +2341,9 @@ const {
 
 const handleToggleDueNowNotifications = async () => {
   const enabled = await toggleDueNowNotifications();
+  if (isWidgetReconciled) {
+    pushToNativeWidget();
+  }
   if (enabled) {
     showToast('Reminders are on.');
   } else if (notificationPermission.value === 'denied') {
@@ -2344,15 +2353,46 @@ const handleToggleDueNowNotifications = async () => {
   }
 };
 
-const todayReminder = computed(() => {
-  if (!dueNowNotificationsEnabled.value || notificationPermission.value !== 'granted') return '';
+const handleRecheckNotificationPermission = async () => {
+  const state = await recheckNotificationPermission();
+  if (isWidgetReconciled) {
+    pushToNativeWidget();
+  }
+  if (state.permission === 'granted') {
+    showToast('Notifications are allowed on this device.');
+  } else {
+    showToast('Notifications are still blocked in device or browser settings.');
+  }
+};
+
+const todayReminderSlots = computed(() => {
+  const timed = [];
+  for (const { habit } of todayChecklist.value.remaining) {
+    const start = getScheduleForHabit(habit)?.start || habit?.startTime || '';
+    if (start) {
+      const cleanName = String(habit?.name || 'Habit').replace(/^\d{1,2}:\d{2}\s*/, '').trim() || 'Habit';
+      timed.push({ time: start, name: cleanName });
+    }
+  }
+  timed.sort((a, b) => a.time.localeCompare(b.time));
+  return timed;
+});
+
+const todayNextAlertPreview = computed(() => {
   const now = currentClock.value;
   const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  const start = todayChecklist.value.remaining
-    .map(({ habit }) => habit.startTime)
-    .filter((time) => time && time >= clock)
-    .sort()[0];
-  return start ? `Reminder at ${start}` : '';
+  const upcoming = todayReminderSlots.value.find((slot) => slot.time >= clock) || null;
+  const timedCount = todayScheduledHabits.value.filter((habit) => Boolean(getScheduleForHabit(habit)?.start || habit?.startTime)).length;
+  return {
+    time: upcoming?.time || '',
+    name: upcoming?.name || '',
+    timedCount,
+  };
+});
+
+const todayReminder = computed(() => {
+  if (!dueNowNotificationsEnabled.value || notificationPermission.value !== 'granted') return '';
+  return todayNextAlertPreview.value.time ? `Reminder at ${todayNextAlertPreview.value.time}` : '';
 });
 
 // ── App & Notifications Hub Modal & Desktop PWA Installer ──
@@ -2383,7 +2423,7 @@ const handleSendTestNotification = async () => {
   if (sent) {
     showToast('Test reminder sent.');
   } else {
-    showToast('Allow notifications in the browser to send a test.');
+    showToast('Allow notifications on this device to send a test.');
   }
 };
 
@@ -2413,6 +2453,10 @@ const pushToNativeWidget = () => {
         completed_days: h.completed_days || [],
         startTime: h.startTime || s?.start || null,
         endTime: h.endTime || s?.end || null,
+        archived: isHabitArchived(h),
+        scheduleType: h.scheduleType || 'daily',
+        daysOfWeek: Array.isArray(h.daysOfWeek) ? h.daysOfWeek : null,
+        customDays: Array.isArray(h.customDays) ? h.customDays : null,
         hint: h.hint || h.instruction || h.description || '',
       };
     });
@@ -2428,6 +2472,7 @@ const pushToNativeWidget = () => {
       adherenceRate: 0,
       complianceStatus: '',
       clinicalDirective: '',
+      notificationsEnabled: dueNowNotificationsEnabled.value && notificationPermission.value !== 'denied',
     });
   } catch (e) {
     console.warn('Widget sync error:', e);
@@ -2476,7 +2521,7 @@ const reconcileNativeWidget = async () => {
   }
 };
 
-watch([localHabits, todayPoints, systemStreak, consistencyScore, dayType, activeProtocol], () => {
+watch([localHabits, todayPoints, systemStreak, consistencyScore, dayType, activeProtocol, dueNowNotificationsEnabled, notificationPermission], () => {
   if (isWidgetReconciled) {
     pushToNativeWidget();
   }
@@ -4751,6 +4796,10 @@ onBeforeUnmount(() => {
         :notifications-supported="notificationsSupported"
         :notifications-enabled="dueNowNotificationsEnabled"
         :notification-permission="notificationPermission"
+        :device-environment="reminderDeviceEnvironment"
+        :ios-install-needed="reminderIosInstallNeeded"
+        :exact-alarm-state="exactAlarmState"
+        :next-reminder-preview="todayNextAlertPreview"
         :progressive-settings="progressiveSettings"
         :tier-thresholds="tierThresholds"
         :today-possible-daily-points="todayPossibleDailyPoints"
@@ -4774,6 +4823,9 @@ onBeforeUnmount(() => {
         @import-protocol="handleImportProtocol"
         @open-wizard="isProtocolWizardOpen = true"
         @toggle-notifications="handleToggleDueNowNotifications"
+        @test-notification="handleSendTestNotification"
+        @recheck-notifications="handleRecheckNotificationPermission"
+        @request-exact-alarm="openExactAlarmSettings"
         @toast="msg => showToast(msg)"
       />
 

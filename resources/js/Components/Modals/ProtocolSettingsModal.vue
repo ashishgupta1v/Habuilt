@@ -82,6 +82,10 @@ const props = defineProps({
   notificationsSupported: { type: Boolean, default: false },
   notificationsEnabled: { type: Boolean, default: false },
   notificationPermission: { type: String, default: 'prompt' },
+  deviceEnvironment: { type: String, default: 'browser' },
+  iosInstallNeeded: { type: Boolean, default: false },
+  exactAlarmState: { type: String, default: 'granted' },
+  nextReminderPreview: { type: Object, default: null },
   progressiveSettings: { type: Object, default: () => ({}) },
   tierThresholds: { type: Object, default: () => ({ floor: 4, half: 8, full: 15, target: 15 }) },
   todayPossibleDailyPoints: { type: Number, default: 15 },
@@ -109,6 +113,9 @@ const emit = defineEmits([
   'delete-protocol',
   'import-protocol',
   'toggle-notifications',
+  'test-notification',
+  'recheck-notifications',
+  'request-exact-alarm',
 ]);
 
 const activeSection = ref('reminders');
@@ -149,6 +156,17 @@ const sectionMeta = {
 
 const reminderBlocked = computed(() => props.notificationPermission === 'denied');
 const remindersOn = computed(() => props.notificationsEnabled && props.notificationPermission === 'granted');
+const reminderDeviceLabel = computed(() => {
+  if (props.deviceEnvironment === 'android-app') return 'Android app';
+  if (props.deviceEnvironment === 'pwa') return 'Installed app';
+  return 'Web browser';
+});
+const nextAlertCopy = computed(() => {
+  const preview = props.nextReminderPreview;
+  if (preview?.time) return `${preview.time}, ${preview.name}`;
+  if (preview?.timedCount > 0) return 'All timed habits completed for today';
+  return 'No start times saved yet';
+});
 const { dialog, initialFocus, keepTabInside } = useDialogFocus(() => props.isOpen, () => props.focusReturnTarget);
 
 const sectionHasBufferedSave = computed(() => activeSection.value === 'scoring' || activeSection.value === 'schedule');
@@ -967,29 +985,106 @@ watch(
                   <h4 id="habuilt-reminders-title" class="pset-h4">Habit reminders</h4>
                   <p class="pset-muted">Get a notification on this device when a scheduled habit starts.</p>
                 </div>
-                <span class="pset-status-pill" :class="{ 'pset-status-pill--active': remindersOn }">
-                  {{ !notificationsSupported ? 'Unavailable' : reminderBlocked ? 'Blocked' : remindersOn ? 'On' : 'Paused' }}
-                </span>
+                <div class="pset-reminder-badges">
+                  <span class="pset-tag">{{ reminderDeviceLabel }}</span>
+                  <span class="pset-status-pill" :class="{ 'pset-status-pill--active': remindersOn }">
+                    {{ !notificationsSupported ? 'Unavailable' : reminderBlocked ? 'Blocked' : remindersOn ? 'On' : 'Paused' }}
+                  </span>
+                </div>
               </div>
 
               <div class="pset-panel__row" aria-live="polite">
-                <p v-if="!notificationsSupported" class="pset-muted">
+                <p v-if="!notificationsSupported && iosInstallNeeded" class="pset-muted">
+                  On iPhone or iPad, tap Share and Add to Home Screen, then turn reminders on from the installed app.
+                </p>
+                <p v-else-if="!notificationsSupported" class="pset-muted">
                   Notifications are not supported in this browser or device view.
                 </p>
                 <p v-else-if="reminderBlocked" class="pset-muted">
-                  Notifications are blocked. Allow notifications for Habuilt in your browser or system settings, then return here.
+                  Notifications are blocked. Allow notifications for Habuilt in {{ deviceEnvironment === 'android-app' ? 'Android App notifications' : 'browser site settings' }}, then tap Recheck status.
                 </p>
                 <p v-else class="pset-muted">
                   {{ remindersOn ? 'Scheduled habits will notify you at their saved start times.' : 'Reminders are currently paused on this device.' }}
                 </p>
               </div>
 
-              <div v-if="notificationsSupported && !reminderBlocked" class="pset-actions-start">
-                <button type="button" class="pset-btn pset-btn--secondary" @click="emit('toggle-notifications')">
+              <div v-if="notificationsSupported" class="pset-actions-start">
+                <button
+                  v-if="!reminderBlocked"
+                  id="proto-toggle-reminders-btn"
+                  type="button"
+                  class="pset-btn"
+                  :class="remindersOn ? 'pset-btn--secondary' : 'pset-btn--primary'"
+                  @click="emit('toggle-notifications')"
+                >
                   <Bell :size="16" aria-hidden="true" />
                   <span>{{ remindersOn ? 'Pause reminders' : 'Enable reminders' }}</span>
                 </button>
+                <button
+                  v-if="remindersOn"
+                  id="proto-test-reminder-btn"
+                  type="button"
+                  class="pset-btn pset-btn--secondary"
+                  @click="emit('test-notification')"
+                >
+                  <Check :size="16" aria-hidden="true" />
+                  <span>Send test reminder</span>
+                </button>
+                <button
+                  v-if="reminderBlocked"
+                  id="proto-recheck-reminder-btn"
+                  type="button"
+                  class="pset-btn pset-btn--secondary"
+                  @click="emit('recheck-notifications')"
+                >
+                  <RotateCcw :size="16" aria-hidden="true" />
+                  <span>Recheck status</span>
+                </button>
               </div>
+            </div>
+
+            <div class="pset-panel">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 class="pset-h4">Schedule and delivery</h4>
+                  <p class="pset-muted">Local alerts follow the start times saved on your Habits list.</p>
+                </div>
+              </div>
+
+              <dl class="pset-reminder-facts">
+                <div class="pset-reminder-fact">
+                  <dt>Device mode</dt>
+                  <dd>{{ reminderDeviceLabel }}</dd>
+                </div>
+                <div class="pset-reminder-fact">
+                  <dt>Next alert today</dt>
+                  <dd class="mono-num">
+                    <template v-if="nextReminderPreview?.time">
+                      <span>{{ nextReminderPreview.time }}</span>, {{ nextReminderPreview.name }}
+                    </template>
+                    <template v-else>{{ nextAlertCopy }}</template>
+                  </dd>
+                </div>
+                <div v-if="deviceEnvironment === 'android-app'" class="pset-reminder-fact">
+                  <dt>Exact alarm timing</dt>
+                  <dd class="pset-reminder-fact__inline">
+                    <span>{{ exactAlarmState === 'granted' ? 'Exact timing active' : 'Delayed by battery saver' }}</span>
+                    <button
+                      v-if="exactAlarmState !== 'granted'"
+                      id="proto-exact-alarm-btn"
+                      type="button"
+                      class="pset-btn pset-btn--secondary pset-btn--compact"
+                      @click="emit('request-exact-alarm')"
+                    >
+                      Allow exact timing
+                    </button>
+                  </dd>
+                </div>
+              </dl>
+
+              <p v-if="notificationsSupported && deviceEnvironment !== 'android-app'" class="pset-muted">
+                Browser and PWA background alerts depend on device battery optimization. Keep Habuilt allowed to run in the background, or use the Android app for OS-level alarms.
+              </p>
             </div>
           </section>
 
@@ -2256,6 +2351,61 @@ watch(
   color: var(--ps-ink);
 }
 
+.pset-reminder-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pset-reminder-facts {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--ps-line);
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface);
+}
+
+.pset-reminder-fact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.pset-reminder-fact + .pset-reminder-fact {
+  padding-top: 12px;
+  border-top: 1px solid var(--ps-line);
+}
+
+.pset-reminder-fact dt {
+  font-size: 0.85rem;
+  color: var(--ps-muted);
+}
+
+.pset-reminder-fact dd {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ps-ink);
+  overflow-wrap: anywhere;
+}
+
+.pset-reminder-fact__inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.pset-btn--compact {
+  padding: 8px 12px;
+  font-size: 0.8125rem;
+}
+
 .pset-note-banner {
   display: flex;
   align-items: flex-start;
@@ -3037,6 +3187,14 @@ watch(
   .pset-footer {
     padding-left: 16px;
     padding-right: 16px;
+  }
+
+  .pset-header {
+    padding-top: max(16px, env(safe-area-inset-top, 0px));
+  }
+
+  .pset-footer {
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
   }
 
   .pset-layout {

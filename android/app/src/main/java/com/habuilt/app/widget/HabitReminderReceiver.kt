@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.habuilt.app.MainActivity
+import com.habuilt.app.R
 
 /**
  * Shows the habit name and start time, then opens the app when tapped.
@@ -18,7 +19,7 @@ class HabitReminderReceiver : BroadcastReceiver() {
         if (intent?.action != HabitReminderScheduler.ACTION_HABIT_REMINDER) return
         val name = intent.getStringExtra("habit_name")?.ifBlank { "Habit" } ?: "Habit"
         val time = intent.getStringExtra("habit_time").orEmpty()
-        val title = if (time.isNotBlank()) "$name · $time" else name
+        val title = if (time.isNotBlank()) "$name at $time" else name
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -42,9 +43,11 @@ class HabitReminderReceiver : BroadcastReceiver() {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setSmallIcon(R.drawable.ic_stat_habuilt)
+            .setColor(0xFFD9F27A.toInt())
             .setContentTitle(title)
             .setContentText("Starts now.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(content)
             .build()

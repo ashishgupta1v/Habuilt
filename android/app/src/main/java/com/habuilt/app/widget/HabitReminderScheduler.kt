@@ -22,6 +22,10 @@ object HabitReminderScheduler {
     fun scheduleNext(context: Context) {
         try {
             val prefs = context.getSharedPreferences(LaravelCheckInClient.PREFS, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("reminders_enabled", true)) {
+                cancel(context)
+                return
+            }
             val habits = JSONArray(prefs.getString("habits_json", "[]") ?: "[]")
             val schedule = JSONObject(prefs.getString("schedule_json", "{}") ?: "{}")
             val next = nextStart(habits, schedule) ?: run {
@@ -77,8 +81,11 @@ object HabitReminderScheduler {
             val day = Calendar.getInstance()
             day.add(Calendar.DAY_OF_YEAR, offset)
             val dayNumber = day.get(Calendar.DAY_OF_MONTH)
+            val jsDow = day.get(Calendar.DAY_OF_WEEK) - 1
             for (index in 0 until habits.length()) {
                 val habit = habits.optJSONObject(index) ?: continue
+                if (habit.optBoolean("archived", false)) continue
+                if (!isScheduledForDow(habit, jsDow)) continue
                 if (offset == 0 && completedToday(habit, dayNumber)) continue
                 val window = HabuiltDueNowWidget.getScheduleForHabit(habit, schedule) ?: continue
                 val at = Calendar.getInstance()
@@ -99,6 +106,30 @@ object HabitReminderScheduler {
             }
         }
         return best
+    }
+
+    private fun isScheduledForDow(habit: JSONObject, dow: Int): Boolean {
+        val daysOfWeek = habit.optJSONArray("daysOfWeek")
+        if (daysOfWeek != null && daysOfWeek.length() > 0) {
+            return listContainsDow(daysOfWeek, dow)
+        }
+        return when (habit.optString("scheduleType", "daily")) {
+            "weekdays" -> dow in 1..5
+            "weekends" -> dow == 0 || dow == 6
+            "custom" -> {
+                val customDays = habit.optJSONArray("customDays") ?: return true
+                listContainsDow(customDays, dow)
+            }
+            else -> true
+        }
+    }
+
+    private fun listContainsDow(values: JSONArray, dow: Int): Boolean {
+        for (i in 0 until values.length()) {
+            val n = values.optInt(i, -1)
+            if (n == dow || (dow == 0 && n == 7)) return true
+        }
+        return false
     }
 
     private fun completedToday(habit: JSONObject, day: Int): Boolean {

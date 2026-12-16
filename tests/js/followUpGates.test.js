@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   ACCOUNT_EXPORT_PATH,
   accountMenuAction,
@@ -250,4 +251,29 @@ test('account export starts the existing export route', () => {
   assert.equal(action.path, ACCOUNT_EXPORT_PATH);
   assert.equal(action.path, '/api/account-export');
   assert.equal(accountMenuAction('protocol-settings').opensProtocolSettings, true);
+});
+
+test('Android and PWA reminders rotate SW cache, honor pause state, and drop pictographs', () => {
+  const sw = readFileSync(new URL('../../public/sw.js', import.meta.url), 'utf8');
+  const hook = readFileSync(new URL('../../resources/js/Composables/useDueNowNotifications.js', import.meta.url), 'utf8');
+  const scheduler = readFileSync(new URL('../../android/app/src/main/java/com/habuilt/app/widget/HabitReminderScheduler.kt', import.meta.url), 'utf8');
+  const receiver = readFileSync(new URL('../../android/app/src/main/java/com/habuilt/app/widget/HabitReminderReceiver.kt', import.meta.url), 'utf8');
+  const drawable = readFileSync(new URL('../../android/app/src/main/res/drawable/ic_stat_habuilt.xml', import.meta.url), 'utf8');
+
+  assert.match(sw, /searchParams\.get\('v'\)/);
+  assert.match(sw, /ACTIVE_CACHE_NAME/);
+  assert.match(sw, /\/build\/manifest\.json/);
+  assert.doesNotMatch(sw, /const CACHE_NAME = 'habuilt-cache-2026-12-15'/);
+
+  assert.match(hook, /habitDueOnDate/);
+  assert.match(hook, /allowWhileIdle:\s*true/);
+  assert.match(hook, /ic_stat_habuilt/);
+  assert.match(hook, /openExactAlarmSettings/);
+  assert.match(hook, /navigator\.serviceWorker\.ready/);
+  assert.doesNotMatch(hook, /⚡|⏰|#10B981/);
+
+  assert.match(scheduler, /reminders_enabled/);
+  assert.match(scheduler, /isScheduledForDow/);
+  assert.match(receiver, /R\.drawable\.ic_stat_habuilt/);
+  assert.match(drawable, /<vector/);
 });

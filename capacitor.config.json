@@ -15,6 +15,11 @@
     "StatusBar": {
       "style": "DARK",
       "backgroundColor": "#F7F8F2"
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_habuilt",
+      "iconColor": "#D9F27A",
+      "sound": "default"
     }
   }
 }

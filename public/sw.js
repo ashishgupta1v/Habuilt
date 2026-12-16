@@ -1,7 +1,13 @@
-// Habuilt Service Worker — auto-versioned cache with stale-while-revalidate for hashed assets
-// Version is bumped by registration query string (?v=timestamp) from app.js
-
-const CACHE_NAME = 'habuilt-cache-2026-12-15';
+// Habuilt Service Worker — versioned per deploy via ?v=__BUILD_TIME__
+const CACHE_NAME = 'habuilt-cache-2026-12-16';
+const ACTIVE_CACHE_NAME = (() => {
+  try {
+    const ver = new URL(self.location.href).searchParams.get('v');
+    return ver ? `${CACHE_NAME}-${ver}` : CACHE_NAME;
+  } catch {
+    return CACHE_NAME;
+  }
+})();
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -14,7 +20,7 @@ const SHELL_ASSETS = [
 // Install — cache shell, skip waiting immediately
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
+    caches.open(ACTIVE_CACHE_NAME).then((cache) =>
       cache.addAll(SHELL_ASSETS).catch(() => {})
     )
   );
@@ -27,7 +33,7 @@ self.addEventListener('activate', (event) => {
     (async () => {
       const names = await caches.keys();
       await Promise.all(
-        names.filter((n) => n !== CACHE_NAME && n !== 'habuilt-action-queue').map((n) => caches.delete(n))
+        names.filter((n) => n !== ACTIVE_CACHE_NAME && n !== 'habuilt-action-queue').map((n) => caches.delete(n))
       );
       await self.clients.claim();
       await armStoredReminders();
@@ -47,13 +53,19 @@ self.addEventListener('fetch', (event) => {
   if (url.hostname.includes('supabase') || url.pathname.startsWith('/api/') || url.pathname.startsWith('/downloads/')) return;
   if (url.pathname === '/auth/reset-password') return;
 
-  // HTML pages — network first, fall back to cache
-  if (request.mode === 'navigate' || request.headers.get('accept')?.includes('text/html')) {
+  // HTML pages and Vite manifest — network first, fall back to cache
+  if (
+    request.mode === 'navigate'
+    || request.headers.get('accept')?.includes('text/html')
+    || url.pathname === '/build/manifest.json'
+  ) {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          if (response && response.ok && response.type === 'basic') {
+            const clone = response.clone();
+            caches.open(ACTIVE_CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
           return response;
         })
         .catch(() => caches.match(request, { ignoreSearch: true }).then((cached) => cached || caches.match('/', { ignoreSearch: true })))
@@ -73,8 +85,10 @@ self.addEventListener('fetch', (event) => {
       event.respondWith(
         caches.match(request).then((cached) =>
           cached || fetch(request).then((response) => {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+            if (response && response.ok && response.type === 'basic') {
+              const clone = response.clone();
+              caches.open(ACTIVE_CACHE_NAME).then((cache) => cache.put(request, clone));
+            }
             return response;
           })
         )
@@ -84,8 +98,10 @@ self.addEventListener('fetch', (event) => {
         caches.match(request).then((cached) => {
           const networkFetch = fetch(request)
             .then((response) => {
-              const clone = response.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+              if (response && response.ok && response.type === 'basic') {
+                const clone = response.clone();
+                caches.open(ACTIVE_CACHE_NAME).then((cache) => cache.put(request, clone));
+              }
               return response;
             })
             .catch(() => cached);

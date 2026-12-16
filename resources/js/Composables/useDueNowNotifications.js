@@ -1,6 +1,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { reminderScheduleAt } from '@/lib/followUpGates';
+import { habitDueOnDate } from '@/lib/todaySummary';
 import { LocalNotifications } from '@capacitor/local-notifications';
 
 export function useDueNowNotifications({
@@ -18,7 +19,18 @@ export function useDueNowNotifications({
   const isWebSupported = typeof window !== 'undefined' && 'Notification' in window && 'serviceWorker' in navigator;
   const isSupported = isNative || isWebSupported;
 
+  const isStandalonePwa = typeof window !== 'undefined' && !isNative && (
+    window.matchMedia?.('(display-mode: standalone)')?.matches
+    || window.navigator?.standalone === true
+  );
+  const isIosSafariTab = typeof navigator !== 'undefined' && !isNative && !isStandalonePwa && (
+    /iPad|iPhone|iPod/.test(navigator.userAgent)
+    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  );
+  const deviceEnvironment = isNative ? 'android-app' : isStandalonePwa ? 'pwa' : 'browser';
+
   const permissionState = ref('prompt');
+  const exactAlarmState = ref(isNative ? 'prompt' : 'granted');
   const notificationsEnabled = ref(
     typeof localStorage !== 'undefined'
       ? localStorage.getItem('habuilt.dueNowNotifications.enabled') !== 'false'
@@ -49,8 +61,18 @@ export function useDueNowNotifications({
     }
   };
 
-  const scheduleWasSaved = () => (
-    typeof localStorage !== 'undefined' && localStorage.getItem('habuilt.schedule.saved') === '1'
+  const markScheduleSaved = () => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('habuilt.schedule.saved', '1');
+      }
+    } catch { /* storage unavailable */ }
+  };
+
+  const canScheduleNotifications = () => (
+    typeof localStorage !== 'undefined'
+    && (localStorage.getItem('habuilt.schedule.saved') === '1'
+      || (Array.isArray(habits?.value) && habits.value.some((habit) => Boolean(habitTimeSchedule?.[habit.id]?.start))))
   );
 
   const cleanHabitName = (habit) => {
@@ -68,7 +90,7 @@ export function useDueNowNotifications({
     const name = cleanHabitName(habit);
     const time = clockLabel(sched?.start);
     return {
-      title: time ? `${name} · ${time}` : name,
+      title: time ? `${name} at ${time}` : name,
       body: 'Starts now.',
       time,
       actionTitle: 'Open',
@@ -86,12 +108,12 @@ export function useDueNowNotifications({
             actions: [
               {
                 id: 'MARK_DONE',
-                title: '✓ Mark Done (+pts)',
+                title: 'Mark done',
                 foreground: false,
               },
               {
                 id: 'OPEN_APP',
-                title: 'Open Dashboard',
+                title: 'Open Habuilt',
                 foreground: true,
               },
             ],
@@ -103,7 +125,7 @@ export function useDueNowNotifications({
     }
   };
 
-  // Read the current permission. The prompt itself waits until a schedule is saved.
+  // Read the current permission and Android exact-alarm capability.
   const checkInitialPermission = async () => {
     if (isNative) {
       try {
@@ -112,9 +134,18 @@ export function useDueNowNotifications({
       } catch (err) {
         console.warn('Native permission check note:', err);
       }
+      try {
+        if (typeof LocalNotifications.checkExactNotificationSetting === 'function') {
+          const exact = await LocalNotifications.checkExactNotificationSetting();
+          exactAlarmState.value = exact?.exact_alarm || 'granted';
+        }
+      } catch (err) {
+        console.warn('Native exact alarm check note:', err);
+      }
     } else if (isWebSupported) {
       permissionState.value = Notification.permission;
     }
+    return { permission: permissionState.value, exactAlarm: exactAlarmState.value };
   };
 
   // Request Permission
@@ -127,8 +158,11 @@ export function useDueNowNotifications({
         if (res.display === 'granted') {
           notificationsEnabled.value = true;
           localStorage.setItem('habuilt.dueNowNotifications.enabled', 'true');
+          markScheduleSaved();
           await initNotificationChannel();
           await registerNativeActionTypes();
+          await checkInitialPermission();
+          await scheduleDailyHabitAlerts(true);
           syncDueNowNotification();
           return true;
         }
@@ -138,6 +172,8 @@ export function useDueNowNotifications({
         if (perm === 'granted') {
           notificationsEnabled.value = true;
           localStorage.setItem('habuilt.dueNowNotifications.enabled', 'true');
+          markScheduleSaved();
+          await scheduleDailyHabitAlerts(true);
           syncDueNowNotification();
           return true;
         }
@@ -152,12 +188,32 @@ export function useDueNowNotifications({
     }
   };
 
+  const openExactAlarmSettings = async () => {
+    if (!isNative || typeof LocalNotifications.changeExactNotificationSetting !== 'function') {
+      return exactAlarmState.value;
+    }
+    try {
+      const result = await LocalNotifications.changeExactNotificationSetting();
+      exactAlarmState.value = result?.exact_alarm || exactAlarmState.value;
+      if (exactAlarmState.value === 'granted' && notificationsEnabled.value && permissionState.value === 'granted') {
+        await scheduleDailyHabitAlerts(true);
+      }
+    } catch (err) {
+      console.warn('Unable to open exact alarm settings:', err);
+    }
+    return exactAlarmState.value;
+  };
+
   const toggleNotifications = async () => {
-    if (!isSupported || permissionState.value === 'denied') return false;
+    if (!isSupported) return false;
+    await checkInitialPermission();
+    if (permissionState.value === 'denied') return false;
     if (permissionState.value !== 'granted') return requestPermission();
     if (!notificationsEnabled.value) {
       notificationsEnabled.value = true;
       localStorage.setItem('habuilt.dueNowNotifications.enabled', 'true');
+      markScheduleSaved();
+      await scheduleDailyHabitAlerts(true);
       syncDueNowNotification();
       return true;
     }
@@ -226,9 +282,28 @@ export function useDueNowNotifications({
     return Math.abs(hash % 900000) + 1000;
   };
 
+  const getActiveServiceWorker = async (timeoutMs = 700) => {
+    if (!isWebSupported || !navigator.serviceWorker) return null;
+    if (navigator.serviceWorker.controller) {
+      return { registration: null, target: navigator.serviceWorker.controller };
+    }
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg?.active) return { registration: reg, target: reg.active };
+      const ready = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+      ]);
+      if (ready) {
+        return { registration: ready, target: navigator.serviceWorker.controller || ready.active };
+      }
+    } catch { /* SW unavailable or blocked */ }
+    return null;
+  };
+
   // Schedule upcoming habit alerts for the entire day (Runs once per day/schedule load)
   const scheduleDailyHabitAlerts = async (force = false) => {
-    if (!scheduleWasSaved()) return;
+    if (!canScheduleNotifications()) return;
     if (!notificationsEnabled.value || permissionState.value !== 'granted') return;
     if (!isCurrentMonth?.value) return;
 
@@ -251,6 +326,7 @@ export function useDueNowNotifications({
         const when = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset);
         const alertDay = when.getDate();
         for (const h of habitList) {
+          if (!habitDueOnDate(h, when)) continue;
           if (dayOffset === 0 && hasCompletedDay && hasCompletedDay(h, alertDay)) continue;
           if (dayOffset === 0 && isHabitNotifiedToday(h.id, alertDay)) continue;
 
@@ -279,8 +355,19 @@ export function useDueNowNotifications({
       }
 
       if (isNative) {
+        if (force) {
+          try {
+            const pending = await LocalNotifications.getPending();
+            if (pending?.notifications?.length) {
+              await LocalNotifications.cancel({
+                notifications: pending.notifications.map(({ id }) => ({ id })),
+              });
+            }
+          } catch { /* ignore stale pending cancel */ }
+        }
         if (nativeAlerts.length > 0) {
           try {
+            const useExact = exactAlarmState.value === 'granted';
             await LocalNotifications.schedule({
               notifications: nativeAlerts.map((alert) => ({
                 id: hashHabitId(`${alert.habitId}-${alert.day}`),
@@ -289,9 +376,11 @@ export function useDueNowNotifications({
                 channelId: 'habuilt_reminders',
                 actionTypeId: 'HABUILT_HABIT_ACTION',
                 extra: { habitId: alert.habitId, day: alert.day },
-                schedule: { at: alert.at },
+                schedule: { at: alert.at, allowWhileIdle: true },
+                foreground: true,
+                isExactNotification: useExact,
                 sound: 'default',
-                smallIcon: 'ic_launcher_round',
+                smallIcon: 'ic_stat_habuilt',
                 iconColor: '#D9F27A',
               })),
             });
@@ -307,15 +396,14 @@ export function useDueNowNotifications({
 
       if (webAlerts.length > 0) {
         try {
-          const registration = await navigator.serviceWorker.ready;
-          if (!notificationsEnabled.value) return;
-          const target = navigator.serviceWorker.controller || registration.active;
-          target?.postMessage({
+          const sw = await getActiveServiceWorker();
+          if (!notificationsEnabled.value || !sw) return;
+          sw.target?.postMessage({
             type: 'SCHEDULE_HABIT_ALERTS',
             payload: webAlerts,
           });
-          if (registration.periodicSync) {
-            await registration.periodicSync.register('habuilt-habit-reminder', { minInterval: 60 * 60 * 1000 });
+          if (sw.registration?.periodicSync) {
+            await sw.registration.periodicSync.register('habuilt-habit-reminder', { minInterval: 60 * 60 * 1000 });
           }
         } catch { /* the service worker arms whatever it already stored */ }
       }
@@ -330,7 +418,7 @@ export function useDueNowNotifications({
 
   // Sync Immediate Due Now Notification (when user has app open or task transitions to due)
   const syncDueNowNotification = async () => {
-    if (!scheduleWasSaved()) return;
+    if (!canScheduleNotifications()) return;
     if (!isSupported || !notificationsEnabled.value || permissionState.value !== 'granted') return;
     if (!isCurrentMonth?.value) {
       dismissDueNowNotification();
@@ -365,9 +453,10 @@ export function useDueNowNotifications({
     const copy = getNotificationCopy(habit, sched);
     const startAt = reminderScheduleAt(sched?.start, new Date());
 
-    // 1. Native Android Local Notification at the saved start.
+    // 1. Native Android Local Notification at the saved start (or immediate if already inside window).
     if (isNative && startAt) {
       try {
+        const triggerAt = startAt.triggerTimestamp > Date.now() ? startAt.at : new Date(Date.now() + 300);
         await LocalNotifications.cancel({ notifications: [{ id: notifId }] });
         await LocalNotifications.schedule({
           notifications: [
@@ -381,9 +470,11 @@ export function useDueNowNotifications({
                 habitId: habit.id,
                 day: day,
               },
-              schedule: { at: startAt.at },
+              schedule: { at: triggerAt, allowWhileIdle: true },
+              foreground: true,
+              isExactNotification: exactAlarmState.value === 'granted',
               sound: 'default',
-              smallIcon: 'ic_launcher_round',
+              smallIcon: 'ic_stat_habuilt',
               iconColor: '#D9F27A',
             },
           ],
@@ -392,22 +483,27 @@ export function useDueNowNotifications({
       } catch (e) {
         console.warn('Native local notification dispatch warning:', e);
       }
-    } 
+    }
     // 2. Web / Service Worker fallback
-    else if (navigator.serviceWorker && navigator.serviceWorker.controller) {
-      navigator.serviceWorker.controller.postMessage({
-        type: 'SHOW_DUE_NOW_NOTIFICATION',
-        payload: {
-          habitId: habit.id,
-          habitName: cleanHabitName(habit),
-          title: copy.title,
-          time: copy.time,
-          timeLabel: copy.time,
-          day: day,
-          customBody: copy.body,
-        },
-      });
-      markHabitNotifiedToday(habit.id, day);
+    else if (isWebSupported) {
+      try {
+        const sw = await getActiveServiceWorker();
+        if (sw?.target) {
+          sw.target.postMessage({
+            type: 'SHOW_DUE_NOW_NOTIFICATION',
+            payload: {
+              habitId: habit.id,
+              habitName: cleanHabitName(habit),
+              title: copy.title,
+              time: copy.time,
+              timeLabel: copy.time,
+              day: day,
+              customBody: copy.body,
+            },
+          });
+          markHabitNotifiedToday(habit.id, day);
+        }
+      } catch { /* SW may still be installing */ }
     }
   };
 
@@ -570,15 +666,15 @@ export function useDueNowNotifications({
     { deep: true }
   );
 
-  // Send Test Notification (for desktop / mobile testing)
+  // Send Test Notification (Android native + Web/PWA ready)
   const sendTestNotification = async () => {
     if (!isSupported) return false;
     if (permissionState.value !== 'granted') {
       const granted = await requestPermission();
       if (!granted) return false;
     }
-    const title = '⚡ Due Now: Test Habit (+2 pts)';
-    const body = '⏰ Test Routine • +2 pts\nTap [Mark Done] to test 1-tap tracking without opening the app.';
+    const title = 'Habuilt test reminder';
+    const body = 'Device alerts are working for your saved habit start times.';
 
     if (isNative) {
       try {
@@ -594,10 +690,12 @@ export function useDueNowNotifications({
                 habitId: 'test-habit',
                 day: new Date().getDate(),
               },
-              schedule: { at: new Date(Date.now() + 500) },
+              schedule: { at: new Date(Date.now() + 500), allowWhileIdle: true },
+              foreground: true,
+              isExactNotification: exactAlarmState.value === 'granted',
               sound: 'default',
-              smallIcon: 'ic_launcher_round',
-              iconColor: '#10B981',
+              smallIcon: 'ic_stat_habuilt',
+              iconColor: '#D9F27A',
             },
           ],
         });
@@ -605,26 +703,44 @@ export function useDueNowNotifications({
       } catch (e) {
         console.warn('Native test notification error:', e);
       }
-    } else if (navigator.serviceWorker && navigator.serviceWorker.controller) {
-      navigator.serviceWorker.controller.postMessage({
-        type: 'SHOW_DUE_NOW_NOTIFICATION',
-        payload: {
-          habitId: 'test-habit',
-          habitName: 'Test Habit',
-          points: 2,
-          timeLabel: 'Testing Mode',
-          day: new Date().getDate(),
-          customBody: body,
-        },
-      });
-      return true;
-    } else if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification(title, {
-        body,
-        icon: '/icons/icon-192x192.png',
-        badge: '/icons/badge-monochrome-96.png',
-      });
-      return true;
+    } else if (isWebSupported) {
+      try {
+        const sw = await getActiveServiceWorker();
+        if (sw?.target) {
+          sw.target.postMessage({
+            type: 'SHOW_DUE_NOW_NOTIFICATION',
+            payload: {
+              habitId: 'test-habit',
+              habitName: 'Habuilt test reminder',
+              title,
+              points: 2,
+              timeLabel: '',
+              day: new Date().getDate(),
+              customBody: body,
+            },
+          });
+          return true;
+        }
+        if (typeof sw?.registration?.showNotification === 'function') {
+          await sw.registration.showNotification(title, {
+            body,
+            icon: '/icons/icon-192x192.png',
+            badge: '/icons/badge-monochrome-96.png',
+            tag: 'habuilt-test-reminder',
+          });
+          return true;
+        }
+      } catch (e) {
+        console.warn('SW test notification fallback:', e);
+      }
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification(title, {
+          body,
+          icon: '/icons/icon-192x192.png',
+          badge: '/icons/badge-monochrome-96.png',
+        });
+        return true;
+      }
     }
     return false;
   };
@@ -633,10 +749,8 @@ export function useDueNowNotifications({
     const habitList = habits?.value || [];
     const hasTime = habitList.some((habit) => habitTimeSchedule?.[habit.id]?.start);
     if (!hasTime) return false;
-    const alreadySaved = scheduleWasSaved();
-    try {
-      localStorage.setItem('habuilt.schedule.saved', '1');
-    } catch { /* storage unavailable */ }
+    const alreadySaved = typeof localStorage !== 'undefined' && localStorage.getItem('habuilt.schedule.saved') === '1';
+    markScheduleSaved();
     if (!notificationsEnabled.value) return false;
     if (permissionState.value !== 'granted') {
       const shouldAsk = prompt || !alreadySaved;
@@ -650,11 +764,18 @@ export function useDueNowNotifications({
     return true;
   };
 
-    return {
+  return {
     isSupported,
+    isNative,
+    isStandalonePwa,
+    isIosSafariTab,
+    deviceEnvironment,
     permissionState,
+    exactAlarmState,
     notificationsEnabled,
     requestPermission,
+    recheckPermission: checkInitialPermission,
+    openExactAlarmSettings,
     armSavedSchedule,
     toggleNotifications,
     sendTestNotification,

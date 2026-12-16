@@ -42,6 +42,7 @@ export function useNativeWidget() {
     adherenceRate,
     complianceStatus,
     clinicalDirective,
+    notificationsEnabled,
   }) => {
     if (!isNative) return;
 
@@ -62,6 +63,7 @@ export function useNativeWidget() {
           adherenceRate: Number.isFinite(Number(adherenceRate)) ? Number(adherenceRate) : 0,
           complianceStatus: String(complianceStatus || 'Active Protocol'),
           clinicalDirective: String(clinicalDirective || ''),
+          remindersEnabled: notificationsEnabled !== false,
         });
       }
     } catch (err) {

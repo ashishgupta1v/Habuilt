@@ -166,3 +166,18 @@ test('TodayPlan uses Calm Ivory tokens, daily goal summary, phase grouping, and 
   assert.doesNotMatch(plan, /#fff\b|#ffffff\b|transition:\s*(?:all|width)\b/i);
   assert.doesNotMatch(indicator, /#fff\b|#ffffff\b/i);
 });
+
+test('Settings Reminders upgrades Android/PWA reliability, status facts, and recovery controls', () => {
+  const modal = readFileSync(
+    new URL('../../resources/js/Components/Modals/ProtocolSettingsModal.vue', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(modal, /proto-toggle-reminders-btn/);
+  assert.match(modal, /proto-test-reminder-btn/);
+  assert.match(modal, /proto-recheck-reminder-btn/);
+  assert.match(modal, /proto-exact-alarm-btn/);
+  assert.match(modal, /pset-reminder-facts/);
+  assert.match(modal, /safe-area-inset-top/);
+  assert.doesNotMatch(modal, /#fff\b|#ffffff\b|transition:\s*(?:all|width)\b/i);
+});
