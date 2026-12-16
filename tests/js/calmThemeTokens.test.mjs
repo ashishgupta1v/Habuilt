@@ -240,3 +240,20 @@ test('Review and Insights use Warm Multi-Accent Calm tokens and native progress 
   assert.match(cockpit, /<progress[\s\S]*id="hydration-track-bar"/);
   assert.match(cockpit, /tools-energy-pill/);
 });
+
+test('Focus station and Shared day use Warm Multi-Accent Calm tokens cleanly', () => {
+  const focus = readFileSync(new URL('../../resources/js/Components/Focus/DeepWorkStation.vue', import.meta.url), 'utf8');
+  const household = readFileSync(new URL('../../resources/js/Components/Household/HouseholdDayCard.vue', import.meta.url), 'utf8');
+  const forbidden = /#fff\b|#ffffff\b|#607630|#0d9488|#00B4A0|#00E5C9|#07111D|#090d16|rgba\(\s*79\s*,\s*211\s*,\s*190|transition:\s*(?:all|width)\b/i;
+
+  for (const [label, src] of [['DeepWorkStation', focus], ['HouseholdDayCard', household]]) {
+    assert.doesNotMatch(src, forbidden, label);
+    assert.match(src, /prefers-reduced-motion:\s*reduce/, label);
+  }
+
+  assert.match(focus, /focus-deck__presets/);
+  assert.match(focus, /focus-deck__sounds/);
+  assert.match(focus, /var\(--focus-ring-start\)/);
+  assert.match(household, /household-day__person--partner/);
+  assert.match(household, /household-day__anchor--violet/);
+});
