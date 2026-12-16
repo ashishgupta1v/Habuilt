@@ -292,10 +292,11 @@ final class HouseholdSundayRewardTest extends TestCase
             ->getJson('/api/sunday-review?date='.$this->today)
             ->assertOk()
             ->assertJsonPath('completed_slots', 3)
-            ->assertJsonPath('missed_slots', 3)
+            ->assertJsonPath('missed_slots', 2)
+            ->assertJsonPath('open_slots', 1)
             ->assertJsonPath('streak', 4)
             ->assertJsonPath('title', 'Week of 2-4 Nov')
-            ->assertJsonPath('share_text', "Week of 2-4 Nov\nCompleted: 3\nMissed: 3\nStreak: 4 days");
+            ->assertJsonPath('share_text', "Week of 2-4 Nov\nCompleted: 3\nOpen today: 1\nMissed: 2\nStreak: 4 days");
     }
 
     public function test_reward_overspend_returns_422_and_balance_ignores_client_input(): void

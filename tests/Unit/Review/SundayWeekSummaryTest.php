@@ -20,11 +20,12 @@ final class SundayWeekSummaryTest extends TestCase
 
         self::assertSame('2026-11-02', $summary['week_start']);
         self::assertSame(3, $summary['completed_slots']);
-        self::assertSame(3, $summary['missed_slots']);
+        self::assertSame(1, $summary['open_slots']);
+        self::assertSame(2, $summary['missed_slots']);
         self::assertSame(4, $summary['streak']);
         self::assertSame('Week of 2-4 Nov', $summary['title']);
         self::assertSame(
-            "Week of 2-4 Nov\nCompleted: 3\nMissed: 3\nStreak: 4 days",
+            "Week of 2-4 Nov\nCompleted: 3\nOpen today: 1\nMissed: 2\nStreak: 4 days",
             $summary['share_text'],
         );
     }
@@ -40,6 +41,7 @@ final class SundayWeekSummaryTest extends TestCase
         ], '2026-11-07');
 
         self::assertSame(5, $summary['missed_slots']);
+        self::assertSame(0, $summary['open_slots']);
         self::assertSame(0, $summary['completed_slots']);
         self::assertSame('Week of 2-7 Nov', $summary['title']);
         self::assertStringNotContainsString('Desk', $summary['share_text']);
@@ -56,6 +58,7 @@ final class SundayWeekSummaryTest extends TestCase
 
         self::assertSame(1, $summary['completed_slots']);
         self::assertSame(0, $summary['missed_slots']);
+        self::assertSame(0, $summary['open_slots']);
         self::assertSame(1, $summary['streak']);
         self::assertCount(7, $summary['days']);
     }

@@ -1662,18 +1662,23 @@ const monthlyTotalEarned = computed(() => {
 const rewardBalanceFromServer = ref(null);
 const serverSundaySummary = ref(null);
 
-const localDateKey = () => {
+const reviewDate = computed(() => {
+  if (props.today) return props.today;
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-};
+});
 
 const localSundaySummary = computed(() => summarizeSundayReview({
-  today: localDateKey(),
+  today: reviewDate.value,
   habits: localHabits.value || [],
   checkIns: checkInsFromHabits(localHabits.value || [], props.year, props.month),
 }));
 
-const sundaySummary = computed(() => serverSundaySummary.value || localSundaySummary.value);
+const sundaySummary = computed(() => (
+  serverSundaySummary.value?.week_end === reviewDate.value
+    ? serverSundaySummary.value
+    : localSundaySummary.value
+));
 
 const sundayWeekDays = computed(() => (
   Array.isArray(sundaySummary.value?.days) && sundaySummary.value.days.length === 7
@@ -1730,13 +1735,17 @@ const refreshRewardAccount = async () => {
 
 const refreshSundayReview = async () => {
   if (isGuestActive.value) return;
-  const data = await callLocalApi(`/api/sunday-review?date=${localDateKey()}`, 'GET', null, { returnError: true });
-  if (data && Number.isFinite(Number(data.completed_slots))) {
+  const date = reviewDate.value;
+  const revision = storedCheckInRevision;
+  const data = await callLocalApi(`/api/sunday-review?date=${date}`, 'GET', null, { returnError: true });
+  if (date !== reviewDate.value || revision !== storedCheckInRevision) return;
+  if (data?.week_end === date && Number.isFinite(data.open_slots) && Number.isFinite(data.completed_slots)) {
     serverSundaySummary.value = {
       title: data.title || '',
       week_start: data.week_start || '',
       week_end: data.week_end || '',
       completed_slots: Number(data.completed_slots) || 0,
+      open_slots: data.open_slots,
       missed_slots: Number(data.missed_slots) || 0,
       streak: Number(data.streak) || 0,
       days: Array.isArray(data.days) ? data.days : [],
@@ -1744,6 +1753,10 @@ const refreshSundayReview = async () => {
     };
   }
 };
+
+watch([shellTab, reviewDate], ([tab]) => {
+  if (tab === 'review') void refreshSundayReview();
+});
 
 const availableWallet = computed(() => {
   if (!isGuestActive.value && rewardBalanceFromServer.value !== null) {
@@ -2069,6 +2082,7 @@ const handleCheckInSaved = (event) => {
   delete todayRejected.value[todayRowKey(habitId, day)];
   if (kept) noteStoredCheckIn(habitId, day, points, false);
   else forgetStoredCheckIn(habitId, day);
+  if (shellTab.value === 'review') void refreshSundayReview();
 };
 
 const handleCheckInRejected = (event) => {
@@ -2418,13 +2432,27 @@ const handleTriggerInstallPwa = async () => {
   }
 };
 
+const reminderTestStatus = ref('');
+const reminderTestMessage = computed(() => {
+  if (reminderTestStatus.value === 'requested') return 'Test reminder requested. Check your device notifications.';
+  if (reminderTestStatus.value === 'failed') return 'Couldn’t send the test reminder. Check notification settings and try again.';
+  return '';
+});
+
+watch([isProtocolSettingsOpen, dueNowNotificationsEnabled, notificationPermission], () => {
+  if (reminderTestStatus.value !== 'pending') reminderTestStatus.value = '';
+});
+
 const handleSendTestNotification = async () => {
-  const sent = await sendTestNotification();
-  if (sent) {
-    showToast('Test reminder sent.');
-  } else {
-    showToast('Allow notifications on this device to send a test.');
+  if (reminderTestStatus.value === 'pending') return;
+  reminderTestStatus.value = 'pending';
+  try {
+    const requested = await sendTestNotification();
+    reminderTestStatus.value = requested ? 'requested' : 'failed';
+  } catch {
+    reminderTestStatus.value = 'failed';
   }
+  if (!isProtocolSettingsOpen.value) showToast(reminderTestMessage.value);
 };
 
 // ── Native Android Home Screen Widget Sync Hook ──
@@ -4563,6 +4591,7 @@ onBeforeUnmount(() => {
           :title="sundaySummary.title"
           :share-text="sundayShareText"
           :completed-slots="sundaySummary.completed_slots"
+          :open-slots="sundaySummary.open_slots"
           :missed-slots="sundaySummary.missed_slots"
           :streak-days="sundaySummary.streak"
           :week-days="sundayWeekDays"
@@ -4804,6 +4833,8 @@ onBeforeUnmount(() => {
         :ios-install-needed="reminderIosInstallNeeded"
         :exact-alarm-state="exactAlarmState"
         :next-reminder-preview="todayNextAlertPreview"
+        :reminder-test-message="reminderTestMessage"
+        :reminder-test-pending="reminderTestStatus === 'pending'"
         :progressive-settings="progressiveSettings"
         :tier-thresholds="tierThresholds"
         :today-possible-daily-points="todayPossibleDailyPoints"

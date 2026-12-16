@@ -203,10 +203,14 @@ test('Today, Habits, Calendar, and Rewards use Warm Multi-Accent Calm tokens cle
     assert.match(src, /prefers-reduced-motion:\s*reduce/, file);
   }
 
+  const appCss = readFileSync(new URL('../../resources/css/app.css', import.meta.url), 'utf8');
+  assert.match(appCss, /--brand-amber:\s*#FBEA86/i);
+
   const todayPlan = readFileSync(new URL('../../resources/js/Components/Checklist/TodayPlan.vue', import.meta.url), 'utf8');
   const rewardShop = readFileSync(new URL('../../resources/js/Components/Rewards/RewardShop.vue', import.meta.url), 'utf8');
   assert.match(todayPlan, /today-plan__tiers/);
   assert.match(todayPlan, /today-plan__filters/);
+  assert.match(todayPlan, /\.today-plan__next\s*\{[\s\S]*var\(--surface-card\)/);
   assert.match(rewardShop, /reward-shop__filters/);
   assert.match(rewardShop, /reward-catalog-progress/);
 });
@@ -313,6 +317,7 @@ test('Phase 5 landing, install modal, and privacy banner use Warm Multi-Accent C
   assert.match(auth, /calm-arch-section/);
   assert.match(auth, /calm-spec-list/);
   assert.match(auth, /calm-btn--google/);
+  assert.match(auth, /calm-auth__pw-toggle/);
   assert.doesNotMatch(auth, /calm-phone__island/);
   assert.match(installModal, /apk-qr-box/);
   assert.match(installModal, /app-hub-tab__icon/);

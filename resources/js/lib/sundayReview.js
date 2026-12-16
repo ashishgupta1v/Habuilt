@@ -1,6 +1,6 @@
 /**
  * Weekly review counts from loaded check-ins.
- * A miss counts only on a day that habit is scheduled. Days after `today` are not missed.
+ * An unchecked habit stays open on its scheduled day. Only past days can add misses.
  * An archived habit leaves the denominator. Its check-ins stay on the habit.
  */
 
@@ -96,6 +96,7 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
   }
 
   let completed = 0;
+  let open = 0;
   let missed = 0;
   if (active.size === 0) {
     completed = done.size;
@@ -105,6 +106,7 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
       for (const [habitId, definition] of active) {
         if (!isHabitScheduledOnDate(definition, dateObject)) continue;
         if (done.has(`${habitId}|${date}`)) completed += 1;
+        else if (date === todayText) open += 1;
         else missed += 1;
       }
     }
@@ -163,10 +165,11 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
     week_start: dates[0],
     week_end: todayText,
     completed_slots: completed,
+    open_slots: open,
     missed_slots: missed,
     streak,
     days,
-    share_text: `${title}\nCompleted: ${completed}\nMissed: ${missed}\nStreak: ${streak} days`,
+    share_text: `${title}\nCompleted: ${completed}\nOpen today: ${open}\nMissed: ${missed}\nStreak: ${streak} days`,
   };
 }
 

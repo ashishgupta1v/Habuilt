@@ -22,6 +22,7 @@ const props = defineProps({
   title: { type: String, default: '' },
   shareText: { type: String, default: '' },
   completedSlots: { type: Number, default: 0 },
+  openSlots: { type: Number, default: 0 },
   missedSlots: { type: Number, default: 0 },
   streakDays: { type: Number, default: 0 },
   weekDays: { type: Array, default: () => [] },
@@ -37,7 +38,7 @@ const selectedDayKey = ref('');
 
 const reviewTitle = computed(() => (props.title && props.title.trim()) || 'This week');
 
-const totalSlots = computed(() => props.completedSlots + props.missedSlots);
+const totalSlots = computed(() => props.completedSlots + props.openSlots + props.missedSlots);
 
 const keptPercent = computed(() => {
   if (totalSlots.value <= 0) return 0;
@@ -92,7 +93,9 @@ const dayAriaLabel = (day) => {
   if (!day) return '';
   if (day.isFuture) return `${day.label} ${day.day}: upcoming`;
   if (!day.scheduled) return `${day.label} ${day.day}: ${day.completed} kept`;
-  return `${day.label} ${day.day}: ${day.completed} of ${day.scheduled} kept`;
+  const kept = `${day.label} ${day.day}: ${day.completed} of ${day.scheduled} kept`;
+  const open = day.scheduled - day.completed;
+  return day.isToday && open > 0 ? `${kept}, ${open} open` : kept;
 };
 
 const statusText = computed(() => {
@@ -110,7 +113,7 @@ const saveButtonLabel = computed(() => {
 
 const reviewSummaryText = () => {
   if (props.shareText && props.shareText.trim()) return props.shareText.trim();
-  return `${reviewTitle.value}\nCompleted: ${props.completedSlots}\nMissed: ${props.missedSlots}\nStreak: ${props.streakDays} days`;
+  return `${reviewTitle.value}\nCompleted: ${props.completedSlots}\nOpen today: ${props.openSlots}\nMissed: ${props.missedSlots}\nStreak: ${props.streakDays} days`;
 };
 
 const shareDebriefToWhatsApp = () => {
@@ -163,17 +166,17 @@ const copyWhatsAppDebrief = async () => {
           class="week-summary__bar"
           :value="keptPercent"
           max="100"
-          :aria-label="completedSlots + ' kept and ' + missedSlots + ' missed out of ' + totalSlots + ' scheduled habits'"
+          :aria-label="`${completedSlots} kept, ${openSlots} open today, ${missedSlots} missed out of ${totalSlots} scheduled habits`"
         />
 
         <dl class="week-summary__metrics">
-          <div class="week-summary__metric week-summary__metric--rate">
-            <dt>Rate</dt>
-            <dd class="mono-num">{{ keptPercent }}%</dd>
-          </div>
           <div class="week-summary__metric week-summary__metric--kept">
             <dt>Kept</dt>
             <dd class="mono-num">{{ completedSlots }}</dd>
+          </div>
+          <div class="week-summary__metric week-summary__metric--open">
+            <dt>Open today</dt>
+            <dd class="mono-num">{{ openSlots }}</dd>
           </div>
           <div class="week-summary__metric week-summary__metric--missed">
             <dt>Missed</dt>
@@ -560,7 +563,7 @@ const copyWhatsAppDebrief = async () => {
   background: color-mix(in srgb, var(--metric-accent) 8%, var(--surface-card));
 }
 
-.week-summary__metric--rate {
+.week-summary__metric--open {
   --metric-accent: var(--tier-solid);
   --metric-ink: var(--tier-solid-ink);
 }

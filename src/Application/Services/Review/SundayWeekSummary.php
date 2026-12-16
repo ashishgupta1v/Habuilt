@@ -9,7 +9,7 @@ use DateTimeImmutable;
 
 /**
  * Counts a week from real check-ins.
- * A miss counts only on a day the habit is scheduled. An archived habit leaves the denominator.
+ * An unchecked habit stays open on its scheduled day. Archived habits leave the denominator.
  * Check-in rows are not deleted here.
  */
 final class SundayWeekSummary
@@ -22,6 +22,7 @@ final class SundayWeekSummary
      *   week_start: string,
      *   week_end: string,
      *   completed_slots: int,
+     *   open_slots: int,
      *   missed_slots: int,
      *   streak: int,
      *   days: array<int, array{date: string, label: string, day: int, scheduled: int, completed: int, isToday: bool, isFuture: bool}>,
@@ -63,6 +64,7 @@ final class SundayWeekSummary
         }
 
         $completed = 0;
+        $open = 0;
         $missed = 0;
         if ($active === []) {
             $completed = count($done);
@@ -75,6 +77,8 @@ final class SundayWeekSummary
                     }
                     if (isset($done[$habitId.'|'.$date])) {
                         $completed++;
+                    } elseif ($date === $today) {
+                        $open++;
                     } else {
                         $missed++;
                     }
@@ -140,13 +144,14 @@ final class SundayWeekSummary
         }
 
         $title = $this->weekTitle($dates[0] ?? $today, $today);
-        $share = "{$title}\nCompleted: {$completed}\nMissed: {$missed}\nStreak: {$streak} days";
+        $share = "{$title}\nCompleted: {$completed}\nOpen today: {$open}\nMissed: {$missed}\nStreak: {$streak} days";
 
         return [
             'title' => $title,
             'week_start' => $dates[0] ?? $today,
             'week_end' => $today,
             'completed_slots' => $completed,
+            'open_slots' => $open,
             'missed_slots' => $missed,
             'streak' => $streak,
             'days' => $days,

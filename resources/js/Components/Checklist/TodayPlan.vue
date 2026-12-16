@@ -294,83 +294,84 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
           </button>
         </div>
 
-        <ul aria-label="Habits remaining today" class="today-plan__list">
-          <template v-for="section in remainingSections" :key="section.id">
-            <li
+        <div role="group" aria-label="Habits remaining today" class="today-plan__sections">
+          <div v-for="section in remainingSections" :key="section.id">
+            <div
               v-if="section.label"
-              role="presentation"
               class="today-plan__phase-head"
               :class="`today-plan__phase-head--${section.id}`"
             >
-              <span class="today-plan__phase-title">
+              <h2 class="today-plan__phase-title">
                 <span class="today-plan__phase-icon" aria-hidden="true">
                   <component :is="phaseIcon(section.id)" :size="14" />
                 </span>
                 <span>{{ section.label }}</span>
-              </span>
+              </h2>
               <span class="today-plan__phase-count">{{ section.rows.length }} left</span>
-            </li>
-            <li
-              v-for="{ habit, status } in section.rows"
-              :key="habit.id"
-              :class="{ 'today-plan__spotlight-item': section.isNext && filteredRemaining.length > 1 }"
-            >
-              <button
-                type="button"
-                class="today-plan__habit"
-                :class="[
-                  `is-cat-${resolveHabitVisual(habit).id}`,
-                  {
-                    'is-next': checklist.nextHabitId === habit.id,
-                    'is-due': checklist.nextHabitId === habit.id && nextIsDue,
-                    'is-failed': status === 'failed',
-                    'is-bursting': burstingHabitId === habit.id,
-                  },
-                ]"
-                :style="habitRowStyle(habit)"
-                :aria-pressed="status === 'kept'"
-                :aria-disabled="isWaiting(status) ? 'true' : undefined"
-                :data-today-open-check-in="!isWaiting(status) ? '' : undefined"
-                data-today-check-in
-                @click="handleToggleHabit(habit, status)"
+            </div>
+            <ul role="list" class="today-plan__list" :aria-label="section.label || 'Next habit'">
+              <li
+                v-for="{ habit, status } in section.rows"
+                :key="habit.id"
+                :class="{ 'today-plan__spotlight-item': section.isNext && filteredRemaining.length > 1 }"
               >
-                <CheckInIndicator :kept="status === 'kept'">
-                  <Clock3 v-if="isWaiting(status)" :size="15" />
-                </CheckInIndicator>
-                <span class="today-plan__habit-body">
-                  <span class="today-plan__habit-head">
-                    <span class="today-plan__habit-name">{{ displayHabitName(habit) }}</span>
-                    <span class="today-plan__habit-meta">
-                      <span class="today-plan__habit-cat">{{ resolveHabitVisual(habit).label }}</span>
-                      <span v-if="habitStart(habit)" class="today-plan__habit-time">{{ habitStart(habit) }}</span>
-                      <span class="today-plan__habit-pts">{{ habitPointsLabel(habit) }}</span>
-                      <span
-                        v-if="checklist.nextHabitId === habit.id"
-                        class="today-plan__next"
-                        :class="{ 'is-due': nextIsDue }"
-                      >
-                        {{ nextIsDue ? 'Due now' : 'Up next' }}
+                <button
+                  type="button"
+                  class="today-plan__habit"
+                  :class="[
+                    `is-cat-${resolveHabitVisual(habit).id}`,
+                    {
+                      'is-next': checklist.nextHabitId === habit.id,
+                      'is-due': checklist.nextHabitId === habit.id && nextIsDue,
+                      'is-failed': status === 'failed',
+                      'is-bursting': burstingHabitId === habit.id,
+                    },
+                  ]"
+                  :style="habitRowStyle(habit)"
+                  :aria-pressed="status === 'kept'"
+                  :aria-disabled="isWaiting(status) ? 'true' : undefined"
+                  :data-today-open-check-in="!isWaiting(status) ? '' : undefined"
+                  data-today-check-in
+                  @click="handleToggleHabit(habit, status)"
+                >
+                  <CheckInIndicator :kept="status === 'kept'">
+                    <Clock3 v-if="isWaiting(status)" :size="15" />
+                  </CheckInIndicator>
+                  <span class="today-plan__habit-body">
+                    <span class="today-plan__habit-head">
+                      <span class="today-plan__habit-name">{{ displayHabitName(habit) }}</span>
+                      <span class="today-plan__habit-meta">
+                        <span class="today-plan__habit-cat">{{ resolveHabitVisual(habit).label }}</span>
+                        <span v-if="habitStart(habit)" class="today-plan__habit-time">{{ habitStart(habit) }}</span>
+                        <span class="today-plan__habit-pts">{{ habitPointsLabel(habit) }}</span>
+                        <span
+                          v-if="checklist.nextHabitId === habit.id"
+                          class="today-plan__next"
+                          :class="{ 'is-due': nextIsDue }"
+                        >
+                          {{ nextIsDue ? 'Due now' : 'Up next' }}
+                        </span>
                       </span>
                     </span>
+                    <span
+                      v-if="statusLabel[status]"
+                      class="today-plan__habit-note"
+                      :class="{ 'is-error': status === 'failed' }"
+                    >
+                      {{ statusLabel[status] }}
+                    </span>
+                    <span
+                      v-else-if="checklist.nextHabitId === habit.id && habitHint(habit)"
+                      class="today-plan__habit-hint"
+                    >
+                      {{ habitHint(habit) }}
+                    </span>
                   </span>
-                  <span
-                    v-if="statusLabel[status]"
-                    class="today-plan__habit-note"
-                    :class="{ 'is-error': status === 'failed' }"
-                  >
-                    {{ statusLabel[status] }}
-                  </span>
-                  <span
-                    v-else-if="checklist.nextHabitId === habit.id && habitHint(habit)"
-                    class="today-plan__habit-hint"
-                  >
-                    {{ habitHint(habit) }}
-                  </span>
-                </span>
-              </button>
-            </li>
-          </template>
-        </ul>
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
       </div>
 
       <div v-if="checklist.kept.length > 0" class="today-plan__group">
@@ -389,6 +390,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
         <ul
           v-show="keptOpen"
           id="today-kept-list"
+          role="list"
           aria-label="Kept habits"
           class="today-plan__list"
         >
@@ -803,6 +805,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   margin-top: 1.25rem;
 }
 
+.today-plan__sections,
 .today-plan__list {
   display: grid;
   gap: 0.55rem;
@@ -818,6 +821,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   align-items: center;
   justify-content: space-between;
   margin-top: 0.7rem;
+  margin-bottom: 0.55rem;
   padding: 0.35rem 0.4rem 0.2rem;
   border-bottom: 1px solid color-mix(in srgb, var(--phase-accent) 22%, var(--surface-border));
   color: var(--phase-ink);
@@ -849,6 +853,8 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   display: inline-flex;
   align-items: center;
   gap: 0.42rem;
+  margin: 0;
+  font: inherit;
 }
 
 .today-plan__phase-icon {
@@ -1022,7 +1028,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   padding: 0.18rem 0.58rem;
   border: 1px solid color-mix(in srgb, var(--tier-light) 48%, var(--surface-border));
   border-radius: 999px;
-  background: color-mix(in srgb, var(--tier-light) 22%, var(--brand-amber));
+  background: color-mix(in srgb, var(--tier-light) 18%, var(--surface-card));
   color: var(--tier-light-ink);
   font-size: 0.76rem;
   font-weight: 750;

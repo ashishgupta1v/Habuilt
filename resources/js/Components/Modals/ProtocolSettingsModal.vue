@@ -87,6 +87,8 @@ const props = defineProps({
   iosInstallNeeded: { type: Boolean, default: false },
   exactAlarmState: { type: String, default: 'granted' },
   nextReminderPreview: { type: Object, default: null },
+  reminderTestMessage: { type: String, default: '' },
+  reminderTestPending: Boolean,
   progressiveSettings: { type: Object, default: () => ({}) },
   tierThresholds: { type: Object, default: () => ({ floor: 4, half: 8, full: 15, target: 15 }) },
   todayPossibleDailyPoints: { type: Number, default: 15 },
@@ -1012,7 +1014,7 @@ watch(
               <div class="pset-panel__head">
                 <div>
                   <h4 id="habuilt-reminders-title" class="pset-h4">Habit reminders</h4>
-                  <p class="pset-muted">Get a notification on this device when a scheduled habit starts.</p>
+                  <p class="pset-muted">Set reminders for the start times saved on your Habits list.</p>
                 </div>
                 <div class="pset-reminder-badges">
                   <span class="pset-tag">{{ reminderDeviceLabel }}</span>
@@ -1024,7 +1026,7 @@ watch(
 
               <div class="pset-panel__row" aria-live="polite">
                 <p v-if="!notificationsSupported && iosInstallNeeded" class="pset-muted">
-                  On iPhone or iPad, tap Share and Add to Home Screen, then turn reminders on from the installed app.
+                  On iPhone or iPad, use Share and Add to Home Screen, then check reminder availability in the installed app.
                 </p>
                 <p v-else-if="!notificationsSupported" class="pset-muted">
                   Notifications are not supported in this browser or device view.
@@ -1033,9 +1035,12 @@ watch(
                   Notifications are blocked. Allow notifications for Habuilt in {{ deviceEnvironment === 'android-app' ? 'Android App notifications' : 'browser site settings' }}, then tap Recheck status.
                 </p>
                 <p v-else class="pset-muted">
-                  {{ remindersOn ? 'Scheduled habits will notify you at their saved start times.' : 'Reminders are currently paused on this device.' }}
+                  {{ remindersOn ? 'Reminders are enabled on this device.' : 'Reminders are off on this device.' }}
                 </p>
               </div>
+              <p v-if="notificationsSupported && !reminderBlocked && deviceEnvironment !== 'android-app'" class="pset-muted">
+                Browser reminders work best while Habuilt is open. Background delivery depends on your browser and device.
+              </p>
 
               <div v-if="notificationsSupported" class="pset-actions-start">
                 <button
@@ -1054,10 +1059,11 @@ watch(
                   id="proto-test-reminder-btn"
                   type="button"
                   class="pset-btn pset-btn--secondary"
+                  :aria-disabled="reminderTestPending"
                   @click="emit('test-notification')"
                 >
                   <Check :size="16" aria-hidden="true" />
-                  <span>Send test reminder</span>
+                  <span>{{ reminderTestPending ? 'Requesting test reminder…' : 'Send test reminder' }}</span>
                 </button>
                 <button
                   v-if="reminderBlocked"
@@ -1069,6 +1075,9 @@ watch(
                   <RotateCcw :size="16" aria-hidden="true" />
                   <span>Recheck status</span>
                 </button>
+              </div>
+              <div v-if="remindersOn" role="status">
+                <p v-if="reminderTestMessage" class="pset-muted">{{ reminderTestMessage }}</p>
               </div>
             </div>
 
@@ -1086,7 +1095,7 @@ watch(
                   <dd>{{ reminderDeviceLabel }}</dd>
                 </div>
                 <div class="pset-reminder-fact">
-                  <dt>Next alert today</dt>
+                  <dt>Next scheduled reminder</dt>
                   <dd class="mono-num">
                     <template v-if="nextReminderPreview?.time">
                       <span>{{ nextReminderPreview.time }}</span>, {{ nextReminderPreview.name }}
@@ -1097,7 +1106,7 @@ watch(
                 <div v-if="deviceEnvironment === 'android-app'" class="pset-reminder-fact">
                   <dt>Exact alarm timing</dt>
                   <dd class="pset-reminder-fact__inline">
-                    <span>{{ exactAlarmState === 'granted' ? 'Exact timing active' : 'Delayed by battery saver' }}</span>
+                    <span>{{ exactAlarmState === 'granted' ? 'Exact timing active' : 'Exact timing off' }}</span>
                     <button
                       v-if="exactAlarmState !== 'granted'"
                       id="proto-exact-alarm-btn"
@@ -1111,9 +1120,6 @@ watch(
                 </div>
               </dl>
 
-              <p v-if="notificationsSupported && deviceEnvironment !== 'android-app'" class="pset-muted">
-                Browser and PWA background alerts depend on device battery optimization. Keep Habuilt allowed to run in the background, or use the Android app for OS-level alarms.
-              </p>
             </div>
           </section>
 

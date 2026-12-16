@@ -674,7 +674,7 @@ export function useDueNowNotifications({
       if (!granted) return false;
     }
     const title = 'Habuilt test reminder';
-    const body = 'Device alerts are working for your saved habit start times.';
+    const body = 'This is a test of notifications on this device.';
 
     if (isNative) {
       try {
@@ -685,11 +685,6 @@ export function useDueNowNotifications({
               title,
               body,
               channelId: 'habuilt_reminders',
-              actionTypeId: 'HABUILT_HABIT_ACTION',
-              extra: {
-                habitId: 'test-habit',
-                day: new Date().getDate(),
-              },
               schedule: { at: new Date(Date.now() + 500), allowWhileIdle: true },
               foreground: true,
               isExactNotification: exactAlarmState.value === 'granted',
@@ -704,42 +699,28 @@ export function useDueNowNotifications({
         console.warn('Native test notification error:', e);
       }
     } else if (isWebSupported) {
+      const options = {
+        body,
+        icon: '/icons/icon-192x192.png',
+        badge: '/icons/badge-monochrome-96.png',
+        tag: 'habuilt-test-reminder',
+      };
       try {
-        const sw = await getActiveServiceWorker();
-        if (sw?.target) {
-          sw.target.postMessage({
-            type: 'SHOW_DUE_NOW_NOTIFICATION',
-            payload: {
-              habitId: 'test-habit',
-              habitName: 'Habuilt test reminder',
-              title,
-              points: 2,
-              timeLabel: '',
-              day: new Date().getDate(),
-              customBody: body,
-            },
-          });
-          return true;
-        }
-        if (typeof sw?.registration?.showNotification === 'function') {
-          await sw.registration.showNotification(title, {
-            body,
-            icon: '/icons/icon-192x192.png',
-            badge: '/icons/badge-monochrome-96.png',
-            tag: 'habuilt-test-reminder',
-          });
+        const registration = await navigator.serviceWorker?.getRegistration();
+        if (registration?.active && typeof registration.showNotification === 'function') {
+          await registration.showNotification(title, options);
           return true;
         }
       } catch (e) {
         console.warn('SW test notification fallback:', e);
       }
-      if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification(title, {
-          body,
-          icon: '/icons/icon-192x192.png',
-          badge: '/icons/badge-monochrome-96.png',
-        });
-        return true;
+      try {
+        if (Notification.permission === 'granted') {
+          new Notification(title, options);
+          return true;
+        }
+      } catch (e) {
+        console.warn('Browser test notification error:', e);
       }
     }
     return false;

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, defineAsyncComponent, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, useId } from 'vue';
 import { bindLandingMotion } from '@/lib/calmMotion';
 import {
   authFormError,
@@ -22,6 +22,8 @@ import {
   Check,
   Clock,
   Download,
+  Eye,
+  EyeOff,
   Gift,
   Heart,
   Lock,
@@ -40,6 +42,7 @@ const emit = defineEmits(['login-success']);
 const email = ref('');
 const emailInput = ref(null);
 const password = ref('');
+const showPassword = ref(false);
 const mode = ref('login');
 const loading = ref(false);
 const error = ref('');
@@ -114,7 +117,27 @@ const stageTabs = [
   { id: 'review', label: 'Review', icon: BookOpen },
   { id: 'focus', label: 'Focus', icon: Clock },
 ];
-const activeStageTab = ref('today');
+const activeStageTab = ref(stageTabs[0].id);
+const stageId = useId();
+
+function selectStageTab(id) {
+  activeStageTab.value = id;
+  document.getElementById(`${stageId}-tab-${id}`)?.focus();
+}
+
+function navigateStageTabs(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const current = stageTabs.findIndex((tab) => tab.id === activeStageTab.value);
+  const count = stageTabs.length;
+  let next;
+  if (event.key === 'ArrowRight') next = (current + 1) % count;
+  else if (event.key === 'ArrowLeft') next = (current + count - 1) % count;
+  else if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = count - 1;
+  else return;
+  event.preventDefault();
+  selectStageTab(stageTabs[next].id);
+}
 
 const previewItems = ref([
   { id: 'sample-1', label: 'Morning water', category: 'nutrition', time: '07:30', points: 1, kept: true },
@@ -213,6 +236,16 @@ const togglePreviewItem = (id) => {
   previewItems.value = previewItems.value.map((item) =>
     item.id === id ? { ...item, kept: !item.kept } : item
   );
+  let spent = 0;
+  claimedSampleRewards.value = claimedSampleRewards.value.filter((rewardId) => {
+    const reward = sampleRewards.find((item) => item.id === rewardId);
+    const cost = reward ? reward.cost : 0;
+    if (spent + cost <= previewEarnedPoints.value) {
+      spent += cost;
+      return true;
+    }
+    return false;
+  });
 };
 
 onMounted(() => {
@@ -355,6 +388,7 @@ const handleAuth = async () => {
 const setAuthMode = async (nextMode) => {
   mode.value = nextMode;
   password.value = '';
+  showPassword.value = false;
   error.value = '';
   successMessage.value = '';
   needsVerification.value = false;
@@ -395,12 +429,7 @@ const handleGoogle = async () => {
   }
 };
 
-const startWithHabit = () => {
-  const station = typeof document !== 'undefined' ? document.getElementById('auth-station') : null;
-  if (station && typeof station.scrollIntoView === 'function') {
-    station.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-};
+const openSignup = () => setAuthMode('signup');
 </script>
 
 <template>
@@ -411,7 +440,7 @@ const startWithHabit = () => {
         <a class="calm-landing__nav-link" href="#how-it-works">Workflow</a>
         <a class="calm-landing__nav-link" href="#architecture">Architecture</a>
         <a class="calm-landing__nav-link" href="#calm-preview">Preview</a>
-        <a class="calm-btn calm-btn--quiet calm-btn--nav" href="#auth-station">Sign in</a>
+        <a class="calm-btn calm-btn--quiet calm-btn--nav" href="#auth-station" @click.prevent="setAuthMode('login')">Sign in</a>
       </nav>
     </header>
 
@@ -423,10 +452,10 @@ const startWithHabit = () => {
             One calm workspace for daily habits, shared accountability, rewards, and review.
           </p>
           <div class="calm-landing__actions" data-calm-reveal>
-            <a class="calm-btn" href="#auth-station">
-              <span>Sign in</span>
+            <button class="calm-btn" type="button" @click="openSignup">
+              <span>Create account</span>
               <ArrowUpRight :size="17" aria-hidden="true" />
-            </a>
+            </button>
             <a
               v-if="!isNativeApp && apkDownloadUrl && isAndroidBrowser"
               class="calm-btn calm-btn--android"
@@ -467,24 +496,36 @@ const startWithHabit = () => {
 
         <div id="calm-preview" class="calm-landing__stage-col">
           <aside class="calm-stage" data-calm-phone aria-label="Interactive Habuilt workspace preview">
-            <div class="calm-stage__tabs" role="tablist" aria-label="Workspace views">
+            <div class="calm-stage__tabs" role="tablist" aria-label="Workspace views" @keydown="navigateStageTabs">
               <button
                 v-for="tab in stageTabs"
+                :id="`${stageId}-tab-${tab.id}`"
                 :key="tab.id"
                 type="button"
                 role="tab"
                 class="calm-stage__tab"
                 :class="{ 'is-active': activeStageTab === tab.id }"
-                :aria-selected="activeStageTab === tab.id ? 'true' : 'false'"
-                @click="activeStageTab = tab.id"
+                :aria-selected="activeStageTab === tab.id"
+                :aria-controls="`${stageId}-panel-${tab.id}`"
+                :tabindex="activeStageTab === tab.id ? 0 : -1"
+                @click="selectStageTab(tab.id)"
               >
                 <component :is="tab.icon" :size="14" aria-hidden="true" />
                 <span>{{ tab.label }}</span>
               </button>
             </div>
 
-            <div class="calm-stage__body">
-              <template v-if="activeStageTab === 'today'">
+            <div
+              v-for="tab in stageTabs"
+              v-show="activeStageTab === tab.id"
+              :id="`${stageId}-panel-${tab.id}`"
+              :key="tab.id"
+              class="calm-stage__body"
+              role="tabpanel"
+              :aria-labelledby="`${stageId}-tab-${tab.id}`"
+              tabindex="0"
+            >
+              <template v-if="tab.id === 'today'">
                 <div class="calm-phone__top">
                   <p class="calm-phone__mark" :class="{ 'is-celebrating': allSampleKept }">
                     {{ allSampleKept ? 'All 4 kept' : 'Sample day' }}
@@ -537,16 +578,16 @@ const startWithHabit = () => {
                     <span v-if="nextUpSampleHabit">Due now: {{ nextUpSampleHabit.label }}</span>
                     <span v-else>Due now widget clear</span>
                   </div>
-                  <button class="calm-btn calm-stage__cta" type="button" @click="startWithHabit">
-                    Start your list
+                  <button class="calm-btn calm-stage__cta" type="button" @click="openSignup">
+                    Create account
                   </button>
                 </div>
               </template>
 
-              <template v-else-if="activeStageTab === 'partner'">
+              <template v-else-if="tab.id === 'partner'">
                 <div class="calm-stage__panel-head">
                   <div>
-                    <h3 class="calm-stage__panel-title">Shared day status</h3>
+                    <h2 class="calm-stage__panel-title">Shared day status</h2>
                     <p class="calm-stage__panel-sub">Household view without exposing habit titles.</p>
                   </div>
                   <span class="calm-stage__tag calm-stage__tag--family">Private link</span>
@@ -573,19 +614,19 @@ const startWithHabit = () => {
                 </div>
 
                 <div class="calm-stage__foot">
-                  <button class="calm-btn calm-btn--quiet" type="button" @click="activeStageTab = 'today'">
+                  <button class="calm-btn calm-btn--quiet" type="button" @click="selectStageTab('today')">
                     Back to sample list
                   </button>
-                  <button class="calm-btn calm-stage__cta" type="button" @click="startWithHabit">
-                    Pair an account
+                  <button class="calm-btn calm-stage__cta" type="button" @click="openSignup">
+                    Create account
                   </button>
                 </div>
               </template>
 
-              <template v-else-if="activeStageTab === 'rewards'">
+              <template v-else-if="tab.id === 'rewards'">
                 <div class="calm-stage__panel-head">
                   <div>
-                    <h3 class="calm-stage__panel-title">Personal reward shop</h3>
+                    <h2 class="calm-stage__panel-title">Personal reward shop</h2>
                     <p class="calm-stage__panel-sub">Spend points earned from verified check-ins.</p>
                   </div>
                   <span class="calm-phone__pts mono-num">{{ sampleAvailablePoints }} pts ready</span>
@@ -615,19 +656,19 @@ const startWithHabit = () => {
                 </div>
 
                 <div class="calm-stage__foot">
-                  <button class="calm-btn calm-btn--quiet" type="button" @click="activeStageTab = 'today'">
+                  <button class="calm-btn calm-btn--quiet" type="button" @click="selectStageTab('today')">
                     Earn points in Today
                   </button>
-                  <button class="calm-btn calm-stage__cta" type="button" @click="startWithHabit">
-                    Build your shop
+                  <button class="calm-btn calm-stage__cta" type="button" @click="openSignup">
+                    Create account
                   </button>
                 </div>
               </template>
 
-              <template v-else-if="activeStageTab === 'review'">
+              <template v-else-if="tab.id === 'review'">
                 <div class="calm-stage__panel-head">
                   <div>
-                    <h3 class="calm-stage__panel-title">Sunday review cadence</h3>
+                    <h2 class="calm-stage__panel-title">Sunday review cadence</h2>
                     <p class="calm-stage__panel-sub">Seven-day consistency paired with private weekly notes.</p>
                   </div>
                   <span class="calm-stage__tag calm-stage__tag--rest">Weekly strip</span>
@@ -647,8 +688,8 @@ const startWithHabit = () => {
 
                 <div class="calm-stage__foot">
                   <span class="calm-stage__foot-note">Private to your account</span>
-                  <button class="calm-btn calm-stage__cta" type="button" @click="startWithHabit">
-                    Start tracking
+                  <button class="calm-btn calm-stage__cta" type="button" @click="openSignup">
+                    Create account
                   </button>
                 </div>
               </template>
@@ -656,7 +697,7 @@ const startWithHabit = () => {
               <template v-else>
                 <div class="calm-stage__panel-head">
                   <div>
-                    <h3 class="calm-stage__panel-title">Focus station and ambience</h3>
+                    <h2 class="calm-stage__panel-title">Focus station and ambience</h2>
                     <p class="calm-stage__panel-sub">Distraction-free blocks built inside Account Tools.</p>
                   </div>
                   <span class="calm-stage__tag calm-stage__tag--work mono-num">{{ selectedFocusPreset }}:00</span>
@@ -710,8 +751,8 @@ const startWithHabit = () => {
 
                 <div class="calm-stage__foot">
                   <span class="calm-stage__foot-note">Web Audio offline synthesis</span>
-                  <button class="calm-btn calm-stage__cta" type="button" @click="startWithHabit">
-                    Open workspace
+                  <button class="calm-btn calm-stage__cta" type="button" @click="openSignup">
+                    Create account
                   </button>
                 </div>
               </template>
@@ -853,7 +894,9 @@ const startWithHabit = () => {
             {{ mode === 'recovery' ? 'Reset your password' : mode === 'signup' ? 'Create an account' : 'Sign in' }}
           </h2>
           <p class="calm-auth__sub">
-            {{ mode === 'recovery' ? 'Enter your email to receive a password reset link.' : 'Open your saved habit list on this device.' }}
+            <template v-if="mode === 'recovery'">Enter your email to receive a password reset link.</template>
+            <template v-else-if="mode === 'signup'">Save your habit list and check-ins across devices.</template>
+            <template v-else>Open your saved habit list on this device.</template>
           </p>
           <div class="calm-auth__trust">
             <ShieldCheck :size="16" aria-hidden="true" />
@@ -870,13 +913,33 @@ const startWithHabit = () => {
               <span>Email</span>
               <input ref="emailInput" v-model="email" type="email" autocomplete="email" required />
             </label>
-            <label v-if="mode !== 'recovery'" class="calm-auth__field">
-              <span>Password</span>
-              <input v-model="password" type="password" :autocomplete="mode === 'signup' ? 'new-password' : 'current-password'" :minlength="mode === 'signup' ? 6 : undefined" :aria-describedby="mode === 'signup' ? 'signup-password-hint' : undefined" required />
-            </label>
+            <div v-if="mode !== 'recovery'" class="calm-auth__field">
+              <label :for="`${stageId}-password`">Password</label>
+              <div class="calm-auth__pw-row">
+                <input
+                  :id="`${stageId}-password`"
+                  v-model="password"
+                  :type="showPassword ? 'text' : 'password'"
+                  :autocomplete="mode === 'signup' ? 'new-password' : 'current-password'"
+                  :minlength="mode === 'signup' ? 6 : undefined"
+                  :aria-describedby="mode === 'signup' ? 'signup-password-hint' : undefined"
+                  required
+                />
+                <button
+                  type="button"
+                  class="calm-auth__pw-toggle"
+                  :aria-label="showPassword ? 'Hide password' : 'Show password'"
+                  :aria-pressed="showPassword"
+                  @click="showPassword = !showPassword"
+                >
+                  <EyeOff v-if="showPassword" :size="18" aria-hidden="true" />
+                  <Eye v-else :size="18" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
             <p v-if="mode === 'signup'" id="signup-password-hint" class="calm-auth__hint">Use at least 6 characters.</p>
             <button class="calm-btn calm-auth__submit" type="submit" :disabled="loading">
-              {{ loading ? 'Working…' : mode === 'recovery' ? 'Send reset link' : 'Continue' }}
+              {{ loading ? 'Working…' : mode === 'recovery' ? 'Send reset link' : mode === 'signup' ? 'Create account' : 'Continue' }}
             </button>
           </form>
 
@@ -979,6 +1042,44 @@ const startWithHabit = () => {
   outline-offset: 2px;
   border-color: var(--pub-ink);
   background: var(--pub-surface);
+}
+
+.calm-auth__pw-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.calm-auth__panel .calm-auth__pw-row input {
+  padding-right: 52px;
+}
+
+.calm-auth__pw-toggle {
+  position: absolute;
+  right: 4px;
+  top: 0;
+  bottom: 0;
+  margin-block: auto;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--pub-muted);
+  cursor: pointer;
+}
+
+.calm-auth__pw-toggle:hover {
+  color: var(--pub-ink);
+}
+
+.calm-auth__pw-toggle:focus-visible {
+  outline: 2px solid var(--pub-success);
+  outline-offset: 2px;
 }
 
 .calm-landing__bar,
@@ -1256,6 +1357,11 @@ footer button {
   min-height: 444px;
   display: flex;
   flex-direction: column;
+}
+
+.calm-stage__body:focus-visible {
+  outline: 2px solid var(--pub-ink);
+  outline-offset: -2px;
 }
 
 .calm-phone__top {

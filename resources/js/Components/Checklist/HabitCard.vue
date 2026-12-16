@@ -464,7 +464,7 @@ const cardDynamicStyle = computed(() => ({
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--tier-light) 22%, var(--brand-amber));
+  background: color-mix(in srgb, var(--tier-light) 18%, var(--surface-card));
   color: var(--tier-light-ink);
   font-size: 0.72rem;
   font-weight: 700;

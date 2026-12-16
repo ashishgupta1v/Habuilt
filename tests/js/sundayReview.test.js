@@ -15,10 +15,29 @@ test('sunday summary counts real check-ins and leaves future days out', () => {
   });
 
   assert.equal(summary.completed_slots, 3);
-  assert.equal(summary.missed_slots, 3);
+  assert.equal(summary.missed_slots, 2);
+  assert.equal(summary.open_slots, 1);
   assert.equal(summary.streak, 4);
   assert.equal(summary.title, 'Week of 2-4 Nov');
-  assert.equal(summary.share_text, 'Week of 2-4 Nov\nCompleted: 3\nMissed: 3\nStreak: 4 days');
+  assert.equal(summary.share_text, 'Week of 2-4 Nov\nCompleted: 3\nOpen today: 1\nMissed: 2\nStreak: 4 days');
+});
+
+test('today stays open until the next local day, for timed and anytime habits', () => {
+  const habits = [
+    { id: 'water', startTime: '07:30' },
+    { id: 'read', startTime: '19:00' },
+    { id: 'walk' },
+  ];
+  const checkIns = [{ habit_id: 'water', completed_on: '2026-12-07' }];
+
+  const monday = summarizeSundayReview({ today: '2026-12-07', habits, checkIns });
+  assert.equal(monday.completed_slots, 1);
+  assert.equal(monday.open_slots, 2);
+  assert.equal(monday.missed_slots, 0);
+
+  const tuesday = summarizeSundayReview({ today: '2026-12-08', habits, checkIns });
+  assert.equal(tuesday.open_slots, 3);
+  assert.equal(tuesday.missed_slots, 2);
 });
 
 test('a miss counts only on a scheduled day and an archived habit leaves the week', () => {
@@ -34,6 +53,7 @@ test('a miss counts only on a scheduled day and an archived habit leaves the wee
     ],
   });
   assert.equal(summary.missed_slots, 5);
+  assert.equal(summary.open_slots, 0);
   assert.equal(summary.completed_slots, 0);
   assert.equal(summary.title, 'Week of 2-7 Nov');
   assert.equal(summary.share_text.includes('Desk'), false);
