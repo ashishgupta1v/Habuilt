@@ -289,3 +289,28 @@ test('Phase 4 onboarding and modals use Warm Multi-Accent Calm tokens cleanly', 
   assert.match(settingsModal, /pset-tier-badge/);
   assert.match(settingsModal, /pset-routine-icon/);
 });
+
+test('Phase 5 landing, install modal, and privacy banner use Warm Multi-Accent Calm tokens cleanly', () => {
+  const auth = readFileSync(new URL('../../resources/js/Pages/Auth.vue', import.meta.url), 'utf8');
+  const installModal = readFileSync(new URL('../../resources/js/Components/Modals/AppInstallModal.vue', import.meta.url), 'utf8');
+  const banner = readFileSync(new URL('../../resources/js/Components/Legal/CookieConsentBanner.vue', import.meta.url), 'utf8');
+
+  const forbidden = /#fff\b|#ffffff\b|#0d9488|#00B4A0|#00E5C9|#07111D|#090d16|transition:\s*(?:all|width)\b/i;
+  for (const [label, src] of [
+    ['Auth', auth],
+    ['AppInstallModal', installModal],
+    ['CookieConsentBanner', banner],
+  ]) {
+    assert.doesNotMatch(src, forbidden, label);
+    assert.match(src, /prefers-reduced-motion:\s*reduce/, label);
+  }
+
+  assert.match(auth, /<progress[\s\S]*class="calm-phone__meter"/);
+  assert.match(auth, /calm-phone__item-cat/);
+  assert.match(auth, /calm-fact--partner/);
+  assert.match(auth, /calm-btn--google/);
+  assert.match(installModal, /apk-qr-box/);
+  assert.match(installModal, /app-hub-tab__icon/);
+  assert.match(installModal, /app-hub-status/);
+  assert.doesNotMatch(installModal, /apk-qr-card|app-steps-card|windows-notif-card/);
+});

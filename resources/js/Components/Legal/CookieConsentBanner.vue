@@ -56,27 +56,28 @@ function saveChoice(value) {
 
 <style scoped>
 .privacy-preferences {
+  --pc-surface: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px 24px;
   margin-block: 0 24px;
-  padding: 14px 16px;
-  border: 1px solid #dce1d3;
+  padding: 16px;
+  border: 1px solid var(--surface-line);
   border-radius: 14px;
-  background: #fff;
-  color: #24291d;
+  background: var(--pc-surface);
+  color: var(--text-primary);
 }
 .privacy-preferences--compact {
   gap: 8px 16px;
   margin-block: 0 12px;
-  padding: 8px 14px;
+  padding: 8px 16px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.78);
+  background: color-mix(in srgb, var(--surface-card) 80%, var(--page-bg));
 }
-.privacy-preferences h2 { margin: 0; font-size: 1rem; }
-.privacy-preferences p { margin: 4px 0 0; font-size: 0.875rem; color: #414b3d; }
+.privacy-preferences h2 { margin: 0; font-size: 1rem; text-wrap: balance; }
+.privacy-preferences p { margin: 4px 0 0; font-size: 0.875rem; color: var(--text-secondary); }
 .privacy-preferences__summary {
   margin: 0 !important;
   flex: 1 1 280px;
@@ -85,8 +86,8 @@ function saveChoice(value) {
 }
 .privacy-preferences--compact a {
   display: inline;
-  margin-left: 6px;
-  color: #0C110D;
+  margin-left: 8px;
+  color: var(--text-primary);
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -94,23 +95,30 @@ function saveChoice(value) {
 .privacy-preferences__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .privacy-preferences button {
   min-height: 44px;
-  padding: 8px 14px;
+  padding: 8px 16px;
   align-self: stretch;
-  border: 1px solid #657056;
+  border: 1px solid var(--surface-line);
   border-radius: 10px;
-  background: #fff;
+  background: var(--pc-surface);
   color: inherit;
   font: inherit;
   font-size: 0.875rem;
   font-weight: 650;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.12s var(--spring-smooth);
 }
 .privacy-preferences--compact button {
-  padding: 6px 12px;
+  padding: 8px 12px;
   font-size: 0.8125rem;
-  border-radius: 9px;
+  border-radius: 10px;
 }
-.privacy-preferences button:hover { background: #f7f8f2; }
-.privacy-preferences button[aria-pressed='true'] { background: #d9f27a; }
-.privacy-preferences :is(button, a):focus-visible { outline: 2px solid #435a1e; outline-offset: 2px; }
+.privacy-preferences button:hover { background: var(--page-bg); }
+.privacy-preferences button:active { transform: scale(0.98); }
+.privacy-preferences button:disabled { background: var(--surface-wash); color: var(--text-secondary); opacity: 0.55; cursor: not-allowed; }
+.privacy-preferences button[aria-pressed='true'] { background: var(--accent); border-color: var(--text-primary); }
+.privacy-preferences :is(button, a):focus-visible { outline: 2px solid var(--semantic-success); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .privacy-preferences button { transition: none; transform: none; }
+}
 </style>

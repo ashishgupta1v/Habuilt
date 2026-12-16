@@ -16,9 +16,9 @@ const props = defineProps({
 const emit = defineEmits(['close', 'toast', 'trigger-install-pwa', 'toggle-notifications', 'test-notification']);
 
 const platforms = [
-  { id: 'desktop', label: 'Windows / Mac Desktop', icon: Monitor },
-  { id: 'android', label: 'Android (App / PWA)', icon: Smartphone },
-  { id: 'ios', label: 'iPhone / iPad (iOS)', icon: Share2 },
+  { id: 'desktop', label: 'Windows / Mac Desktop', icon: Monitor, tone: 'ops' },
+  { id: 'android', label: 'Android (App / PWA)', icon: Smartphone, tone: 'fitness' },
+  { id: 'ios', label: 'iPhone / iPad (iOS)', icon: Share2, tone: 'family' },
 ];
 
 const detectDefaultPlatform = () => {
@@ -50,7 +50,7 @@ const ensureQrCode = async () => {
     qrCodeDataUrl.value = await QRCode.toDataURL(apkDownloadUrl, {
       width: 240,
       margin: 1,
-      color: { dark: '#0C110D', light: '#FFFFFF' },
+      color: { dark: '#0C110D', light: '#F7F8F2' },
     });
   } catch {
     qrCodeDataUrl.value = '';
@@ -125,8 +125,13 @@ const copyLink = async () => {
       @keydown.escape.prevent="emit('close')"
     >
       <div class="modal-head">
-        <h3 :id="titleId" class="modal-title">Install Habuilt</h3>
-        <button ref="initialFocus" type="button" class="modal-close-btn" aria-label="Close modal" @click="emit('close')">
+        <div class="app-hub-head-brand">
+          <span class="app-hub-head-badge" :class="`app-hub-tone--${activePlatform === 'android' ? 'fitness' : activePlatform === 'ios' ? 'family' : 'ops'}`" aria-hidden="true">
+            <component :is="platforms.find((p) => p.id === activePlatform)?.icon || Monitor" class="icon-xs" />
+          </span>
+          <h3 :id="titleId" class="modal-title">Install Habuilt</h3>
+        </div>
+        <button ref="initialFocus" type="button" class="modal-close-btn app-hub-close" aria-label="Close modal" @click="emit('close')">
           <X class="icon-sm" aria-hidden="true" />
         </button>
       </div>
@@ -137,71 +142,79 @@ const copyLink = async () => {
           :key="platform.id"
           type="button"
           class="app-hub-tab"
-          :class="{ 'app-hub-tab--active': activePlatform === platform.id }"
+          :class="[
+            `app-hub-tone--${platform.tone}`,
+            { 'app-hub-tab--active': activePlatform === platform.id },
+          ]"
           :aria-pressed="activePlatform === platform.id"
           @click="activePlatform = platform.id"
         >
-          <component :is="platform.icon" class="icon-xs" aria-hidden="true" />
-          {{ platform.label }}
+          <span class="app-hub-tab__icon" aria-hidden="true">
+            <component :is="platform.icon" class="icon-xs" />
+          </span>
+          <span class="app-hub-tab__label">{{ platform.label }}</span>
         </button>
       </div>
 
       <div class="modal-body app-hub-body">
-        <div v-if="activePlatform === 'desktop'" class="windows-action-box">
+        <div v-if="activePlatform === 'desktop'" class="windows-action-box app-hub-box--ops">
           <h4 class="windows-box-title">Install on desktop</h4>
           <button
             v-if="canInstallPwa"
             ref="browserInstallButton"
             type="button"
-            class="btn btn--primary-action btn--pwa-install"
+            class="btn btn--primary-action btn--pwa-install app-hub-btn"
             @click="emit('trigger-install-pwa')"
           >
             <Download class="icon-sm" aria-hidden="true" />
-            1-Click Install to Desktop
+            <span>1-Click Install to Desktop</span>
           </button>
           <p v-else class="windows-box-desc">In Chrome or Edge, choose Install in the address bar or browser menu.</p>
         </div>
 
         <template v-else-if="activePlatform === 'android'">
-          <div class="apk-download-section">
+          <div class="apk-download-section app-hub-box--fitness">
             <div class="apk-download-left">
-              <h4 class="apk-action-title">Android app (APK)</h4>
+              <div class="apk-heading-row">
+                <h4 class="apk-action-title">Android app (APK)</h4>
+                <span class="app-hub-pill">Signed APK</span>
+              </div>
               <p class="apk-action-desc">
-                Download the signed Android app for offline check-ins, reminders, and the Due Now home screen widget—or install from Chrome.
+                Download the signed Android app for offline check-ins, reminders, and the Due Now home screen widget, or install from Chrome.
               </p>
               <div v-if="apkDownloadUrl || canInstallPwa" class="apk-actions-row">
                 <a
                   v-if="apkDownloadUrl"
                   :href="apkDownloadUrl"
                   download="Habuilt.apk"
-                  class="btn btn--primary-action btn--apk-download"
+                  class="btn btn--primary-action btn--apk-download app-hub-btn"
                 >
                   <Download class="icon-sm" aria-hidden="true" />
-                  Download APK
+                  <span>Download APK</span>
                 </a>
                 <button
                   v-if="apkDownloadUrl"
                   type="button"
-                  class="btn btn--secondary btn--apk-copy"
+                  class="btn btn--secondary btn--apk-copy app-hub-btn"
                   @click="copyLink"
                 >
                   <Check v-if="isCopied" class="icon-xs" aria-hidden="true" />
                   <Copy v-else class="icon-xs" aria-hidden="true" />
-                  {{ isCopied ? 'Link copied' : 'Copy APK link' }}
+                  <span>{{ isCopied ? 'Link copied' : 'Copy APK link' }}</span>
                 </button>
                 <button
                   v-if="canInstallPwa"
                   ref="browserInstallButton"
                   type="button"
-                  class="btn btn--secondary"
+                  class="btn btn--secondary app-hub-btn"
                   @click="emit('trigger-install-pwa')"
                 >
-                  Install web app
+                  <span>Install web app</span>
                 </button>
               </div>
             </div>
             <div v-if="apkDownloadUrl && qrCodeDataUrl" class="apk-download-right">
-              <div class="apk-qr-card">
+              <div class="apk-qr-box">
                 <div class="apk-qr-image-wrap">
                   <img :src="qrCodeDataUrl" alt="Scan to download the Habuilt Android APK" class="apk-qr-image" />
                 </div>
@@ -210,7 +223,7 @@ const copyLink = async () => {
             </div>
           </div>
 
-          <details v-if="apkDownloadUrl" class="app-steps-card">
+          <details v-if="apkDownloadUrl" class="app-steps-panel">
             <summary>APK and widget setup</summary>
             <ol>
               <li>Download <strong>Habuilt.apk</strong> and open it from your notifications or Files app.</li>
@@ -220,7 +233,7 @@ const copyLink = async () => {
           </details>
         </template>
 
-        <div v-else class="app-steps-card">
+        <div v-else class="app-steps-panel app-hub-box--family">
           <h4 class="windows-box-title">Install on iPhone or iPad</h4>
           <ol class="install-ios-steps">
             <li>Open in Safari.</li>
@@ -229,17 +242,25 @@ const copyLink = async () => {
           </ol>
         </div>
 
-        <section class="windows-notif-card" aria-label="Reminders">
-          <h4 class="windows-notif-title"><Bell class="icon-xs" aria-hidden="true" /> Reminders</h4>
+        <section class="windows-notif-panel" aria-label="Reminders">
+          <div class="apk-heading-row">
+            <h4 class="windows-notif-title">
+              <span class="windows-notif-icon" aria-hidden="true"><Bell class="icon-xs" /></span>
+              <span>Reminders</span>
+            </h4>
+            <span class="app-hub-status" :class="{ 'is-on': remindersOn }">
+              {{ notificationsSupported === null ? 'Device setup' : !notificationsSupported ? 'Unavailable' : remindersOn ? 'On' : 'Paused' }}
+            </span>
+          </div>
           <p class="windows-notif-desc" role="status">{{ reminderStatus }}</p>
           <p v-if="notificationsSupported !== false" class="windows-notif-desc">
             Background delivery depends on your browser and device settings. Keep Habuilt open for the most reliable browser reminders.
           </p>
           <div v-if="canChangeReminders" ref="reminderActions" class="install-reminders__actions">
-            <button type="button" class="btn btn--secondary btn--sm" @click="emit('toggle-notifications')">
+            <button type="button" class="btn btn--secondary btn--sm app-hub-btn" @click="emit('toggle-notifications')">
               {{ remindersOn ? 'Pause reminders' : 'Enable reminders' }}
             </button>
-            <button v-if="remindersOn" type="button" class="btn btn--secondary btn--sm" @click="emit('test-notification')">
+            <button v-if="remindersOn" type="button" class="btn btn--secondary btn--sm app-hub-btn" @click="emit('test-notification')">
               Send test reminder
             </button>
           </div>
@@ -250,8 +271,152 @@ const copyLink = async () => {
 </template>
 
 <style scoped>
+.modal-card--app-hub {
+  --hub-tone: var(--cat-ops);
+  --hub-ink: var(--cat-ops-ink);
+  --hub-surface: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
+  background: var(--hub-surface);
+}
+
+.app-hub-tone--ops {
+  --hub-tone: var(--cat-ops);
+  --hub-ink: var(--cat-ops-ink);
+}
+
+.app-hub-tone--fitness {
+  --hub-tone: var(--cat-fitness);
+  --hub-ink: var(--cat-fitness-ink);
+}
+
+.app-hub-tone--family {
+  --hub-tone: var(--cat-family);
+  --hub-ink: var(--cat-family-ink);
+}
+
+.app-hub-head-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-hub-head-badge,
+.app-hub-tab__icon,
+.windows-notif-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--hub-tone) 16%, var(--hub-surface));
+  color: var(--hub-ink);
+  flex-shrink: 0;
+}
+
+.windows-notif-icon {
+  background: color-mix(in srgb, var(--phase-morning) 18%, var(--hub-surface));
+  color: var(--phase-morning-ink);
+}
+
+.app-hub-tab {
+  gap: 8px;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s var(--spring-smooth);
+}
+
+.app-hub-tab:hover:not(.app-hub-tab--active) {
+  background: color-mix(in srgb, var(--hub-tone) 8%, var(--hub-surface));
+  color: var(--text-primary);
+}
+
+.app-hub-tab--active {
+  background: color-mix(in srgb, var(--hub-tone) 14%, var(--hub-surface));
+  border-color: color-mix(in srgb, var(--hub-tone) 38%, var(--surface-border));
+  color: var(--text-primary);
+}
+
+.app-hub-box--ops {
+  background: color-mix(in srgb, var(--cat-ops) 8%, var(--page-bg));
+  border-color: color-mix(in srgb, var(--cat-ops) 26%, var(--surface-border));
+}
+
+.app-hub-box--fitness {
+  background: color-mix(in srgb, var(--cat-fitness) 8%, var(--page-bg));
+  border-color: color-mix(in srgb, var(--cat-fitness) 26%, var(--surface-border));
+}
+
+.app-hub-box--family {
+  background: color-mix(in srgb, var(--cat-family) 8%, var(--page-bg));
+  border-color: color-mix(in srgb, var(--cat-family) 26%, var(--surface-border));
+}
+
+.apk-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.app-hub-pill {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cat-fitness) 16%, var(--hub-surface));
+  border: 1px solid color-mix(in srgb, var(--cat-fitness) 30%, var(--surface-border));
+  color: var(--cat-fitness-ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.app-hub-status {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--page-bg);
+  border: 1px solid var(--surface-border);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.app-hub-status.is-on {
+  background: color-mix(in srgb, var(--cat-fitness) 16%, var(--hub-surface));
+  border-color: color-mix(in srgb, var(--cat-fitness) 34%, var(--surface-border));
+  color: var(--cat-fitness-ink);
+}
+
+.app-hub-btn {
+  white-space: nowrap;
+  transition: transform 0.14s var(--spring-smooth), background-color 0.16s ease, border-color 0.16s ease;
+}
+
 .windows-action-box { grid-template-columns: minmax(0, 1fr); justify-items: start; }
 .windows-notif-title, .install-ios-steps { margin: 0; }
 .install-ios-steps { padding-inline-start: 1.25rem; }
 .install-reminders__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.modal-card--app-hub :is(button, a, summary):focus-visible {
+  outline: 2px solid var(--semantic-success);
+  outline-offset: 2px;
+}
+
+.modal-card--app-hub :is(button, a):active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.modal-card--app-hub button:disabled {
+  background: var(--surface-wash);
+  border-color: var(--surface-border);
+  color: var(--text-secondary);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-hub-tab,
+  .app-hub-btn,
+  .app-hub-close {
+    transition: none;
+    transform: none;
+  }
+}
 </style>

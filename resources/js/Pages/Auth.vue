@@ -15,9 +15,10 @@ import { APK_DOWNLOAD_URL } from '@/config/appConfig';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
-import { ArrowUpRight, Check, Download } from 'lucide-vue-next';
+import { ArrowUpRight, Check, Download, ShieldCheck } from 'lucide-vue-next';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 import CookieConsentBanner from '@/Components/Legal/CookieConsentBanner.vue';
+import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 
 const AppInstallModal = defineAsyncComponent(() => import('@/Components/Modals/AppInstallModal.vue'));
 
@@ -92,14 +93,21 @@ let landingMotion = null;
 
 // Interactive sample preview (in-memory only; never writes to user check-in storage)
 const previewItems = ref([
-  { id: 'sample-1', label: 'Morning water', time: '07:30', kept: true },
-  { id: 'sample-2', label: 'Walk outside', time: '12:30', kept: false },
-  { id: 'sample-3', label: 'Read a few pages', time: '21:30', kept: false },
+  { id: 'sample-1', label: 'Morning water', category: 'nutrition', slotLabel: 'Morning', time: '07:30', points: 1, kept: true },
+  { id: 'sample-2', label: 'Walk outside', category: 'fitness', slotLabel: 'Midday', time: '12:30', points: 2, kept: false },
+  { id: 'sample-3', label: 'Read a few pages', category: 'rest', slotLabel: 'Evening', time: '21:30', points: 2, kept: false },
 ]);
 
+const getSampleCategory = (catId) => resolveCategoryAppearance(catId);
 const previewKeptCount = computed(() => previewItems.value.filter((item) => item.kept).length);
+const previewEarnedPoints = computed(() =>
+  previewItems.value.reduce((sum, item) => sum + (item.kept ? item.points : 0), 0),
+);
+const previewTotalPoints = computed(() =>
+  previewItems.value.reduce((sum, item) => sum + item.points, 0),
+);
 const phoneHeroLabel = computed(() => `${previewKeptCount.value} of ${previewItems.value.length} kept`);
-const phoneProgressPct = computed(() => Math.round((previewKeptCount.value / previewItems.value.length) * 100));
+const allSampleKept = computed(() => previewKeptCount.value === previewItems.value.length);
 
 const togglePreviewItem = (id) => {
   previewItems.value = previewItems.value.map((item) =>
@@ -124,7 +132,7 @@ onMounted(() => {
 
     const params = new URLSearchParams(window.location.search);
     if (params.get('verified') === '1') {
-      successMessage.value = 'Email confirmed. Sign in with your password.';
+      successMessage.value = 'Email verified. Sign in with your password.';
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
     } else if (params.get('verify_error') === '1') {
       error.value = 'This confirmation link is invalid or has expired.';
@@ -311,7 +319,7 @@ const startWithHabit = () => {
         <div class="calm-landing__copy">
           <h1 data-calm-reveal>Keep today’s habits.</h1>
           <p class="calm-landing__lead" data-calm-reveal>
-            See what’s on your list, check it off as you go, and look back on your week.
+            See today’s list, check habits off, and review your week.
           </p>
           <div class="calm-landing__actions" data-calm-reveal>
             <a class="calm-btn" href="#auth-station">
@@ -320,7 +328,7 @@ const startWithHabit = () => {
             </a>
             <a
               v-if="!isNativeApp && apkDownloadUrl && isAndroidBrowser"
-              class="calm-btn calm-btn--quiet"
+              class="calm-btn calm-btn--android"
               :href="apkDownloadUrl"
               download="Habuilt.apk"
             >
@@ -331,7 +339,7 @@ const startWithHabit = () => {
               v-else-if="!isNativeApp && apkDownloadUrl"
               ref="heroInstallTrigger"
               type="button"
-              class="calm-btn calm-btn--quiet"
+              class="calm-btn calm-btn--android"
               aria-haspopup="dialog"
               @click="openInstallModal('android', heroInstallTrigger)"
             >
@@ -346,12 +354,18 @@ const startWithHabit = () => {
             <div class="calm-phone__island" aria-hidden="true"></div>
             <div class="calm-phone__screen">
               <div class="calm-phone__top">
-                <p class="calm-phone__mark">Sample day</p>
+                <p class="calm-phone__mark" :class="{ 'is-celebrating': allSampleKept }">
+                  {{ allSampleKept ? 'All 3 kept' : 'Sample day' }}
+                </p>
+                <span class="calm-phone__pts mono-num">{{ previewEarnedPoints }}/{{ previewTotalPoints }} pts</span>
               </div>
               <p class="calm-phone__hero" role="status">{{ phoneHeroLabel }}</p>
-              <div class="calm-phone__meter" aria-hidden="true">
-                <span :style="{ width: `${phoneProgressPct}%` }"></span>
-              </div>
+              <progress
+                class="calm-phone__meter"
+                :value="previewKeptCount"
+                :max="previewItems.length"
+                aria-hidden="true"
+              ></progress>
 
               <div class="calm-phone__checklist" role="group" aria-label="Interactive sample habits">
                 <button
@@ -360,6 +374,10 @@ const startWithHabit = () => {
                   type="button"
                   class="calm-phone__item"
                   :class="{ 'is-kept': item.kept }"
+                  :style="{
+                    '--sample-cat': getSampleCategory(item.category).accentVar,
+                    '--sample-ink': getSampleCategory(item.category).inkVar,
+                  }"
                   :aria-pressed="item.kept ? 'true' : 'false'"
                   @click="togglePreviewItem(item.id)"
                 >
@@ -368,8 +386,12 @@ const startWithHabit = () => {
                   </span>
                   <span class="calm-phone__item-copy">
                     <strong>{{ item.label }}</strong>
-                    <small>{{ item.time }}</small>
+                    <span class="calm-phone__item-meta">
+                      <span class="calm-phone__item-cat">{{ getSampleCategory(item.category).label }}</span>
+                      <span class="mono-num">{{ item.time }}</span>
+                    </span>
                   </span>
+                  <span class="calm-phone__item-pts mono-num">+{{ item.points }}</span>
                 </button>
               </div>
 
@@ -386,30 +408,33 @@ const startWithHabit = () => {
       </section>
 
       <section id="how-it-works" class="calm-landing__facts" data-calm-section aria-label="What Habuilt keeps">
-        <article class="calm-fact calm-fact--accent">
+        <article class="calm-fact calm-fact--accent calm-fact--today">
           <div class="calm-fact__head">
             <h2>Today</h2>
+            <span class="calm-fact__tag">Checklist</span>
           </div>
           <p>See what’s scheduled and mark each habit as kept.</p>
           <div class="calm-fact__sample" aria-hidden="true">
             <span class="calm-fact__check is-done"><Check :size="12" stroke-width="2.8" /></span>
-            <span>Morning routine</span>
-            <span class="calm-fact__status">Kept</span>
+            <span class="calm-fact__sample-name">Morning routine</span>
+            <span class="calm-fact__status">+2 pts · Kept</span>
           </div>
         </article>
-        <article class="calm-fact">
+        <article class="calm-fact calm-fact--partner">
           <div class="calm-fact__head">
             <h2>Partner</h2>
+            <span class="calm-fact__tag calm-fact__tag--partner">Shared day</span>
           </div>
           <p>After pairing, see Kept or Not yet for your partner’s local day.</p>
           <div class="calm-fact__chips" aria-hidden="true">
             <span class="is-on">Kept</span>
-            <span>Not yet</span>
+            <span class="is-pending">Not yet</span>
           </div>
         </article>
-        <article class="calm-fact">
+        <article class="calm-fact calm-fact--review">
           <div class="calm-fact__head">
             <h2>Review</h2>
+            <span class="calm-fact__tag calm-fact__tag--review">Weekly</span>
           </div>
           <p>Compare habits kept and missed. Make a private note for next week.</p>
           <div class="calm-fact__dots" aria-hidden="true">
@@ -417,7 +442,7 @@ const startWithHabit = () => {
             <span class="is-on"></span>
             <span class="is-on"></span>
             <span class="is-on"></span>
-            <span></span>
+            <span class="is-mid"></span>
             <span></span>
             <span></span>
           </div>
@@ -432,6 +457,10 @@ const startWithHabit = () => {
           <p class="calm-auth__sub">
             {{ mode === 'recovery' ? 'Enter your email to receive a password reset link.' : 'Open your saved habit list on this device.' }}
           </p>
+          <div class="calm-auth__trust">
+            <ShieldCheck :size="16" aria-hidden="true" />
+            <span>Syncs calmly across browser, installed app, and Android with offline check-ins.</span>
+          </div>
         </div>
 
         <div class="calm-auth__panel">
@@ -454,15 +483,25 @@ const startWithHabit = () => {
           </form>
 
           <div v-if="mode === 'recovery'" class="calm-auth__alts">
-            <button type="button" :disabled="loading" @click="setAuthMode('login')">Back to sign in</button>
+            <button type="button" class="calm-auth__alt-link" :disabled="loading" @click="setAuthMode('login')">Back to sign in</button>
           </div>
           <div v-else class="calm-auth__alts">
-            <button v-if="needsVerification" type="button" :disabled="loading" @click="handleResendVerification">Resend confirmation email</button>
-            <button v-if="mode === 'login'" type="button" :disabled="loading" @click="openPasswordRecovery">Forgot password?</button>
-            <button type="button" :disabled="loading" @click="handleGoogle">Continue with Google</button>
-            <button type="button" :disabled="loading" @click="setAuthMode(mode === 'signup' ? 'login' : 'signup')">
-              {{ mode === 'signup' ? 'Have an account? Sign in' : 'Create an account' }}
+            <button type="button" class="calm-btn calm-btn--google calm-auth__google" :disabled="loading" @click="handleGoogle">
+              <svg class="calm-auth__g-icon" viewBox="0 0 18 18" width="16" height="16" aria-hidden="true">
+                <path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z"/>
+                <path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"/>
+                <path fill="#FBBC05" d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z"/>
+                <path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"/>
+              </svg>
+              <span>Continue with Google</span>
             </button>
+            <div class="calm-auth__links">
+              <button v-if="needsVerification" type="button" class="calm-auth__alt-link" :disabled="loading" @click="handleResendVerification">Resend verification</button>
+              <button v-if="mode === 'login'" type="button" class="calm-auth__alt-link" :disabled="loading" @click="openPasswordRecovery">Forgot password?</button>
+              <button type="button" class="calm-auth__alt-link" :disabled="loading" @click="setAuthMode(mode === 'signup' ? 'login' : 'signup')">
+                {{ mode === 'signup' ? 'Sign in instead' : 'Create account' }}
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -494,45 +533,60 @@ const startWithHabit = () => {
 </template>
 
 <style scoped>
-.calm-auth__panel .calm-auth__field {
-  display: grid;
-  gap: .45rem;
-  min-height: unset;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font-size: .875rem;
-  font-weight: 650;
-}
-.calm-auth__panel .calm-auth__field input {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 48px;
-  padding: .6rem .8rem;
-  border: 1px solid #cdd5c3;
-  border-radius: 10px;
-  background: #fff;
-  font-size: 1rem;
-}
-.calm-auth__panel .calm-auth__field input:focus-visible {
-  outline: 2px solid #435a1e;
-  outline-offset: 2px;
-}
-/* Hallmark · checked: 2026-11-13 · genre: modern-minimal (inferred)
- * floor: 0 FAIL · fixed: 48, 63, 26a · structural: printed, not rebuilt
- * waive: 29 landing bar stays a solid tint, not a wash behind the headline
- * waive: 24b spacing stays, the polish keeps the layout
- * waive: 47b one phone frame holds the real today summary
- * built: the project · redesign: polish · v2.0.0 */
 .calm-landing {
+  --pub-surface: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
+  --pub-border: var(--surface-border);
+  --pub-border-strong: color-mix(in srgb, var(--text-primary) 24%, var(--surface-border));
+  --pub-line: var(--surface-line);
+  --pub-ink: var(--text-primary);
+  --pub-muted: var(--text-secondary);
+  --pub-accent: var(--accent);
+  --pub-success: var(--semantic-success);
+  --pub-phone-bezel: color-mix(in srgb, var(--text-primary) 94%, var(--surface-line));
+  --pub-fact-tone: var(--cat-fitness);
+  --pub-fact-ink: var(--cat-fitness-ink);
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--page-bg);
-  color: var(--text-primary);
+  background:
+    radial-gradient(640px 360px at 84% 12%, color-mix(in srgb, var(--cat-fitness) 10%, transparent), transparent 72%),
+    radial-gradient(520px 320px at 14% 24%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 74%),
+    var(--page-bg);
+  color: var(--pub-ink);
   font-family: var(--font-base);
   font-size: 16px;
   overflow-x: clip;
 }
+
+.calm-auth__panel .calm-auth__field {
+  display: grid;
+  gap: 8px;
+  min-height: unset;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.calm-auth__panel .calm-auth__field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 1px solid var(--pub-line);
+  border-radius: 12px;
+  background: var(--pub-surface);
+  color: var(--pub-ink);
+  font-size: 1rem;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.calm-auth__panel .calm-auth__field input:focus-visible {
+  outline: 2px solid var(--pub-success);
+  outline-offset: 2px;
+  border-color: var(--pub-ink);
+}
+
 .calm-landing__bar,
 .calm-landing__hero,
 .calm-landing__facts,
@@ -541,6 +595,7 @@ footer {
   width: min(1120px, calc(100% - (var(--calm-page-gutter, 20px) * 2)));
   margin-inline: auto;
 }
+
 .calm-landing__bar {
   position: sticky;
   top: 0;
@@ -550,39 +605,45 @@ footer {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding: calc(14px + env(safe-area-inset-top, 0px)) 0 14px;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 0 16px;
   background: color-mix(in srgb, var(--page-bg) 88%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid color-mix(in srgb, var(--surface-border) 75%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--pub-border) 75%, transparent);
 }
+
 .calm-landing__nav {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin-left: auto;
 }
+
 .calm-landing__nav-link {
   display: none;
   align-items: center;
   min-height: 44px;
   padding: 0 12px;
-  border-radius: 999px;
-  color: var(--text-secondary);
+  border-radius: 12px;
+  color: var(--pub-muted);
   font-size: 14px;
   font-weight: 500;
   text-decoration: none;
+  white-space: nowrap;
   transition: color 0.18s ease, background-color 0.18s ease;
 }
+
 .calm-landing__nav-link:hover {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--surface-card) 85%, transparent);
+  color: var(--pub-ink);
+  background: color-mix(in srgb, var(--pub-surface) 88%, transparent);
 }
+
 @media (min-width: 768px) {
   .calm-landing__nav-link {
     display: inline-flex;
   }
 }
+
 .calm-landing__hero {
   display: grid;
   grid-template-columns: minmax(0, 34rem) minmax(240px, 320px);
@@ -591,65 +652,52 @@ footer {
   align-items: center;
   padding: clamp(20px, 4vw, 44px) 0 clamp(36px, 5vw, 64px);
 }
+
 .calm-landing__copy h1,
 .calm-landing__facts h2,
 .calm-auth h2 {
   font-family: var(--font-display);
   letter-spacing: -0.04em;
+  text-wrap: balance;
 }
+
 .calm-landing__copy h1 {
   margin: 0 0 16px;
   max-width: 12ch;
   font-size: var(--type-fluid-display, clamp(2.5rem, 1.35rem + 3.6vw, 5.15rem));
   font-weight: 650;
   line-height: 0.94;
-  text-wrap: balance;
   overflow-wrap: break-word;
 }
+
 .calm-landing__lead {
   max-width: 38rem;
   margin: 0;
-  color: var(--text-secondary);
+  color: var(--pub-muted);
   font-size: clamp(16px, 1.55vw, 18px);
   line-height: 1.55;
 }
+
 .calm-landing__actions,
-.calm-pills,
 .calm-auth__alts,
 footer {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }
-.calm-landing__actions { margin-top: 24px; }
-.calm-pills { margin-top: 22px; }
-.calm-landing__proof {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  margin: 22px 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--text-secondary);
-  font-size: 13.5px;
+
+.calm-landing__actions {
+  margin-top: 24px;
 }
-.calm-landing__proof li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.calm-landing__proof svg {
-  color: var(--text-primary);
-  flex-shrink: 0;
-}
+
 .calm-btn,
-.calm-pill,
-.calm-auth__alts button,
+.calm-auth__alt-link,
 footer button {
   font: inherit;
-  color: var(--text-primary);
+  color: var(--pub-ink);
   cursor: pointer;
 }
+
 .calm-btn {
   display: inline-flex;
   align-items: center;
@@ -658,28 +706,62 @@ footer button {
   min-height: 44px;
   min-width: 44px;
   box-sizing: border-box;
-  border: 1px solid var(--text-primary);
+  border: 1.5px solid var(--pub-ink);
   border-radius: 999px;
-  background: var(--accent);
-  padding: 11px 20px;
+  background: var(--pub-accent);
+  padding: 12px 20px;
   font-weight: 650;
   text-decoration: none;
+  white-space: nowrap;
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, border-color 0.2s ease;
 }
-.calm-btn:hover { background: color-mix(in srgb, var(--accent) 78%, var(--surface-card)); }
+
+.calm-btn:hover {
+  background: color-mix(in srgb, var(--pub-accent) 78%, var(--pub-surface));
+}
+
 .calm-btn--quiet {
-  background: var(--surface-card);
-  border: 1px solid var(--surface-border);
+  background: var(--pub-surface);
+  border: 1px solid var(--pub-border);
 }
+
 .calm-btn--quiet:hover {
-  background: var(--surface-card);
-  border-color: var(--text-primary);
+  background: var(--pub-surface);
+  border-color: var(--pub-ink);
 }
+
+.calm-btn--android {
+  background: color-mix(in srgb, var(--cat-fitness) 14%, var(--pub-surface));
+  border: 1px solid color-mix(in srgb, var(--cat-fitness) 38%, var(--pub-border));
+  color: var(--cat-fitness-ink);
+}
+
+.calm-btn--android:hover {
+  background: color-mix(in srgb, var(--cat-fitness) 22%, var(--pub-surface));
+  border-color: var(--cat-fitness);
+}
+
+.calm-btn--google {
+  width: 100%;
+  background: var(--pub-surface);
+  border: 1px solid var(--pub-border-strong);
+  color: var(--pub-ink);
+}
+
+.calm-btn--google:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cat-work) 8%, var(--pub-surface));
+  border-color: var(--pub-ink);
+}
+
+.calm-auth__g-icon {
+  flex-shrink: 0;
+}
+
 .calm-btn:active,
-.calm-pill:active,
-.calm-auth__alts button:active {
+.calm-auth__alt-link:active {
   transform: scale(0.98);
 }
+
 .calm-landing__toast {
   position: fixed;
   left: 50%;
@@ -687,57 +769,47 @@ footer button {
   transform: translateX(-50%);
   z-index: 60;
   margin: 0;
-  padding: 10px 18px;
-  border-radius: 999px;
-  background: var(--text-primary);
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--pub-ink);
   color: var(--page-bg);
   font-size: 14px;
   font-weight: 600;
-  box-shadow: 0 10px 24px rgba(12, 17, 13, 0.22);
 }
-.calm-pill {
-  display: inline-flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
-  max-width: 100%;
-  border: 1px solid var(--surface-border);
-  border-radius: 999px;
-  background: var(--surface-card);
-  padding: 10px 14px;
-}
-.calm-pill:hover { border-color: var(--text-primary); }
-.calm-pill span { color: var(--text-secondary); font-size: 14px; }
+
 .calm-landing__phone-col {
   align-self: start;
 }
+
 .calm-phone {
   position: relative;
   width: min(320px, 100%);
   margin-inline: auto;
-  padding: 10px;
+  padding: 12px;
   border-radius: 40px;
-  background: #171D18;
-  border: 1px solid rgba(12, 17, 13, 0.12);
-  box-shadow: 0 28px 60px -24px rgba(12, 17, 13, 0.28), 0 4px 12px rgba(12, 17, 13, 0.08);
+  background: var(--pub-phone-bezel);
+  box-shadow: 0 28px 60px -24px color-mix(in srgb, var(--pub-ink) 32%, transparent);
   will-change: transform;
 }
+
 .calm-phone__island {
   width: 72px;
   height: 16px;
-  margin: 2px auto 8px;
-  border-radius: 999px;
-  background: #0C110D;
+  margin: 0 auto 8px;
+  border-radius: 12px;
+  background: var(--pub-ink);
 }
+
 .calm-phone__screen {
   display: flex;
   flex-direction: column;
   min-height: 492px;
-  padding: 18px 16px 16px;
+  padding: 16px;
   border-radius: 30px;
   background: var(--page-bg);
-  color: var(--text-primary);
+  color: var(--pub-ink);
 }
+
 .calm-phone__top {
   display: flex;
   align-items: center;
@@ -745,22 +817,33 @@ footer button {
   gap: 8px;
   margin-bottom: 16px;
 }
+
 .calm-phone__mark {
   display: inline-flex;
   margin: 0;
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--text-primary);
+  padding: 4px 12px;
+  border-radius: 10px;
+  background: var(--pub-accent);
+  color: var(--pub-ink);
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 700;
 }
-.calm-phone__pct {
-  font-variant-numeric: tabular-nums;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--text-secondary);
+
+.calm-phone__mark.is-celebrating {
+  background: color-mix(in srgb, var(--cat-fitness) 22%, var(--pub-accent));
+  color: var(--cat-fitness-ink);
 }
+
+.calm-phone__pts {
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--reward-warm) 18%, var(--pub-surface));
+  border: 1px solid color-mix(in srgb, var(--reward-warm) 36%, var(--pub-border));
+  color: var(--reward-warm-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .calm-phone__hero {
   margin: 0 0 12px;
   font-family: var(--font-display);
@@ -772,335 +855,444 @@ footer button {
   text-wrap: balance;
   overflow-wrap: break-word;
 }
+
 .calm-phone__meter {
+  appearance: none;
   width: 100%;
-  height: 6px;
-  border-radius: 999px;
-  background: #E4E6DC;
+  height: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--pub-border);
   overflow: hidden;
   margin-bottom: 16px;
 }
-.calm-phone__meter span {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--text-primary);
-  transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+
+.calm-phone__meter::-webkit-progress-bar {
+  background: var(--pub-border);
+  border-radius: 8px;
 }
+
+.calm-phone__meter::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--cat-fitness), var(--pub-accent));
+  border-radius: 8px;
+}
+
+.calm-phone__meter::-moz-progress-bar {
+  background: linear-gradient(90deg, var(--cat-fitness), var(--pub-accent));
+  border-radius: 8px;
+}
+
 .calm-phone__checklist {
   display: grid;
   gap: 8px;
   margin-bottom: 16px;
 }
+
 .calm-phone__item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
   min-height: 48px;
-  padding: 10px 12px;
-  border: 1px solid #E4E6DC;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--sample-cat, var(--pub-border)) 28%, var(--pub-border));
   border-radius: 16px;
-  background: #ffffff;
-  color: var(--text-primary);
+  background: var(--pub-surface);
+  color: var(--pub-ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
   transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
+
 .calm-phone__item:hover {
-  border-color: var(--text-primary);
+  border-color: var(--sample-cat, var(--pub-ink));
 }
+
 .calm-phone__item:active {
   transform: scale(0.985);
 }
+
 .calm-phone__item.is-kept {
-  background: color-mix(in srgb, var(--accent) 26%, #ffffff);
-  border-color: color-mix(in srgb, var(--text-primary) 24%, #E4E6DC);
+  background: color-mix(in srgb, var(--sample-cat, var(--pub-accent)) 12%, color-mix(in srgb, var(--pub-accent) 26%, var(--pub-surface)));
+  border-color: color-mix(in srgb, var(--sample-cat, var(--pub-ink)) 46%, var(--pub-ink));
 }
+
 .calm-phone__check {
   width: 24px;
   height: 24px;
   border-radius: 8px;
-  border: 1.5px solid #C8CCC0;
-  background: #ffffff;
+  border: 1.5px solid var(--pub-line);
+  background: var(--pub-surface);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background-color 0.18s ease, border-color 0.18s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
+
 .calm-phone__item.is-kept .calm-phone__check {
-  background: var(--accent);
-  border-color: var(--text-primary);
-  color: var(--text-primary);
+  background: var(--pub-accent);
+  border-color: var(--pub-ink);
+  color: var(--pub-ink);
+  transform: scale(1.04);
 }
+
 .calm-phone__item-copy {
   display: flex;
   flex-direction: column;
+  gap: 4px;
   min-width: 0;
   flex: 1;
 }
+
 .calm-phone__item-copy strong {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.25;
 }
-.calm-phone__item-copy small {
+
+.calm-phone__item-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12px;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
+  color: var(--pub-muted);
+  white-space: nowrap;
 }
-.calm-phone__summary {
-  margin: 0 0 18px;
-  padding: 0;
-  list-style: none;
-}
-.calm-phone__summary li {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 12px 0;
-  border-top: 1px solid var(--surface-border);
-}
-.calm-phone__summary li span { color: var(--text-secondary); font-size: 13px; }
-.calm-phone__summary li strong {
-  font-family: var(--font-display);
-  font-size: 20px;
+
+.calm-phone__item-cat {
+  color: var(--sample-ink, var(--pub-muted));
   font-weight: 650;
-  letter-spacing: -0.03em;
 }
-.calm-phone__cta { margin-top: auto; width: 100%; justify-content: center; }
+
+.calm-phone__item-pts {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--sample-cat, var(--reward-warm)) 14%, var(--page-bg));
+  color: var(--sample-ink, var(--pub-ink));
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.calm-phone__cta {
+  margin-top: auto;
+  width: 100%;
+  justify-content: center;
+}
+
 .calm-landing__facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   padding: 12px 0 64px;
 }
+
 .calm-fact {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 22px;
-  border: 1px solid #E4E6DC;
+  gap: 12px;
+  padding: 24px;
+  border: 1px solid color-mix(in srgb, var(--pub-fact-tone) 24%, var(--pub-border));
   border-radius: 24px;
-  background: #ffffff;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pub-fact-tone) 8%, var(--pub-surface)) 0%,
+    var(--pub-surface) 58%
+  );
   transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s ease;
 }
+
 .calm-fact:hover {
   transform: translateY(-2px);
-  border-color: #C8CCC0;
+  border-color: var(--pub-fact-tone);
 }
-.calm-fact--accent {
-  background: color-mix(in srgb, var(--accent) 16%, #ffffff);
+
+.calm-fact--today {
+  --pub-fact-tone: var(--cat-fitness);
+  --pub-fact-ink: var(--cat-fitness-ink);
 }
+
+.calm-fact--partner {
+  --pub-fact-tone: var(--cat-family);
+  --pub-fact-ink: var(--cat-family-ink);
+}
+
+.calm-fact--review {
+  --pub-fact-tone: var(--cat-rest);
+  --pub-fact-ink: var(--cat-rest-ink);
+}
+
 .calm-fact__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
+
+.calm-fact__tag {
+  padding: 4px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--pub-fact-tone) 16%, var(--pub-surface));
+  border: 1px solid color-mix(in srgb, var(--pub-fact-tone) 30%, var(--pub-border));
+  color: var(--pub-fact-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .calm-landing__facts h2 {
   margin: 0;
   font-size: 28px;
   font-weight: 650;
 }
-.calm-fact__pill {
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 650;
-}
-.calm-fact__pill--quiet {
-  background: var(--page-bg);
-  border: 1px solid #E4E6DC;
-  color: var(--text-secondary);
-}
+
 .calm-landing__facts p {
   margin: 0;
-  color: var(--text-secondary);
+  color: var(--pub-muted);
   line-height: 1.5;
 }
+
 .calm-fact__sample {
   margin-top: auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px;
   border-radius: 14px;
-  background: #ffffff;
-  border: 1px solid #E4E6DC;
+  background: color-mix(in srgb, var(--pub-accent) 20%, var(--pub-surface));
+  border: 1px solid color-mix(in srgb, var(--cat-fitness) 28%, var(--pub-border));
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 550;
 }
+
+.calm-fact__sample-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .calm-fact__check {
   width: 20px;
   height: 20px;
   border-radius: 6px;
-  background: var(--accent);
-  border: 1px solid var(--text-primary);
+  background: var(--pub-accent);
+  border: 1px solid var(--pub-ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
+
 .calm-fact__status {
   margin-left: auto;
   font-size: 12px;
-  font-weight: 650;
-  color: var(--text-secondary);
+  font-weight: 700;
+  color: var(--cat-fitness-ink);
+  white-space: nowrap;
 }
+
 .calm-fact__chips {
   margin-top: auto;
   display: flex;
   gap: 8px;
 }
+
 .calm-fact__chips span {
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid #E4E6DC;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--pub-border);
   background: var(--page-bg);
   font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-secondary);
+  font-weight: 650;
+  color: var(--pub-muted);
 }
+
 .calm-fact__chips span.is-on {
-  background: var(--accent);
-  border-color: var(--text-primary);
-  color: var(--text-primary);
+  background: color-mix(in srgb, var(--cat-fitness) 18%, var(--pub-surface));
+  border-color: color-mix(in srgb, var(--cat-fitness) 42%, var(--pub-border));
+  color: var(--cat-fitness-ink);
 }
+
+.calm-fact__chips span.is-pending {
+  background: color-mix(in srgb, var(--reward-warm) 16%, var(--pub-surface));
+  border-color: color-mix(in srgb, var(--reward-warm) 36%, var(--pub-border));
+  color: var(--reward-warm-ink);
+}
+
 .calm-fact__dots {
   margin-top: auto;
   display: grid;
   grid-template-columns: repeat(7, 1fr);
-  gap: 6px;
+  gap: 8px;
   padding-top: 8px;
 }
+
 .calm-fact__dots span {
-  height: 10px;
-  border-radius: 999px;
-  background: #E4E6DC;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--pub-border);
 }
+
 .calm-fact__dots span.is-on {
-  background: var(--text-primary);
+  background: linear-gradient(180deg, var(--cat-fitness), var(--pub-accent));
 }
+
+.calm-fact__dots span.is-mid {
+  background: color-mix(in srgb, var(--cat-work) 62%, var(--pub-surface));
+}
+
 .calm-auth {
   width: min(880px, calc(100% - (var(--calm-page-gutter, 16px) * 2)));
   margin: 0 auto 48px;
   padding: clamp(20px, 3vw, 32px);
-  border: 1px solid var(--surface-border);
+  border: 1px solid color-mix(in srgb, var(--cat-work) 20%, var(--pub-border));
   border-radius: 28px;
-  background: var(--surface-card);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pub-accent) 10%, var(--pub-surface)) 0%,
+    var(--pub-surface) 40%
+  );
   box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
   gap: clamp(20px, 4vw, 48px);
   align-items: start;
 }
+
 .calm-auth__intro h2 {
   margin: 0 0 12px;
   font-size: 36px;
   font-weight: 650;
 }
+
 .calm-auth__sub {
   margin: 0 0 16px;
-  color: var(--text-secondary);
+  color: var(--pub-muted);
   line-height: 1.5;
 }
+
 .calm-auth__trust {
   display: inline-flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 12px 14px;
+  padding: 12px 16px;
   border-radius: 16px;
-  background: var(--page-bg);
-  border: 1px solid #E4E6DC;
-  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--cat-work) 8%, var(--page-bg));
+  border: 1px solid color-mix(in srgb, var(--cat-work) 24%, var(--pub-border));
+  color: var(--cat-work-ink);
   font-size: 13.5px;
   line-height: 1.45;
 }
+
 .calm-auth__trust svg {
-  color: var(--text-primary);
+  color: var(--cat-work-ink);
   flex-shrink: 0;
   margin-top: 2px;
 }
-.calm-auth form { display: grid; gap: 10px; }
-.calm-auth label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  border: 1px solid var(--surface-border);
-  border-radius: 14px;
-  padding: 12px 14px;
-  background: #ffffff;
+
+.calm-auth form {
+  display: grid;
+  gap: 12px;
 }
-.calm-auth label:focus-within {
-  border-color: var(--text-primary);
-}
+
 .calm-auth__submit {
   width: 100%;
   justify-content: center;
 }
+
 .calm-btn:focus-visible,
-.calm-pill:focus-visible,
 .calm-landing__nav-link:focus-visible,
 .calm-phone__item:focus-visible,
 .calm-auth input:focus-visible,
-.calm-auth__alts button:focus-visible,
+.calm-auth__alt-link:focus-visible,
 footer a:focus-visible,
 footer button:focus-visible {
-  outline: 2px solid var(--text-primary);
-  outline-offset: 3px;
+  outline: 2px solid var(--pub-success);
+  outline-offset: 2px;
 }
+
 .calm-btn:disabled,
-.calm-pill:disabled,
-.calm-auth__alts button:disabled {
-  opacity: 0.45;
+.calm-auth__alt-link:disabled {
+  background: var(--surface-wash);
+  border-color: var(--pub-border);
+  color: var(--pub-muted);
+  opacity: 0.55;
   cursor: not-allowed;
 }
+
 .calm-auth input {
   width: 100%;
   min-width: 0;
   border: 0;
   outline: 0;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--pub-ink);
   font: inherit;
 }
-.calm-auth__hint { margin: 0; color: var(--text-muted); font-size: 13px; }
-.calm-auth__error { color: var(--danger); }
-.calm-auth__ok { color: var(--semantic-success); }
-.calm-auth__alts { margin-top: 16px; }
-.calm-auth__alts button,
+
+.calm-auth__hint {
+  margin: 0;
+  color: var(--pub-muted);
+  font-size: 13px;
+}
+
+.calm-auth__error {
+  margin: 0 0 12px;
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.calm-auth__ok {
+  margin: 0 0 12px;
+  color: var(--pub-success);
+  font-weight: 600;
+}
+
+.calm-auth__alts {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.calm-auth__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.calm-auth__alt-link,
 footer a,
 footer button {
   border: 0;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--pub-ink);
   text-decoration: underline;
   text-underline-offset: 3px;
-  /* 44px touch target via min-height/min-width; keep text-button appearance */
   min-height: 44px;
   min-width: 44px;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding-block: 10px;
+  padding: 8px 4px;
+  white-space: nowrap;
 }
+
 footer {
   align-items: center;
   justify-content: flex-start;
   padding: 8px 0 calc(32px + env(safe-area-inset-bottom, 0px));
 }
+
 @media (min-width: 768px) {
   .calm-landing__phone-col {
     position: sticky;
     top: 96px;
   }
 }
+
 @media (max-width: 767px) {
   .calm-landing__hero {
     grid-template-columns: minmax(0, 1fr);
@@ -1108,27 +1300,51 @@ footer {
     padding-top: 12px;
     padding-bottom: 32px;
   }
-  .calm-landing__copy h1 { max-width: 12ch; }
-  .calm-phone { width: min(300px, 100%); }
-  .calm-phone__screen { min-height: 0; }
-  .calm-landing__actions,
-  .calm-pills {
+
+  .calm-landing__copy h1 {
+    max-width: 12ch;
+  }
+
+  .calm-phone {
+    width: min(300px, 100%);
+  }
+
+  .calm-phone__screen {
+    min-height: 0;
+  }
+
+  .calm-landing__actions {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
   }
+
   .calm-landing__actions .calm-btn {
     width: 100%;
     justify-content: center;
   }
-  .calm-landing__facts { grid-template-columns: 1fr; gap: 14px; padding-bottom: 40px; }
-  .calm-auth { grid-template-columns: 1fr; gap: 20px; }
+
+  .calm-landing__facts {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    padding-bottom: 40px;
+  }
+
+  .calm-auth {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
 }
+
 @media (prefers-reduced-motion: reduce) {
   .calm-landing [data-calm-reveal],
   .calm-landing [data-calm-section],
   .calm-phone,
+  .calm-phone__item,
+  .calm-phone__check,
+  .calm-fact,
   .calm-btn,
-  .calm-pill {
+  .calm-landing__nav-link,
+  .calm-auth__alt-link {
     opacity: 1 !important;
     visibility: visible !important;
     transform: none !important;
