@@ -210,3 +210,33 @@ test('Today, Habits, Calendar, and Rewards use Warm Multi-Accent Calm tokens cle
   assert.match(rewardShop, /reward-shop__filters/);
   assert.match(rewardShop, /reward-catalog-progress/);
 });
+
+test('Review and Insights use Warm Multi-Accent Calm tokens and native progress meters', () => {
+  const files = [
+    '../../resources/js/Components/Review/SundayReview.vue',
+    '../../resources/js/Components/Analytics/PerformanceAnalytics.vue',
+    '../../resources/js/Components/Intelligence/ZoetiCoachAdherenceHud.vue',
+    '../../resources/js/Components/Intelligence/WarriorIntelligenceCockpit.vue',
+  ];
+  const forbidden = /#fff\b|#ffffff\b|#0d9488|#00B4A0|#00E5C9|#07111D|#090d16|transition:\s*(?:all|width)\b/i;
+  for (const file of files) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.doesNotMatch(src, forbidden, file);
+    assert.match(src, /prefers-reduced-motion:\s*reduce/, file);
+  }
+
+  const review = readFileSync(new URL('../../resources/js/Components/Review/SundayReview.vue', import.meta.url), 'utf8');
+  const pa = readFileSync(new URL('../../resources/js/Components/Analytics/PerformanceAnalytics.vue', import.meta.url), 'utf8');
+  const hud = readFileSync(new URL('../../resources/js/Components/Intelligence/ZoetiCoachAdherenceHud.vue', import.meta.url), 'utf8');
+  const cockpit = readFileSync(new URL('../../resources/js/Components/Intelligence/WarriorIntelligenceCockpit.vue', import.meta.url), 'utf8');
+
+  assert.match(review, /<progress[\s\S]*class="week-summary__bar"/);
+  assert.match(review, /week-summary__day-callout/);
+  assert.match(review, /week-field--wins/);
+  assert.match(pa, /pa-metric--rate/);
+  assert.match(pa, /pa-streaks__meter/);
+  assert.match(pa, /pa-stat-chip/);
+  assert.match(hud, /<progress[\s\S]*class="consistency-track"/);
+  assert.match(cockpit, /<progress[\s\S]*id="hydration-track-bar"/);
+  assert.match(cockpit, /tools-energy-pill/);
+});

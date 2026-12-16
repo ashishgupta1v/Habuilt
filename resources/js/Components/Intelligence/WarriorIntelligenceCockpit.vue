@@ -210,6 +210,7 @@ const dayPartWindow = computed(() => {
   if (timeNum >= 285 && timeNum < 510) {
     return {
       title: 'Morning',
+      tone: 'amber',
       time: '04:45 – 08:30',
       icon: Sun,
       advice: 'Start with the first habit on today’s list.',
@@ -218,6 +219,7 @@ const dayPartWindow = computed(() => {
   if (timeNum >= 510 && timeNum < 780) {
     return {
       title: 'Day block',
+      tone: 'sky',
       time: '08:30 – 13:00',
       icon: Zap,
       advice: 'Take the next habit on today’s list.',
@@ -226,6 +228,7 @@ const dayPartWindow = computed(() => {
   if (timeNum >= 780 && timeNum < 870) {
     return {
       title: 'Midday pause',
+      tone: 'amber',
       time: '13:00 – 14:30',
       icon: Coffee,
       advice: 'Take a midday pause, then move to the next habit.',
@@ -234,6 +237,7 @@ const dayPartWindow = computed(() => {
   if (timeNum >= 870 && timeNum < 1110) {
     return {
       title: 'Afternoon',
+      tone: 'sky',
       time: '14:30 – 18:30',
       icon: Zap,
       advice: 'Work through the habits still open this afternoon.',
@@ -242,6 +246,7 @@ const dayPartWindow = computed(() => {
   if (timeNum >= 1110 && timeNum < 1290) {
     return {
       title: 'Evening',
+      tone: 'violet',
       time: '18:30 – 21:30',
       icon: Heart,
       advice: 'Wrap up any habits still open today.',
@@ -249,10 +254,18 @@ const dayPartWindow = computed(() => {
   }
   return {
     title: 'Rest',
+    tone: 'violet',
     time: '21:30 – 04:45',
     icon: Moon,
     advice: 'Rest until tomorrow’s first habit.',
   };
+});
+
+const energyTone = computed(() => {
+  const energy = Number(localEnergy.value) || 0;
+  if (energy >= 8) return 'high';
+  if (energy >= 5) return 'steady';
+  return 'low';
 });
 
 const summaryBriefing = computed(() => {
@@ -335,13 +348,13 @@ defineExpose({
           type="button"
           role="tab"
           class="tools-tab"
-          :class="{ 'tools-tab--active': activeIntelligenceTab === tab.id }"
+          :class="[`tools-tab--${tab.id}`, { 'tools-tab--active': activeIntelligenceTab === tab.id }]"
           :aria-selected="activeIntelligenceTab === tab.id"
           :aria-controls="tabGroupId + '-panel-' + tab.id"
           :tabindex="activeIntelligenceTab === tab.id ? 0 : -1"
           @click="activeIntelligenceTab = tab.id"
         >
-          <component :is="tab.icon" :size="15" aria-hidden="true" />
+          <component :is="tab.icon" :size="15" class="tools-tab__icon" aria-hidden="true" />
           <span>{{ tab.label }}</span>
         </button>
       </div>
@@ -355,9 +368,11 @@ defineExpose({
       :aria-labelledby="tabGroupId + '-tab-briefing'"
       tabindex="0"
     >
-      <div id="circadian-phase-card" class="tools-window">
+      <div id="circadian-phase-card" class="tools-window" :class="`tools-window--${dayPartWindow.tone}`">
         <div class="tools-window__title">
-          <component :is="dayPartWindow.icon" :size="16" class="tools-accent-icon" aria-hidden="true" />
+          <span class="tools-window__icon-wrap" aria-hidden="true">
+            <component :is="dayPartWindow.icon" :size="16" class="tools-accent-icon" />
+          </span>
           <strong>{{ dayPartWindow.title }}</strong>
           <span class="tools-window__time mono-num">{{ dayPartWindow.time }}</span>
         </div>
@@ -475,23 +490,29 @@ defineExpose({
       tabindex="0"
     >
       <div class="tools-logs-grid">
-        <div id="card-bio-hydration" class="tools-log-panel">
+        <div id="card-bio-hydration" class="tools-log-panel tools-log-panel--hydration">
           <div class="tools-log-panel__head">
             <span class="tools-log-panel__title">
-              <Droplets :size="17" class="tools-accent-icon" aria-hidden="true" />
+              <span class="tools-log-panel__icon-wrap tools-log-panel__icon-wrap--ops" aria-hidden="true">
+                <Droplets :size="16" />
+              </span>
               <span>Water intake</span>
             </span>
-            <span class="tools-log-panel__target mono-num">Target 3,000 ml</span>
+            <span
+              class="tools-log-panel__target mono-num"
+              :class="{ 'is-goal-met': hydrationPercent >= 100 }"
+            >
+              {{ hydrationPercent >= 100 ? 'Goal met' : 'Target 3,000 ml' }}
+            </span>
           </div>
 
-          <div id="hydration-track-bar" class="tools-track" aria-hidden="true">
-            <div
-              v-if="hydrationPercent > 0"
-              id="hydration-fill-bar"
-              class="tools-track__fill"
-              :style="{ width: `${hydrationPercent}%` }"
-            ></div>
-          </div>
+          <progress
+            id="hydration-track-bar"
+            class="tools-track"
+            :value="hydrationPercent"
+            max="100"
+            aria-label="Daily water intake progress"
+          />
 
           <div class="tools-log-stats">
             <strong id="hydration-current-val" class="mono-num">{{ localHydration }} ml</strong>
@@ -499,10 +520,10 @@ defineExpose({
           </div>
 
           <div class="tools-hydration-actions">
-            <button id="btn-hydration-add-250" type="button" class="tools-btn" @click="addHydration(250)">
+            <button id="btn-hydration-add-250" type="button" class="tools-btn tools-btn--water" @click="addHydration(250)">
               +250 ml
             </button>
-            <button id="btn-hydration-add-500" type="button" class="tools-btn" @click="addHydration(500)">
+            <button id="btn-hydration-add-500" type="button" class="tools-btn tools-btn--water" @click="addHydration(500)">
               +500 ml
             </button>
             <button
@@ -517,10 +538,12 @@ defineExpose({
           </div>
         </div>
 
-        <div id="card-bio-stiffness" class="tools-log-panel">
+        <div id="card-bio-stiffness" class="tools-log-panel tools-log-panel--notes">
           <div class="tools-log-panel__head">
             <span class="tools-log-panel__title">
-              <Activity :size="17" class="tools-accent-icon" aria-hidden="true" />
+              <span class="tools-log-panel__icon-wrap tools-log-panel__icon-wrap--violet" aria-hidden="true">
+                <Activity :size="16" />
+              </span>
               <span>Physical notes</span>
             </span>
             <span id="badge-bio-stiffness-status" class="tools-log-panel__target mono-num">
@@ -543,7 +566,12 @@ defineExpose({
             </label>
 
             <label class="tools-field" for="slider-bio-energy">
-              <span>Energy ({{ localEnergy }}/10)</span>
+              <span class="tools-field__label-row">
+                <span>Energy</span>
+                <span class="tools-energy-pill mono-num" :class="`tools-energy-pill--${energyTone}`">
+                  {{ localEnergy }}/10
+                </span>
+              </span>
               <input
                 id="slider-bio-energy"
                 v-model.number="localEnergy"
@@ -660,6 +688,8 @@ defineExpose({
 }
 
 .tools-tab {
+  --tab-color: var(--cat-rest);
+  --tab-ink: var(--cat-rest-ink);
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -673,23 +703,41 @@ defineExpose({
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s var(--spring-smooth);
+}
+
+.tools-tab--briefing {
+  --tab-color: var(--cat-rest);
+  --tab-ink: var(--cat-rest-ink);
+}
+
+.tools-tab--biometrics {
+  --tab-color: var(--cat-ops);
+  --tab-ink: var(--cat-ops-ink);
+}
+
+.tools-tab__icon {
+  color: var(--tab-color);
 }
 
 .tools-tab:hover:not(.tools-tab--active) {
-  background: var(--tl-hover);
+  background: color-mix(in srgb, var(--tab-color) 11%, var(--surface-card));
   color: var(--tl-ink);
 }
 
 .tools-tab:active {
-  transform: translateY(1px);
+  transform: scale(0.97);
 }
 
 .tools-tab--active {
-  background: var(--tl-accent);
-  border-color: var(--tl-accent-border);
+  background: color-mix(in srgb, var(--tab-color) 18%, var(--tl-accent));
+  border-color: color-mix(in srgb, var(--tab-color) 40%, var(--tl-line));
   color: var(--tl-ink);
-  font-weight: 650;
+  font-weight: 700;
+}
+
+.tools-tab--active .tools-tab__icon {
+  color: var(--tab-ink);
 }
 
 .tools-pane {
@@ -699,9 +747,42 @@ defineExpose({
 
 .tools-window,
 .tools-transcript {
+  --win-accent: var(--phase-midday);
+  --win-ink: var(--phase-midday-ink);
   padding: 0.85rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--win-accent) 24%, var(--tl-line));
   border-radius: var(--tl-radius-sm);
-  background: var(--tl-surface);
+  background: color-mix(in srgb, var(--win-accent) 7%, var(--surface-card));
+}
+
+.tools-window--amber {
+  --win-accent: var(--phase-morning);
+  --win-ink: var(--phase-morning-ink);
+}
+
+.tools-window--sky {
+  --win-accent: var(--phase-midday);
+  --win-ink: var(--phase-midday-ink);
+}
+
+.tools-window--violet {
+  --win-accent: var(--phase-evening);
+  --win-ink: var(--phase-evening-ink);
+}
+
+.tools-window__icon-wrap {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--win-accent) 16%, var(--surface-card));
+  color: var(--win-ink);
+}
+
+.tools-transcript {
+  --win-accent: var(--cat-rest);
+  --win-ink: var(--cat-rest-ink);
 }
 
 .tools-window__title,
@@ -720,8 +801,15 @@ defineExpose({
   font-variant-numeric: tabular-nums;
 }
 
+.tools-log-panel__target.is-goal-met {
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
+  color: var(--tier-full-ink);
+}
+
 .tools-accent-icon {
-  color: var(--tl-focus);
+  color: var(--win-ink);
   flex-shrink: 0;
 }
 
@@ -839,13 +927,79 @@ defineExpose({
 }
 
 .tools-log-panel {
+  --panel-accent: var(--cat-ops);
+  --panel-ink: var(--cat-ops-ink);
   display: grid;
   align-content: start;
   gap: 0.85rem;
   padding: 1rem;
+  border: 1px solid color-mix(in srgb, var(--panel-accent) 26%, var(--tl-line));
   border-radius: var(--tl-radius-sm);
-  background: var(--tl-surface);
+  background: color-mix(in srgb, var(--panel-accent) 6%, var(--surface-card));
   min-width: 0;
+}
+
+.tools-log-panel--notes {
+  --panel-accent: var(--cat-rest);
+  --panel-ink: var(--cat-rest-ink);
+}
+
+.tools-log-panel__icon-wrap {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.tools-log-panel__icon-wrap--ops {
+  background: color-mix(in srgb, var(--cat-ops) 16%, var(--surface-card));
+  color: var(--cat-ops-ink);
+}
+
+.tools-log-panel__icon-wrap--violet {
+  background: color-mix(in srgb, var(--cat-rest) 16%, var(--surface-card));
+  color: var(--cat-rest-ink);
+}
+
+.tools-btn--water {
+  border-color: color-mix(in srgb, var(--cat-ops) 35%, var(--tl-line));
+  background: color-mix(in srgb, var(--cat-ops) 12%, var(--surface-card));
+  color: var(--cat-ops-ink);
+}
+
+.tools-btn--water:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cat-ops) 20%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--cat-ops) 55%, var(--tl-line));
+}
+
+.tools-field__label-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.tools-energy-pill {
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.tools-energy-pill--high {
+  background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
+  color: var(--tier-full-ink);
+}
+
+.tools-energy-pill--steady {
+  background: color-mix(in srgb, var(--tier-solid) 18%, var(--surface-card));
+  color: var(--tier-solid-ink);
+}
+
+.tools-energy-pill--low {
+  background: color-mix(in srgb, var(--phase-morning) 20%, var(--surface-card));
+  color: var(--phase-morning-ink);
 }
 
 .tools-log-panel__head,
@@ -877,17 +1031,29 @@ defineExpose({
 }
 
 .tools-track {
+  appearance: none;
+  display: block;
   width: 100%;
   height: 10px;
+  border: 0;
   border-radius: 999px;
   background: var(--tl-track);
   overflow: hidden;
 }
 
-.tools-track__fill {
-  height: 100%;
-  border-radius: inherit;
-  background: var(--tl-focus);
+.tools-track::-webkit-progress-bar {
+  border-radius: 999px;
+  background: var(--tl-track);
+}
+
+.tools-track::-webkit-progress-value {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--cat-ops), var(--tier-full));
+}
+
+.tools-track::-moz-progress-bar {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--cat-ops), var(--tier-full));
 }
 
 .tools-inputs-row {

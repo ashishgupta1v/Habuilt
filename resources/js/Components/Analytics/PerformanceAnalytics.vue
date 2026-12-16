@@ -119,19 +119,19 @@ onMounted(async () => {
       </div>
 
       <dl class="pa-metrics">
-        <div class="pa-metric">
+        <div class="pa-metric pa-metric--rate">
           <dt>Kept rate</dt>
           <dd class="mono-num">{{ totals.scheduled ? `${keptRate}%` : '—' }}</dd>
         </div>
-        <div class="pa-metric">
+        <div class="pa-metric pa-metric--kept">
           <dt>Kept</dt>
           <dd class="mono-num">{{ totals.kept }}</dd>
         </div>
-        <div class="pa-metric">
+        <div class="pa-metric pa-metric--scheduled">
           <dt>Scheduled</dt>
           <dd class="mono-num">{{ totals.scheduled }}</dd>
         </div>
-        <div class="pa-metric">
+        <div class="pa-metric pa-metric--days">
           <dt>Active days</dt>
           <dd class="mono-num">{{ totals.activeDays }}</dd>
         </div>
@@ -177,7 +177,7 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div class="pa-detail" aria-live="polite">
+      <div class="pa-detail" :class="{ 'pa-detail--selected': Boolean(activeDay && !activeDay.isFuture) }" aria-live="polite">
         <template v-if="activeDay && !activeDay.isFuture">
           <span class="pa-detail__text">{{ describeDay(activeDay) }}</span>
           <button
@@ -193,17 +193,27 @@ onMounted(async () => {
       </div>
     </section>
 
-    <section v-if="activeStreaks.length" class="pa-card" aria-labelledby="pa-streaks-title">
+    <section v-if="activeStreaks.length" class="pa-card pa-card--streaks" aria-labelledby="pa-streaks-title">
       <div class="pa-card__head">
         <div class="pa-card__title-group">
-          <Flame :size="18" class="pa-card__icon" aria-hidden="true" />
+          <span class="pa-card__badge pa-card__badge--amber" aria-hidden="true">
+            <Flame :size="16" />
+          </span>
           <h2 id="pa-streaks-title">Current streaks</h2>
         </div>
       </div>
 
       <ul class="pa-streaks">
         <li v-for="streak in activeStreaks" :key="'streak-' + streak.id" class="pa-streaks__row">
-          <span class="pa-streaks__name">{{ streak.name }}</span>
+          <div class="pa-streaks__info">
+            <span class="pa-streaks__name">{{ streak.name }}</span>
+            <progress
+              class="pa-streaks__meter"
+              :value="Math.min(14, streak.current)"
+              max="14"
+              aria-hidden="true"
+            />
+          </div>
           <span
             class="pa-streaks__pill mono-num"
             :class="{ 'pa-streaks__pill--strong': streak.current >= 7 }"
@@ -220,7 +230,9 @@ onMounted(async () => {
     >
       <summary class="pa-biomarkers__summary">
         <span class="pa-card__title-group">
-          <Activity :size="18" class="pa-card__icon" aria-hidden="true" />
+          <span class="pa-card__badge pa-card__badge--ops" aria-hidden="true">
+            <Activity :size="16" />
+          </span>
           <span>Saved biomarkers</span>
         </span>
         <span class="pa-biomarkers__meta">
@@ -257,7 +269,9 @@ onMounted(async () => {
             <div class="pa-biomarkers__row-main">
               <strong class="pa-biomarkers__date mono-num">{{ row.log_date }}</strong>
               <span class="pa-biomarkers__stats mono-num">
-                Stiffness {{ row.stiffness_minutes ?? 0 }} min, Energy {{ row.energy_level ?? '—' }}/10, Water {{ row.hydration_ml ?? 0 }} ml
+                <span class="pa-stat-chip pa-stat-chip--amber">Stiffness {{ row.stiffness_minutes ?? 0 }} min</span>
+                <span class="pa-stat-chip pa-stat-chip--violet">Energy {{ row.energy_level ?? '—' }}/10</span>
+                <span class="pa-stat-chip pa-stat-chip--ops">Water {{ row.hydration_ml ?? 0 }} ml</span>
               </span>
             </div>
             <p v-if="row.notes" class="pa-biomarkers__note">{{ row.notes }}</p>
@@ -279,11 +293,11 @@ onMounted(async () => {
   --pa-focus: var(--semantic-success);
   --pa-accent: var(--accent);
   --pa-accent-border: color-mix(in srgb, var(--text-primary) 24%, var(--accent));
-  --pa-lvl-0-bg: color-mix(in srgb, var(--text-primary) 4%, var(--surface-bg, var(--page-bg)));
-  --pa-lvl-1-bg: color-mix(in srgb, var(--accent) 26%, var(--pa-card));
-  --pa-lvl-2-bg: color-mix(in srgb, var(--accent) 48%, var(--pa-card));
-  --pa-lvl-3-bg: color-mix(in srgb, var(--accent) 72%, var(--pa-card));
-  --pa-lvl-4-bg: color-mix(in srgb, var(--semantic-success) 32%, var(--accent));
+  --pa-lvl-0-bg: var(--surface-card);
+  --pa-lvl-1-bg: color-mix(in srgb, var(--phase-morning) 22%, var(--surface-card));
+  --pa-lvl-2-bg: color-mix(in srgb, var(--tier-solid) 20%, var(--accent));
+  --pa-lvl-3-bg: color-mix(in srgb, var(--accent) 70%, var(--tier-full));
+  --pa-lvl-4-bg: color-mix(in srgb, var(--tier-full) 28%, var(--accent));
   --pa-hover-bg: color-mix(in srgb, var(--accent) 18%, var(--pa-card));
   --pa-active-bg: color-mix(in srgb, var(--accent) 32%, var(--pa-card));
   --pa-font-display: var(--font-display);
@@ -303,6 +317,15 @@ onMounted(async () => {
   background: var(--pa-card);
 }
 
+.pa-card--streaks {
+  border-color: color-mix(in srgb, var(--phase-morning) 28%, var(--pa-line));
+  background: linear-gradient(
+    145deg,
+    var(--surface-card),
+    color-mix(in srgb, var(--brand-amber) 14%, var(--surface-card))
+  );
+}
+
 .pa-card__head {
   display: flex;
   flex-wrap: wrap;
@@ -319,8 +342,27 @@ onMounted(async () => {
 }
 
 .pa-card__icon {
-  color: var(--pa-focus);
+  color: var(--cat-work);
   flex-shrink: 0;
+}
+
+.pa-card__badge {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.pa-card__badge--amber {
+  background: color-mix(in srgb, var(--phase-morning) 18%, var(--surface-card));
+  color: var(--phase-morning-ink);
+}
+
+.pa-card__badge--ops {
+  background: color-mix(in srgb, var(--cat-ops) 16%, var(--surface-card));
+  color: var(--cat-ops-ink);
 }
 
 .pa-root h2 {
@@ -356,7 +398,7 @@ onMounted(async () => {
 .pa-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.75rem 1rem;
+  gap: 0.65rem;
   margin: 1rem 0 0;
   padding: 0.85rem 0;
   border-top: 1px solid var(--pa-line);
@@ -364,19 +406,46 @@ onMounted(async () => {
 }
 
 .pa-metric {
+  --metric-accent: var(--semantic-success);
+  --metric-ink: var(--text-primary);
   display: grid;
-  gap: 0.15rem;
+  gap: 0.2rem;
   min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--metric-accent) 26%, var(--pa-line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--metric-accent) 7%, var(--surface-card));
+}
+
+.pa-metric--rate {
+  --metric-accent: var(--tier-solid);
+  --metric-ink: var(--tier-solid-ink);
+}
+
+.pa-metric--kept {
+  --metric-accent: var(--tier-full);
+  --metric-ink: var(--tier-full-ink);
+}
+
+.pa-metric--scheduled {
+  --metric-accent: var(--cat-rest);
+  --metric-ink: var(--cat-rest-ink);
+}
+
+.pa-metric--days {
+  --metric-accent: var(--phase-morning);
+  --metric-ink: var(--phase-morning-ink);
 }
 
 .pa-metric dt {
-  color: var(--pa-muted);
-  font-size: 0.8125rem;
-  font-weight: 550;
+  color: var(--metric-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 
 .pa-metric dd {
   margin: 0;
+  color: var(--pa-ink);
   font-size: 1.35rem;
   font-weight: 750;
   line-height: 1.1;
@@ -428,10 +497,22 @@ onMounted(async () => {
 }
 
 .pa-lvl-0 { background: var(--pa-lvl-0-bg); }
-.pa-lvl-1 { background: var(--pa-lvl-1-bg); }
-.pa-lvl-2 { background: var(--pa-lvl-2-bg); }
-.pa-lvl-3 { background: var(--pa-lvl-3-bg); }
-.pa-lvl-4 { background: var(--pa-lvl-4-bg); border-color: var(--pa-accent-border); }
+.pa-lvl-1 {
+  background: var(--pa-lvl-1-bg);
+  border-color: color-mix(in srgb, var(--phase-morning) 40%, var(--pa-line));
+}
+.pa-lvl-2 {
+  background: var(--pa-lvl-2-bg);
+  border-color: color-mix(in srgb, var(--tier-solid) 40%, var(--pa-line));
+}
+.pa-lvl-3 {
+  background: var(--pa-lvl-3-bg);
+  border-color: color-mix(in srgb, var(--tier-full) 38%, var(--accent));
+}
+.pa-lvl-4 {
+  background: var(--pa-lvl-4-bg);
+  border-color: color-mix(in srgb, var(--tier-full) 52%, var(--pa-line));
+}
 
 .pa-day-btn--unscheduled {
   background: var(--pa-card);
@@ -439,8 +520,7 @@ onMounted(async () => {
 }
 
 .pa-day-btn--today {
-  border-width: 2px;
-  border-color: var(--pa-focus);
+  box-shadow: inset 0 0 0 2px var(--cat-work);
   font-weight: 750;
 }
 
@@ -450,18 +530,20 @@ onMounted(async () => {
 }
 
 .pa-day-btn:hover:not(:disabled) {
-  border-color: var(--pa-line-strong);
+  transform: translateY(-1px);
+  border-color: var(--pa-ink);
 }
 
 .pa-day-btn:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: scale(0.95);
 }
 
 .pa-day-btn:disabled {
   background: var(--pa-surface);
   border-color: var(--pa-line);
   color: var(--pa-muted);
-  cursor: default;
+  cursor: not-allowed;
+  opacity: 0.56;
 }
 
 .pa-day-btn__num {
@@ -476,9 +558,16 @@ onMounted(async () => {
   gap: 0.5rem 1rem;
   margin-top: 0.9rem;
   padding: 0.65rem 0.85rem;
+  border: 1px solid var(--pa-line);
   border-radius: var(--pa-radius-control);
   background: var(--pa-surface);
   min-height: 44px;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.pa-detail--selected {
+  border-color: color-mix(in srgb, var(--tier-solid) 38%, var(--pa-line));
+  background: color-mix(in srgb, var(--tier-solid) 9%, var(--surface-card));
 }
 
 .pa-detail__text {
@@ -547,30 +636,65 @@ onMounted(async () => {
 }
 
 .pa-streaks__row + .pa-streaks__row {
-  border-top: 1px solid var(--pa-line);
+  border-top: 1px solid color-mix(in srgb, var(--phase-morning) 20%, var(--pa-line));
+}
+
+.pa-streaks__info {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 0.35rem;
 }
 
 .pa-streaks__name {
   font-size: 0.9375rem;
-  font-weight: 600;
+  font-weight: 650;
   min-width: 0;
   overflow-wrap: break-word;
 }
 
+.pa-streaks__meter {
+  appearance: none;
+  display: block;
+  width: min(100%, 14rem);
+  height: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--phase-morning) 14%, var(--surface-wash));
+  overflow: hidden;
+}
+
+.pa-streaks__meter::-webkit-progress-bar {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--phase-morning) 14%, var(--surface-wash));
+}
+
+.pa-streaks__meter::-webkit-progress-value {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--phase-morning), var(--tier-full));
+}
+
+.pa-streaks__meter::-moz-progress-bar {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--phase-morning), var(--tier-full));
+}
+
 .pa-streaks__pill {
   flex-shrink: 0;
-  padding: 0.2rem 0.65rem;
+  padding: 0.25rem 0.65rem;
   border-radius: 999px;
-  border: 1px solid var(--pa-line);
-  background: var(--pa-surface);
+  border: 1px solid color-mix(in srgb, var(--phase-morning) 34%, var(--pa-line));
+  background: color-mix(in srgb, var(--phase-morning) 14%, var(--surface-card));
+  color: var(--phase-morning-ink);
   font-size: 0.8125rem;
-  font-weight: 650;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
 .pa-streaks__pill--strong {
-  background: var(--pa-accent);
-  border-color: var(--pa-accent-border);
+  background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-full) 45%, var(--pa-line));
+  color: var(--tier-full-ink);
 }
 
 .pa-biomarkers {
@@ -679,9 +803,32 @@ onMounted(async () => {
 }
 
 .pa-biomarkers__stats {
-  font-size: 0.85rem;
-  color: var(--pa-muted);
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
+}
+
+.pa-stat-chip {
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  font-weight: 650;
+}
+
+.pa-stat-chip--amber {
+  background: color-mix(in srgb, var(--phase-morning) 14%, var(--surface-card));
+  color: var(--phase-morning-ink);
+}
+
+.pa-stat-chip--violet {
+  background: color-mix(in srgb, var(--cat-rest) 14%, var(--surface-card));
+  color: var(--cat-rest-ink);
+}
+
+.pa-stat-chip--ops {
+  background: color-mix(in srgb, var(--cat-ops) 14%, var(--surface-card));
+  color: var(--cat-ops-ink);
 }
 
 .pa-biomarkers__note {
@@ -713,6 +860,7 @@ onMounted(async () => {
 
 @media (prefers-reduced-motion: reduce) {
   .pa-day-btn,
+  .pa-detail,
   .pa-detail__action,
   .pa-export-btn,
   .pa-biomarkers__chevron {

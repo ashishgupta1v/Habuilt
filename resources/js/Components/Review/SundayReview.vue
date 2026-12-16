@@ -1,6 +1,17 @@
 <script setup>
 import { ref, computed } from 'vue';
-import { Copy, Check, MessageSquare, ChevronDown } from 'lucide-vue-next';
+import {
+  Award,
+  Check,
+  ChevronDown,
+  Compass,
+  Copy,
+  Flame,
+  Heart,
+  MessageSquare,
+  Sparkles,
+  TrendingUp,
+} from 'lucide-vue-next';
 
 const props = defineProps({
   weeklyReview: { type: Object, required: true },
@@ -22,6 +33,7 @@ const emit = defineEmits([
 ]);
 
 const copiedDebrief = ref(false);
+const selectedDayKey = ref('');
 
 const reviewTitle = computed(() => (props.title && props.title.trim()) || 'This week');
 
@@ -30,6 +42,14 @@ const totalSlots = computed(() => props.completedSlots + props.missedSlots);
 const keptPercent = computed(() => {
   if (totalSlots.value <= 0) return 0;
   return Math.round((props.completedSlots / totalSlots.value) * 100);
+});
+
+const weekStatus = computed(() => {
+  if (totalSlots.value <= 0) return { label: 'Fresh week', tone: 'neutral' };
+  if (keptPercent.value >= 80) return { label: 'Strong week', tone: 'high' };
+  if (keptPercent.value >= 40) return { label: 'Steady rhythm', tone: 'mid' };
+  if (keptPercent.value > 0) return { label: 'In motion', tone: 'low' };
+  return { label: 'Ready to begin', tone: 'neutral' };
 });
 
 const summaryCaption = computed(() => {
@@ -45,9 +65,27 @@ const checkedCount = computed(() => checklistItems.value.filter((item) => Boolea
 
 const normalizedDays = computed(() => (Array.isArray(props.weekDays) ? props.weekDays : []));
 
+const selectedDay = computed(() => (
+  normalizedDays.value.find((day) => day.date === selectedDayKey.value && !day.isFuture) || null
+));
+
+const toggleDaySelection = (day) => {
+  if (!day || day.isFuture) return;
+  selectedDayKey.value = selectedDayKey.value === day.date ? '' : day.date;
+};
+
 const dayFillPercent = (day) => {
   if (!day || day.isFuture || !day.scheduled) return 0;
   return Math.round(Math.max(0, Math.min(1, day.completed / day.scheduled)) * 100);
+};
+
+const dayIntensityTone = (day) => {
+  if (!day || day.isFuture) return 'future';
+  if (!day.scheduled || !day.completed) return 'none';
+  const ratio = day.completed / day.scheduled;
+  if (ratio >= 0.8) return 'high';
+  if (ratio >= 0.4) return 'mid';
+  return 'low';
 };
 
 const dayAriaLabel = (day) => {
@@ -108,43 +146,48 @@ const copyWhatsAppDebrief = async () => {
 
 <template>
   <div class="week-review">
-    <section class="week-summary" aria-labelledby="week-summary-title">
+    <section class="week-summary" :class="`week-summary--${weekStatus.tone}`" aria-labelledby="week-summary-title">
       <div class="week-summary__head">
         <div class="week-summary__title-group">
           <h2 id="week-summary-title">{{ reviewTitle }}</h2>
           <p class="week-summary__caption">{{ summaryCaption }}</p>
         </div>
+        <span class="week-summary__badge" :class="`week-summary__badge--${weekStatus.tone}`">
+          <Award :size="14" aria-hidden="true" />
+          <span>{{ weekStatus.label }}</span>
+        </span>
       </div>
 
       <template v-if="totalSlots > 0">
-        <div
+        <progress
           class="week-summary__bar"
-          role="img"
+          :value="keptPercent"
+          max="100"
           :aria-label="completedSlots + ' kept and ' + missedSlots + ' missed out of ' + totalSlots + ' scheduled habits'"
-        >
-          <span
-            v-if="keptPercent > 0"
-            class="week-summary__kept"
-            :style="{ width: `${keptPercent}%` }"
-          ></span>
-        </div>
+        />
 
         <dl class="week-summary__metrics">
-          <div class="week-summary__metric">
+          <div class="week-summary__metric week-summary__metric--rate">
             <dt>Rate</dt>
             <dd class="mono-num">{{ keptPercent }}%</dd>
           </div>
-          <div class="week-summary__metric">
+          <div class="week-summary__metric week-summary__metric--kept">
             <dt>Kept</dt>
             <dd class="mono-num">{{ completedSlots }}</dd>
           </div>
-          <div class="week-summary__metric">
+          <div class="week-summary__metric week-summary__metric--missed">
             <dt>Missed</dt>
             <dd class="mono-num">{{ missedSlots }}</dd>
           </div>
-          <div class="week-summary__metric">
+          <div
+            class="week-summary__metric week-summary__metric--streak"
+            :class="{ 'is-hot': streakDays >= 7 }"
+          >
             <dt>Streak</dt>
-            <dd class="mono-num">{{ streakLabel }}</dd>
+            <dd class="mono-num">
+              <Flame v-if="streakDays > 0" :size="17" class="week-summary__streak-icon" aria-hidden="true" />
+              <span>{{ streakLabel }}</span>
+            </dd>
           </div>
         </dl>
       </template>
@@ -154,31 +197,40 @@ const copyWhatsAppDebrief = async () => {
         class="week-summary__days"
         aria-label="Daily check-in breakdown for this week"
       >
-        <li
-          v-for="day in normalizedDays"
-          :key="day.date"
-          class="week-summary__day"
-          :class="{
-            'week-summary__day--today': day.isToday,
-            'week-summary__day--future': day.isFuture,
-            'week-summary__day--kept': !day.isFuture && day.completed > 0,
-          }"
-          :aria-label="dayAriaLabel(day)"
-        >
-          <span class="week-summary__day-name">{{ day.label }}</span>
-          <span class="week-summary__day-date mono-num">{{ day.day }}</span>
-          <span class="week-summary__day-meter" aria-hidden="true">
-            <span
-              v-if="!day.isFuture && day.completed > 0"
-              class="week-summary__day-fill"
-              :style="{ width: `${dayFillPercent(day)}%` }"
-            ></span>
-          </span>
-          <span class="week-summary__day-ratio mono-num">
-            {{ day.isFuture ? '—' : `${day.completed}/${day.scheduled}` }}
-          </span>
+        <li v-for="day in normalizedDays" :key="day.date" class="week-summary__day-item">
+          <button
+            type="button"
+            class="week-summary__day"
+            :class="[
+              `week-summary__day--${dayIntensityTone(day)}`,
+              {
+                'week-summary__day--today': day.isToday,
+                'week-summary__day--future': day.isFuture,
+                'week-summary__day--kept': !day.isFuture && day.completed > 0,
+              },
+            ]"
+            :disabled="day.isFuture"
+            :aria-pressed="selectedDayKey === day.date"
+            :aria-label="dayAriaLabel(day)"
+            @click="toggleDaySelection(day)"
+          >
+            <span class="week-summary__day-name">{{ day.label }}</span>
+            <span class="week-summary__day-date mono-num">{{ day.day }}</span>
+            <progress
+              class="week-summary__day-meter"
+              :value="dayFillPercent(day)"
+              max="100"
+              aria-hidden="true"
+            />
+            <span class="week-summary__day-ratio mono-num">
+              {{ day.isFuture ? '—' : `${day.completed}/${day.scheduled}` }}
+            </span>
+          </button>
         </li>
       </ul>
+      <p v-if="selectedDay" class="week-summary__day-callout" aria-live="polite">
+        {{ dayAriaLabel(selectedDay) }}
+      </p>
     </section>
 
     <section class="week-card" aria-labelledby="week-notes-title">
@@ -188,8 +240,11 @@ const copyWhatsAppDebrief = async () => {
       </div>
 
       <div class="week-review__notes">
-        <label class="week-field">
-          <span class="week-field__label">What went well?</span>
+        <label class="week-field week-field--wins">
+          <span class="week-field__label">
+            <span class="week-field__icon" aria-hidden="true"><Sparkles :size="14" /></span>
+            <span>What went well?</span>
+          </span>
           <textarea
             v-model="weeklyReview.reflections.wins"
             rows="3"
@@ -197,8 +252,11 @@ const copyWhatsAppDebrief = async () => {
             :readonly="saveDisabled"
           ></textarea>
         </label>
-        <label class="week-field">
-          <span class="week-field__label">What got in the way?</span>
+        <label class="week-field week-field--misses">
+          <span class="week-field__label">
+            <span class="week-field__icon" aria-hidden="true"><Compass :size="14" /></span>
+            <span>What got in the way?</span>
+          </span>
           <textarea
             v-model="weeklyReview.reflections.misses"
             rows="3"
@@ -206,8 +264,11 @@ const copyWhatsAppDebrief = async () => {
             :readonly="saveDisabled"
           ></textarea>
         </label>
-        <label class="week-field">
-          <span class="week-field__label">How did the week feel?</span>
+        <label class="week-field week-field--feel">
+          <span class="week-field__label">
+            <span class="week-field__icon" aria-hidden="true"><Heart :size="14" /></span>
+            <span>How did the week feel?</span>
+          </span>
           <textarea
             v-model="weeklyReview.reflections.healthCheck"
             rows="3"
@@ -215,8 +276,11 @@ const copyWhatsAppDebrief = async () => {
             :readonly="saveDisabled"
           ></textarea>
         </label>
-        <label class="week-field">
-          <span class="week-field__label">What will you try next week?</span>
+        <label class="week-field week-field--next">
+          <span class="week-field__label">
+            <span class="week-field__icon" aria-hidden="true"><TrendingUp :size="14" /></span>
+            <span>What will you try next week?</span>
+          </span>
           <textarea
             v-model="weeklyReview.reflections.nextWeekFocus"
             rows="3"
@@ -230,7 +294,10 @@ const copyWhatsAppDebrief = async () => {
         <summary class="week-checklist-disclosure__trigger">
           <span class="week-checklist-disclosure__title">Reflection checklist</span>
           <span class="week-checklist-disclosure__meta">
-            <span class="week-checklist-disclosure__count mono-num">
+            <span
+              class="week-checklist-disclosure__count mono-num"
+              :class="{ 'is-complete': checkedCount === checklistItems.length }"
+            >
               {{ checkedCount }}/{{ checklistItems.length }} done
             </span>
             <ChevronDown :size="18" class="week-checklist-disclosure__chevron" aria-hidden="true" />
@@ -294,6 +361,7 @@ const copyWhatsAppDebrief = async () => {
           id="sunday-copy-whatsapp-btn"
           type="button"
           class="week-review__button"
+          :class="{ 'week-review__button--copied': copiedDebrief }"
           @click="copyWhatsAppDebrief"
         >
           <Check v-if="copiedDebrief" :size="16" aria-hidden="true" />
@@ -303,7 +371,7 @@ const copyWhatsAppDebrief = async () => {
         <button
           id="sunday-share-whatsapp-btn"
           type="button"
-          class="week-review__button"
+          class="week-review__button week-review__button--share"
           @click="shareDebriefToWhatsApp"
         >
           <MessageSquare :size="16" aria-hidden="true" />
@@ -350,9 +418,37 @@ const copyWhatsAppDebrief = async () => {
 
 .week-summary {
   padding: clamp(1.15rem, 3.2vw, 1.75rem);
-  border: 1px solid var(--wr-summary-border);
+  border: 1px solid color-mix(in srgb, var(--cat-rest) 24%, var(--wr-summary-border));
   border-radius: var(--wr-radius-panel);
-  background: var(--wr-summary-bg);
+  background: linear-gradient(
+    140deg,
+    color-mix(in srgb, var(--cat-rest) 8%, var(--surface-card)),
+    color-mix(in srgb, var(--accent) 28%, var(--surface-card))
+  );
+}
+
+.week-summary--low {
+  background: linear-gradient(
+    140deg,
+    color-mix(in srgb, var(--phase-morning) 12%, var(--surface-card)),
+    color-mix(in srgb, var(--accent) 24%, var(--surface-card))
+  );
+}
+
+.week-summary--mid {
+  background: linear-gradient(
+    140deg,
+    color-mix(in srgb, var(--tier-solid) 11%, var(--surface-card)),
+    color-mix(in srgb, var(--accent) 32%, var(--surface-card))
+  );
+}
+
+.week-summary--high {
+  background: linear-gradient(
+    140deg,
+    color-mix(in srgb, var(--tier-full) 14%, var(--surface-card)),
+    color-mix(in srgb, var(--accent) 44%, var(--surface-card))
+  );
 }
 
 .week-summary__head {
@@ -361,6 +457,37 @@ const copyWhatsAppDebrief = async () => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem 1rem;
+}
+
+.week-summary__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--wr-line);
+  background: color-mix(in srgb, var(--surface-card) 80%, var(--page-bg));
+  color: var(--wr-ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.week-summary__badge--low {
+  border-color: color-mix(in srgb, var(--phase-morning) 45%, var(--wr-line));
+  background: color-mix(in srgb, var(--phase-morning) 16%, var(--surface-card));
+  color: var(--phase-morning-ink);
+}
+
+.week-summary__badge--mid {
+  border-color: color-mix(in srgb, var(--tier-solid) 45%, var(--wr-line));
+  background: color-mix(in srgb, var(--tier-solid) 15%, var(--surface-card));
+  color: var(--tier-solid-ink);
+}
+
+.week-summary__badge--high {
+  border-color: color-mix(in srgb, var(--tier-full) 45%, var(--accent));
+  background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
+  color: var(--tier-full-ink);
 }
 
 .week-summary__title-group {
@@ -388,46 +515,98 @@ const copyWhatsAppDebrief = async () => {
 }
 
 .week-summary__bar {
-  position: relative;
+  appearance: none;
+  display: block;
+  width: 100%;
   height: 12px;
   margin-top: 1.15rem;
+  border: 0;
   border-radius: 999px;
   background: var(--wr-track);
   overflow: hidden;
 }
 
-.week-summary__kept {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--wr-kept);
+.week-summary__bar::-webkit-progress-bar {
+  border-radius: 999px;
+  background: var(--wr-track);
+}
+
+.week-summary__bar::-webkit-progress-value {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid), var(--tier-full));
+}
+
+.week-summary__bar::-moz-progress-bar {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid), var(--tier-full));
 }
 
 .week-summary__metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.85rem 1.25rem;
-  margin: 1.1rem 0 0;
+  gap: 0.65rem;
+  margin: 1rem 0 0;
 }
 
 .week-summary__metric {
+  --metric-accent: var(--semantic-success);
+  --metric-ink: var(--text-primary);
   display: grid;
-  gap: 0.15rem;
+  gap: 0.2rem;
   min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--metric-accent) 26%, var(--surface-border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--metric-accent) 8%, var(--surface-card));
+}
+
+.week-summary__metric--rate {
+  --metric-accent: var(--tier-solid);
+  --metric-ink: var(--tier-solid-ink);
+}
+
+.week-summary__metric--kept {
+  --metric-accent: var(--tier-full);
+  --metric-ink: var(--tier-full-ink);
+}
+
+.week-summary__metric--missed {
+  --metric-accent: var(--phase-morning);
+  --metric-ink: var(--phase-morning-ink);
+}
+
+.week-summary__metric--streak {
+  --metric-accent: var(--cat-rest);
+  --metric-ink: var(--cat-rest-ink);
+}
+
+.week-summary__metric--streak.is-hot {
+  border-color: color-mix(in srgb, var(--reward-warm) 48%, var(--surface-border));
+  background: color-mix(in srgb, var(--brand-amber) 35%, var(--surface-card));
+  --metric-ink: var(--reward-warm-ink);
 }
 
 .week-summary__metric dt {
-  color: var(--wr-muted);
-  font-size: 0.8125rem;
-  font-weight: 550;
+  color: var(--metric-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 
 .week-summary__metric dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   margin: 0;
-  font-size: 1.45rem;
+  color: var(--wr-ink);
+  font-size: 1.4rem;
   font-weight: 750;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
+}
+
+.week-summary__streak-icon {
+  color: var(--metric-ink);
+  flex-shrink: 0;
 }
 
 .week-summary__days {
@@ -435,31 +614,71 @@ const copyWhatsAppDebrief = async () => {
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0.45rem;
   list-style: none;
-  margin: 1.25rem 0 0;
+  margin: 1.15rem 0 0;
   padding: 1rem 0 0;
   border-top: 1px solid var(--wr-summary-border);
 }
 
-.week-summary__day {
-  display: grid;
-  justify-items: center;
-  gap: 0.22rem;
-  padding: 0.55rem 0.25rem;
-  border-radius: var(--wr-radius-control);
-  background: var(--wr-day-bg);
-  text-align: center;
+.week-summary__day-item {
   min-width: 0;
 }
 
-.week-summary__day--kept {
-  background: var(--wr-day-kept);
+.week-summary__day {
+  display: grid;
+  width: 100%;
+  min-height: 44px;
+  justify-items: center;
+  gap: 0.25rem;
+  padding: 0.55rem 0.25rem;
+  border: 1px solid var(--surface-line);
+  border-radius: var(--wr-radius-control);
+  background: var(--wr-day-bg);
+  color: var(--wr-ink);
+  font: inherit;
+  text-align: center;
+  min-width: 0;
+  cursor: pointer;
+  transition: transform 0.14s var(--spring-smooth), border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.week-summary__day:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--wr-ink);
+}
+
+.week-summary__day:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.week-summary__day--low {
+  background: color-mix(in srgb, var(--phase-morning) 20%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--phase-morning) 40%, var(--surface-line));
+}
+
+.week-summary__day--mid {
+  background: color-mix(in srgb, var(--tier-solid) 20%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-solid) 40%, var(--surface-line));
+}
+
+.week-summary__day--high {
+  background: color-mix(in srgb, var(--tier-full) 26%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-full) 48%, var(--surface-line));
 }
 
 .week-summary__day--today {
-  background: var(--wr-day-today);
+  box-shadow: inset 0 0 0 2px var(--cat-work);
 }
 
-.week-summary__day--future {
+.week-summary__day[aria-pressed='true'] {
+  outline: 2px solid var(--wr-ink);
+  outline-offset: -2px;
+}
+
+.week-summary__day--future,
+.week-summary__day:disabled {
+  background: color-mix(in srgb, var(--surface-card) 45%, transparent);
+  color: var(--wr-muted);
+  cursor: not-allowed;
   opacity: 0.65;
 }
 
@@ -471,6 +690,7 @@ const copyWhatsAppDebrief = async () => {
 
 .week-summary__day--today .week-summary__day-name {
   color: var(--wr-ink);
+  font-weight: 700;
 }
 
 .week-summary__day-date {
@@ -481,19 +701,41 @@ const copyWhatsAppDebrief = async () => {
 }
 
 .week-summary__day-meter {
+  appearance: none;
+  display: block;
   width: 72%;
   height: 4px;
   margin-top: 0.1rem;
+  border: 0;
   border-radius: 999px;
   background: var(--wr-track);
   overflow: hidden;
 }
 
-.week-summary__day-fill {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--wr-kept);
+.week-summary__day-meter::-webkit-progress-bar {
+  border-radius: 999px;
+  background: var(--wr-track);
+}
+
+.week-summary__day-meter::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--tier-full);
+}
+
+.week-summary__day-meter::-moz-progress-bar {
+  border-radius: 999px;
+  background: var(--tier-full);
+}
+
+.week-summary__day-callout {
+  margin: 0.75rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-card) 82%, var(--page-bg));
+  border: 1px solid var(--wr-summary-border);
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--wr-ink);
 }
 
 .week-summary__day-ratio {
@@ -521,15 +763,60 @@ const copyWhatsAppDebrief = async () => {
 }
 
 .week-field {
+  --field-accent: var(--semantic-success);
+  --field-ink: var(--text-primary);
   display: grid;
-  gap: 0.4rem;
+  gap: 0.45rem;
   min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--field-accent) 22%, var(--wr-line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--field-accent) 4%, var(--surface-card));
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.week-field--wins {
+  --field-accent: var(--cat-fitness);
+  --field-ink: var(--cat-fitness-ink);
+}
+
+.week-field--misses {
+  --field-accent: var(--phase-morning);
+  --field-ink: var(--phase-morning-ink);
+}
+
+.week-field--feel {
+  --field-accent: var(--cat-rest);
+  --field-ink: var(--cat-rest-ink);
+}
+
+.week-field--next {
+  --field-accent: var(--tier-solid);
+  --field-ink: var(--tier-solid-ink);
+}
+
+.week-field:focus-within {
+  border-color: color-mix(in srgb, var(--field-accent) 55%, var(--wr-line));
+  background: color-mix(in srgb, var(--field-accent) 7%, var(--surface-card));
 }
 
 .week-field__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
   font-size: 0.875rem;
-  font-weight: 650;
-  color: var(--wr-ink);
+  font-weight: 700;
+  color: var(--field-ink);
+}
+
+.week-field__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--field-accent) 16%, var(--surface-card));
+  color: var(--field-ink);
 }
 
 .week-field textarea {
@@ -607,6 +894,12 @@ const copyWhatsAppDebrief = async () => {
   background: var(--wr-surface);
   border: 1px solid var(--wr-line);
   font-variant-numeric: tabular-nums;
+}
+
+.week-checklist-disclosure__count.is-complete {
+  background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-full) 45%, var(--wr-line));
+  color: var(--tier-full-ink);
 }
 
 .week-checklist-disclosure__chevron {
@@ -801,6 +1094,23 @@ const copyWhatsAppDebrief = async () => {
   border-color: var(--wr-accent-border);
 }
 
+.week-review__button--share {
+  background: color-mix(in srgb, var(--tier-full) 18%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-full) 45%, var(--wr-line));
+  color: var(--tier-full-ink);
+}
+
+.week-review__button--share:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tier-full) 28%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-full) 62%, var(--wr-line));
+}
+
+.week-review__button--copied {
+  background: color-mix(in srgb, var(--tier-full) 22%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--tier-full) 48%, var(--wr-line));
+  color: var(--tier-full-ink);
+}
+
 .week-review__button--primary:hover:not(:disabled) {
   background: var(--wr-accent-hover);
   border-color: var(--wr-accent-border);
@@ -843,6 +1153,8 @@ const copyWhatsAppDebrief = async () => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .week-summary__day,
+  .week-field,
   .week-field textarea,
   .week-checklist-disclosure__trigger,
   .week-checklist-disclosure__chevron,

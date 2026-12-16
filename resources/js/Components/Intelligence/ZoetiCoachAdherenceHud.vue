@@ -305,14 +305,14 @@ onUnmounted(() => {
           type="button"
           role="tab"
           class="consistency-tab"
-          :class="{ 'consistency-tab--active': activeTab === tab.id }"
+          :class="[`consistency-tab--${tab.id}`, { 'consistency-tab--active': activeTab === tab.id }]"
           :aria-label="tab.label"
           :aria-controls="tabGroupId + '-panel-' + tab.id"
           :aria-selected="activeTab === tab.id"
           :tabindex="activeTab === tab.id ? 0 : -1"
           @click="activeTab = tab.id"
         >
-          <component :is="tab.icon" :size="15" aria-hidden="true" />
+          <component :is="tab.icon" :size="15" class="consistency-tab__icon" aria-hidden="true" />
           <span>{{ tab.label }}</span>
           <span v-if="tab.id === 'overview'" class="consistency-tab__count mono-num" aria-hidden="true">
             {{ adherenceRate }}%
@@ -333,28 +333,27 @@ onUnmounted(() => {
       tabindex="0"
     >
       <dl class="consistency-metrics">
-        <div class="consistency-metric">
+        <div class="consistency-metric consistency-metric--adherence">
           <dt>Recent adherence</dt>
           <dd class="consistency-metric__value mono-num">{{ adherenceRate }}%</dd>
           <dd class="consistency-metric__detail">
-            <div class="consistency-track" aria-hidden="true">
-              <div
-                v-if="adherenceRate > 0"
-                class="consistency-track__fill"
-                :style="{ width: `${adherenceRate}%` }"
-              ></div>
-            </div>
+            <progress
+              class="consistency-track"
+              :value="adherenceRate"
+              max="100"
+              aria-label="Recent adherence percentage"
+            />
             <span>Kept {{ todayCompletedCount }} of {{ todayScheduledCount }} today</span>
           </dd>
         </div>
 
-        <div class="consistency-metric">
+        <div class="consistency-metric consistency-metric--streak">
           <dt>Current streak</dt>
           <dd class="consistency-metric__value mono-num">{{ currentStreak }} {{ dayUnit(currentStreak) }}</dd>
           <dd class="consistency-metric__detail">Best record: {{ bestStreak }} {{ dayUnit(bestStreak) }}</dd>
         </div>
 
-        <div class="consistency-metric">
+        <div class="consistency-metric consistency-metric--events">
           <dt>Today’s check-ins</dt>
           <dd class="consistency-metric__value mono-num">{{ totalEventsInWindow }}</dd>
           <dd class="consistency-metric__detail mono-num">
@@ -395,9 +394,16 @@ onUnmounted(() => {
       tabindex="0"
     >
       <ul class="consistency-list">
-        <li v-for="milestone in milestones" :key="milestone.id" class="consistency-milestone">
+        <li
+          v-for="milestone in milestones"
+          :key="milestone.id"
+          class="consistency-milestone"
+          :class="[`consistency-milestone--${milestone.id}`, { 'is-unlocked': milestone.unlocked }]"
+        >
           <div class="consistency-milestone__left">
-            <component :is="milestone.icon" :size="18" class="consistency-milestone__icon" aria-hidden="true" />
+            <span class="consistency-milestone__icon-wrap" aria-hidden="true">
+              <component :is="milestone.icon" :size="17" class="consistency-milestone__icon" />
+            </span>
             <div class="consistency-milestone__text">
               <strong class="consistency-milestone__title">{{ milestone.title }}</strong>
               <p class="consistency-milestone__desc">{{ milestone.desc }}</p>
@@ -563,6 +569,8 @@ onUnmounted(() => {
 }
 
 .consistency-tab {
+  --ct-accent: var(--semantic-success);
+  --ct-ink: var(--text-primary);
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -576,23 +584,46 @@ onUnmounted(() => {
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s var(--spring-smooth);
+}
+
+.consistency-tab--overview {
+  --ct-accent: var(--tier-full);
+  --ct-ink: var(--tier-full-ink);
+}
+
+.consistency-tab--clinical {
+  --ct-accent: var(--tier-solid);
+  --ct-ink: var(--tier-solid-ink);
+}
+
+.consistency-tab--milestones {
+  --ct-accent: var(--phase-morning);
+  --ct-ink: var(--phase-morning-ink);
+}
+
+.consistency-tab__icon {
+  color: var(--ct-accent);
 }
 
 .consistency-tab:hover:not(.consistency-tab--active) {
-  background: var(--zc-hover);
+  background: color-mix(in srgb, var(--ct-accent) 11%, var(--surface-card));
   color: var(--zc-ink);
 }
 
 .consistency-tab:active {
-  transform: translateY(1px);
+  transform: scale(0.97);
 }
 
 .consistency-tab--active {
-  background: var(--zc-accent);
-  border-color: var(--zc-accent-border);
+  background: color-mix(in srgb, var(--ct-accent) 18%, var(--accent));
+  border-color: color-mix(in srgb, var(--ct-accent) 42%, var(--zc-line));
   color: var(--zc-ink);
-  font-weight: 650;
+  font-weight: 700;
+}
+
+.consistency-tab--active .consistency-tab__icon {
+  color: var(--ct-ink);
 }
 
 .consistency-tab__count {
@@ -607,28 +638,48 @@ onUnmounted(() => {
 .consistency-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1rem 1.25rem;
+  gap: 0.75rem;
   margin: 0;
-  padding: 0.9rem 1rem;
-  border-radius: var(--zc-radius-sm);
-  background: var(--zc-surface);
+  padding: 0;
 }
 
 .consistency-metric {
+  --metric-accent: var(--semantic-success);
+  --metric-ink: var(--text-primary);
   display: grid;
   align-content: start;
-  gap: 0.25rem;
+  gap: 0.3rem;
   min-width: 0;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--metric-accent) 26%, var(--zc-line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--metric-accent) 7%, var(--surface-card));
+}
+
+.consistency-metric--adherence {
+  --metric-accent: var(--tier-solid);
+  --metric-ink: var(--tier-solid-ink);
+}
+
+.consistency-metric--streak {
+  --metric-accent: var(--phase-morning);
+  --metric-ink: var(--phase-morning-ink);
+}
+
+.consistency-metric--events {
+  --metric-accent: var(--tier-full);
+  --metric-ink: var(--tier-full-ink);
 }
 
 .consistency-metric dt {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--zc-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--metric-ink);
 }
 
 .consistency-metric__value {
   margin: 0;
+  color: var(--zc-ink);
   font-size: 1.45rem;
   font-weight: 750;
   line-height: 1.1;
@@ -644,17 +695,29 @@ onUnmounted(() => {
 }
 
 .consistency-track {
+  appearance: none;
+  display: block;
   width: 100%;
   height: 8px;
+  border: 0;
   border-radius: 999px;
   background: var(--zc-track);
   overflow: hidden;
 }
 
-.consistency-track__fill {
-  height: 100%;
-  border-radius: inherit;
-  background: var(--zc-focus);
+.consistency-track::-webkit-progress-bar {
+  border-radius: 999px;
+  background: var(--zc-track);
+}
+
+.consistency-track::-webkit-progress-value {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid), var(--tier-full));
+}
+
+.consistency-track::-moz-progress-bar {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid), var(--tier-full));
 }
 
 .consistency-list {
@@ -684,17 +747,47 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
+.consistency-milestone {
+  --ms-accent: var(--tier-solid);
+  --ms-ink: var(--tier-solid-ink);
+}
+
+.consistency-milestone--high_adherence_80 {
+  --ms-accent: var(--reward-warm);
+  --ms-ink: var(--reward-warm-ink);
+}
+
+.consistency-milestone--streak_7 {
+  --ms-accent: var(--cat-family);
+  --ms-ink: var(--cat-family-ink);
+}
+
+.consistency-milestone--habit_cloud_verified {
+  --ms-accent: var(--tier-solid);
+  --ms-ink: var(--tier-solid-ink);
+}
+
 .consistency-milestone__left {
   display: flex;
   align-items: flex-start;
-  gap: 0.65rem;
+  gap: 0.7rem;
   min-width: 0;
   flex: 1 1 14rem;
 }
 
+.consistency-milestone__icon-wrap {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ms-accent) 16%, var(--surface-card));
+  color: var(--ms-ink);
+  flex-shrink: 0;
+}
+
 .consistency-milestone__icon {
-  color: var(--zc-focus);
-  margin-top: 0.15rem;
+  color: var(--ms-ink);
   flex-shrink: 0;
 }
 
@@ -715,13 +808,13 @@ onUnmounted(() => {
   background: var(--zc-surface);
   color: var(--zc-muted);
   font-size: 0.8125rem;
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .consistency-status-badge--kept {
-  background: var(--zc-accent);
-  border-color: var(--zc-accent-border);
-  color: var(--zc-ink);
+  background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-full) 45%, var(--zc-line));
+  color: var(--tier-full-ink);
 }
 
 .consistency-disclosure {

@@ -5025,9 +5025,24 @@ onBeforeUnmount(() => {
 }
 .calm-page__head p { margin: .45rem 0 0; color: #50594b; line-height: 1.5; }
 .calm-focus-wrap, .calm-tool { margin-top: 1.5rem; }
-.calm-advanced { border-top: 1px solid #dce1d3; margin-top: 1.75rem; }
-.calm-advanced summary { padding: .8rem 0; min-height: 44px; color: #354427; font-weight: 650; cursor: pointer; }
-.calm-advanced summary:focus-visible { outline: 2px solid #435a1e; outline-offset: 3px; }
+.calm-advanced { border-top: 1px solid var(--surface-line, #dce1d3); margin-top: 1.75rem; }
+.calm-advanced summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 0.5rem;
+  min-height: 44px;
+  border-radius: 10px;
+  color: var(--cat-work-ink, #1e40af);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.calm-advanced summary:hover {
+  background: color-mix(in srgb, var(--cat-work, #3b82f6) 9%, var(--surface-card, #fff));
+  color: var(--text-primary, #0C110D);
+}
+.calm-advanced summary:focus-visible { outline: 2px solid var(--semantic-success, #2F6B3A); outline-offset: 2px; }
 .deep-timer__left { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .deep-timer__left:focus-visible { outline: 2px solid #435a1e; outline-offset: 3px; }
 .calm-tool-bar {
@@ -5240,7 +5255,8 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .calm-tabs button,
   .calm-account button,
-  .calm-account-btn {
+  .calm-account-btn,
+  .calm-advanced summary {
     transition: none;
   }
 }
