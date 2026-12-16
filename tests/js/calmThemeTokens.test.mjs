@@ -307,8 +307,13 @@ test('Phase 5 landing, install modal, and privacy banner use Warm Multi-Accent C
 
   assert.match(auth, /<progress[\s\S]*class="calm-phone__meter"/);
   assert.match(auth, /calm-phone__item-cat/);
-  assert.match(auth, /calm-fact--partner/);
+  assert.match(auth, /calm-stage/);
+  assert.match(auth, /calm-workflow/);
+  assert.match(auth, /calm-pillar--partner/);
+  assert.match(auth, /calm-arch-section/);
+  assert.match(auth, /calm-spec-list/);
   assert.match(auth, /calm-btn--google/);
+  assert.doesNotMatch(auth, /calm-phone__island/);
   assert.match(installModal, /apk-qr-box/);
   assert.match(installModal, /app-hub-tab__icon/);
   assert.match(installModal, /app-hub-status/);

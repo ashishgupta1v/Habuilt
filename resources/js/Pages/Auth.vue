@@ -15,7 +15,20 @@ import { APK_DOWNLOAD_URL } from '@/config/appConfig';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
-import { ArrowUpRight, Check, Download, ShieldCheck } from 'lucide-vue-next';
+import {
+  ArrowUpRight,
+  Bell,
+  BookOpen,
+  Check,
+  Clock,
+  Download,
+  Gift,
+  Heart,
+  Lock,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+} from 'lucide-vue-next';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 import CookieConsentBanner from '@/Components/Legal/CookieConsentBanner.vue';
 import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
@@ -43,6 +56,8 @@ const installInitialPlatform = ref('');
 const installTrigger = ref(null);
 const footerInstallTrigger = ref(null);
 const heroInstallTrigger = ref(null);
+const archInstallTrigger = ref(null);
+const allDevicesTrigger = ref(null);
 const deferredInstallPrompt = ref(null);
 const canInstallPwa = ref(false);
 const apkDownloadUrl = APK_DOWNLOAD_URL;
@@ -91,11 +106,21 @@ const handleTriggerInstallPwa = async () => {
 const landingRoot = ref(null);
 let landingMotion = null;
 
-// Interactive sample preview (in-memory only; never writes to user check-in storage)
+// Interactive multi-mode workspace preview (strictly in-memory; never writes to check-in storage)
+const stageTabs = [
+  { id: 'today', label: 'Today', icon: Check },
+  { id: 'partner', label: 'Shared day', icon: Heart },
+  { id: 'rewards', label: 'Rewards', icon: Gift },
+  { id: 'review', label: 'Review', icon: BookOpen },
+  { id: 'focus', label: 'Focus', icon: Clock },
+];
+const activeStageTab = ref('today');
+
 const previewItems = ref([
-  { id: 'sample-1', label: 'Morning water', category: 'nutrition', slotLabel: 'Morning', time: '07:30', points: 1, kept: true },
-  { id: 'sample-2', label: 'Walk outside', category: 'fitness', slotLabel: 'Midday', time: '12:30', points: 2, kept: false },
-  { id: 'sample-3', label: 'Read a few pages', category: 'rest', slotLabel: 'Evening', time: '21:30', points: 2, kept: false },
+  { id: 'sample-1', label: 'Morning water', category: 'nutrition', time: '07:30', points: 1, kept: true },
+  { id: 'sample-2', label: 'Walk outside', category: 'fitness', time: '12:30', points: 2, kept: false },
+  { id: 'sample-3', label: 'Deep focus sprint', category: 'work', time: '15:00', points: 3, kept: false },
+  { id: 'sample-4', label: 'Read a few pages', category: 'rest', time: '21:30', points: 2, kept: false },
 ]);
 
 const getSampleCategory = (catId) => resolveCategoryAppearance(catId);
@@ -108,6 +133,81 @@ const previewTotalPoints = computed(() =>
 );
 const phoneHeroLabel = computed(() => `${previewKeptCount.value} of ${previewItems.value.length} kept`);
 const allSampleKept = computed(() => previewKeptCount.value === previewItems.value.length);
+const nextUpSampleHabit = computed(() => previewItems.value.find((item) => !item.kept) || null);
+const currentTierLabel = computed(() => {
+  if (previewEarnedPoints.value >= previewTotalPoints.value) return 'Full';
+  if (previewEarnedPoints.value >= 4) return 'Solid';
+  if (previewEarnedPoints.value >= 2) return 'Light';
+  return 'Starting';
+});
+
+const claimedSampleRewards = ref([]);
+const sampleRewards = [
+  { id: 'rew-1', title: 'Thirty minutes unhurried reading', cost: 2 },
+  { id: 'rew-2', title: 'Afternoon espresso outside', cost: 4 },
+];
+const sampleSpentPoints = computed(() =>
+  sampleRewards
+    .filter((reward) => claimedSampleRewards.value.includes(reward.id))
+    .reduce((sum, reward) => sum + reward.cost, 0),
+);
+const sampleAvailablePoints = computed(() => Math.max(0, previewEarnedPoints.value - sampleSpentPoints.value));
+
+const toggleSampleReward = (reward) => {
+  if (claimedSampleRewards.value.includes(reward.id)) {
+    claimedSampleRewards.value = claimedSampleRewards.value.filter((id) => id !== reward.id);
+    return;
+  }
+  if (sampleAvailablePoints.value >= reward.cost) {
+    claimedSampleRewards.value = [...claimedSampleRewards.value, reward.id];
+  }
+};
+
+const sampleReviewDays = [
+  { day: 'Mon', status: 'full' },
+  { day: 'Tue', status: 'full' },
+  { day: 'Wed', status: 'solid' },
+  { day: 'Thu', status: 'full' },
+  { day: 'Fri', status: 'light' },
+  { day: 'Sat', status: 'rest' },
+  { day: 'Sun', status: 'today' },
+];
+
+const selectedFocusPreset = ref(25);
+const selectedFocusSound = ref('rain');
+
+const architectureSpecs = [
+  {
+    tag: 'Ledger',
+    tone: 'work',
+    title: 'Server-owned point ledger',
+    copy: 'Past check-in points remain immutable even when you change a habit definition or value later.',
+  },
+  {
+    tag: 'Offline',
+    tone: 'fitness',
+    title: 'Offline check-in queue and safe reconciliation',
+    copy: 'Check-ins save locally when signal drops, sync on reconnect, and revert unknown items cleanly.',
+  },
+  {
+    tag: 'Privacy',
+    tone: 'family',
+    title: 'Minimal partner visibility',
+    copy: 'Household pairing shares only Kept or Not yet for your local day. Titles and reflections stay private.',
+  },
+  {
+    tag: 'Ownership',
+    tone: 'rest',
+    title: 'Portable export and instant deletion',
+    copy: 'Browser telemetry stays off unless opted in. Export JSON or CSV records or purge your account anytime.',
+  },
+  {
+    tag: 'Android',
+    tone: 'nutrition',
+    title: 'Signed Android APK and Due Now widget',
+    copy: 'Install the signed build directly for home-screen Due Now status and scheduled habit notifications.',
+  },
+];
 
 const togglePreviewItem = (id) => {
   previewItems.value = previewItems.value.map((item) =>
@@ -308,9 +408,10 @@ const startWithHabit = () => {
     <header class="calm-landing__bar">
       <HabuiltLogo with-text :show-badge="false" size="sm" />
       <nav class="calm-landing__nav" aria-label="Landing">
-        <a class="calm-landing__nav-link" href="#how-it-works">How it works</a>
+        <a class="calm-landing__nav-link" href="#how-it-works">Workflow</a>
+        <a class="calm-landing__nav-link" href="#architecture">Architecture</a>
         <a class="calm-landing__nav-link" href="#calm-preview">Preview</a>
-        <a class="calm-btn calm-btn--quiet" href="#auth-station">Sign in</a>
+        <a class="calm-btn calm-btn--quiet calm-btn--nav" href="#auth-station">Sign in</a>
       </nav>
     </header>
 
@@ -319,7 +420,7 @@ const startWithHabit = () => {
         <div class="calm-landing__copy">
           <h1 data-calm-reveal>Keep today’s habits.</h1>
           <p class="calm-landing__lead" data-calm-reveal>
-            See today’s list, check habits off, and review your week.
+            One calm workspace for daily habits, shared accountability, rewards, and review.
           </p>
           <div class="calm-landing__actions" data-calm-reveal>
             <a class="calm-btn" href="#auth-station">
@@ -346,107 +447,404 @@ const startWithHabit = () => {
               <Download :size="17" aria-hidden="true" />
               <span>Download Android app</span>
             </button>
-            <a class="calm-btn calm-btn--quiet" href="#calm-preview">Try preview</a>
           </div>
+
+          <dl class="calm-hero-metrics" data-calm-reveal>
+            <div class="calm-hero-metric">
+              <dt>Point ledger</dt>
+              <dd>Server verified check-ins</dd>
+            </div>
+            <div class="calm-hero-metric">
+              <dt>Partner sharing</dt>
+              <dd>Kept or Not yet only</dd>
+            </div>
+            <div class="calm-hero-metric">
+              <dt>Offline ready</dt>
+              <dd>Web, PWA, Android APK</dd>
+            </div>
+          </dl>
         </div>
-        <div id="calm-preview" class="calm-landing__phone-col">
-          <aside class="calm-phone" data-calm-phone aria-label="Sample Today screen">
-            <div class="calm-phone__island" aria-hidden="true"></div>
-            <div class="calm-phone__screen">
-              <div class="calm-phone__top">
-                <p class="calm-phone__mark" :class="{ 'is-celebrating': allSampleKept }">
-                  {{ allSampleKept ? 'All 3 kept' : 'Sample day' }}
-                </p>
-                <span class="calm-phone__pts mono-num">{{ previewEarnedPoints }}/{{ previewTotalPoints }} pts</span>
-              </div>
-              <p class="calm-phone__hero" role="status">{{ phoneHeroLabel }}</p>
-              <progress
-                class="calm-phone__meter"
-                :value="previewKeptCount"
-                :max="previewItems.length"
-                aria-hidden="true"
-              ></progress>
 
-              <div class="calm-phone__checklist" role="group" aria-label="Interactive sample habits">
-                <button
-                  v-for="item in previewItems"
-                  :key="item.id"
-                  type="button"
-                  class="calm-phone__item"
-                  :class="{ 'is-kept': item.kept }"
-                  :style="{
-                    '--sample-cat': getSampleCategory(item.category).accentVar,
-                    '--sample-ink': getSampleCategory(item.category).inkVar,
-                  }"
-                  :aria-pressed="item.kept ? 'true' : 'false'"
-                  @click="togglePreviewItem(item.id)"
-                >
-                  <span class="calm-phone__check" aria-hidden="true">
-                    <Check v-if="item.kept" :size="14" stroke-width="2.6" />
-                  </span>
-                  <span class="calm-phone__item-copy">
-                    <strong>{{ item.label }}</strong>
-                    <span class="calm-phone__item-meta">
-                      <span class="calm-phone__item-cat">{{ getSampleCategory(item.category).label }}</span>
-                      <span class="mono-num">{{ item.time }}</span>
-                    </span>
-                  </span>
-                  <span class="calm-phone__item-pts mono-num">+{{ item.points }}</span>
-                </button>
-              </div>
-
+        <div id="calm-preview" class="calm-landing__stage-col">
+          <aside class="calm-stage" data-calm-phone aria-label="Interactive Habuilt workspace preview">
+            <div class="calm-stage__tabs" role="tablist" aria-label="Workspace views">
               <button
-                class="calm-btn calm-phone__cta"
+                v-for="tab in stageTabs"
+                :key="tab.id"
                 type="button"
-                @click="startWithHabit"
+                role="tab"
+                class="calm-stage__tab"
+                :class="{ 'is-active': activeStageTab === tab.id }"
+                :aria-selected="activeStageTab === tab.id ? 'true' : 'false'"
+                @click="activeStageTab = tab.id"
               >
-                Start your list
+                <component :is="tab.icon" :size="14" aria-hidden="true" />
+                <span>{{ tab.label }}</span>
               </button>
+            </div>
+
+            <div class="calm-stage__body">
+              <template v-if="activeStageTab === 'today'">
+                <div class="calm-phone__top">
+                  <p class="calm-phone__mark" :class="{ 'is-celebrating': allSampleKept }">
+                    {{ allSampleKept ? 'All 4 kept' : 'Sample day' }}
+                  </p>
+                  <div class="calm-phone__badges">
+                    <span class="calm-phone__tier">{{ currentTierLabel }} tier</span>
+                    <span class="calm-phone__pts mono-num">{{ previewEarnedPoints }}/{{ previewTotalPoints }} pts</span>
+                  </div>
+                </div>
+
+                <p class="calm-phone__hero" role="status">{{ phoneHeroLabel }}</p>
+                <progress
+                  class="calm-phone__meter"
+                  :value="previewKeptCount"
+                  :max="previewItems.length"
+                  aria-hidden="true"
+                ></progress>
+
+                <div class="calm-phone__checklist" role="group" aria-label="Interactive sample habits">
+                  <button
+                    v-for="item in previewItems"
+                    :key="item.id"
+                    type="button"
+                    class="calm-phone__item"
+                    :class="{ 'is-kept': item.kept }"
+                    :style="{
+                      '--sample-cat': getSampleCategory(item.category).accentVar,
+                      '--sample-ink': getSampleCategory(item.category).inkVar,
+                    }"
+                    :aria-pressed="item.kept ? 'true' : 'false'"
+                    @click="togglePreviewItem(item.id)"
+                  >
+                    <span class="calm-phone__check" aria-hidden="true">
+                      <Check v-if="item.kept" :size="14" stroke-width="2.6" />
+                    </span>
+                    <span class="calm-phone__item-copy">
+                      <strong>{{ item.label }}</strong>
+                      <span class="calm-phone__item-meta">
+                        <span class="calm-phone__item-cat">{{ getSampleCategory(item.category).label }}</span>
+                        <span class="mono-num">{{ item.time }}</span>
+                      </span>
+                    </span>
+                    <span class="calm-phone__item-pts mono-num">+{{ item.points }}</span>
+                  </button>
+                </div>
+
+                <div class="calm-stage__foot">
+                  <div class="calm-due-pill">
+                    <Smartphone :size="14" aria-hidden="true" />
+                    <span v-if="nextUpSampleHabit">Due now: {{ nextUpSampleHabit.label }}</span>
+                    <span v-else>Due now widget clear</span>
+                  </div>
+                  <button class="calm-btn calm-stage__cta" type="button" @click="startWithHabit">
+                    Start your list
+                  </button>
+                </div>
+              </template>
+
+              <template v-else-if="activeStageTab === 'partner'">
+                <div class="calm-stage__panel-head">
+                  <div>
+                    <h3 class="calm-stage__panel-title">Shared day status</h3>
+                    <p class="calm-stage__panel-sub">Household view without exposing habit titles.</p>
+                  </div>
+                  <span class="calm-stage__tag calm-stage__tag--family">Private link</span>
+                </div>
+
+                <div class="calm-stage__partner-grid">
+                  <div class="calm-stage__partner-box calm-stage__partner-box--partner">
+                    <span class="calm-stage__partner-role">Partner today</span>
+                    <strong class="calm-stage__partner-state is-kept">Kept</strong>
+                    <span class="calm-stage__partner-note">Titles stay hidden</span>
+                  </div>
+                  <div class="calm-stage__partner-box">
+                    <span class="calm-stage__partner-role">Your list</span>
+                    <strong class="calm-stage__partner-state" :class="{ 'is-kept': allSampleKept }">
+                      {{ allSampleKept ? 'Kept' : 'Not yet' }}
+                    </strong>
+                    <span class="calm-stage__partner-note mono-num">{{ phoneHeroLabel }}</span>
+                  </div>
+                </div>
+
+                <div class="calm-stage__boundary">
+                  <Lock :size="15" aria-hidden="true" />
+                  <span>Only today’s binary status crosses household accounts. Schedules and notes stay on your ledger.</span>
+                </div>
+
+                <div class="calm-stage__foot">
+                  <button class="calm-btn calm-btn--quiet" type="button" @click="activeStageTab = 'today'">
+                    Back to sample list
+                  </button>
+                  <button class="calm-btn calm-stage__cta" type="button" @click="startWithHabit">
+                    Pair an account
+                  </button>
+                </div>
+              </template>
+
+              <template v-else-if="activeStageTab === 'rewards'">
+                <div class="calm-stage__panel-head">
+                  <div>
+                    <h3 class="calm-stage__panel-title">Personal reward shop</h3>
+                    <p class="calm-stage__panel-sub">Spend points earned from verified check-ins.</p>
+                  </div>
+                  <span class="calm-phone__pts mono-num">{{ sampleAvailablePoints }} pts ready</span>
+                </div>
+
+                <div class="calm-stage__rewards-list">
+                  <div v-for="rew in sampleRewards" :key="rew.id" class="calm-stage__reward-row">
+                    <div class="calm-stage__reward-copy">
+                      <strong>{{ rew.title }}</strong>
+                      <span class="mono-num">{{ rew.cost }} pts</span>
+                    </div>
+                    <button
+                      type="button"
+                      class="calm-btn calm-stage__mini-btn"
+                      :class="{ 'calm-btn--quiet': claimedSampleRewards.includes(rew.id) }"
+                      :disabled="!claimedSampleRewards.includes(rew.id) && sampleAvailablePoints < rew.cost"
+                      @click="toggleSampleReward(rew)"
+                    >
+                      {{ claimedSampleRewards.includes(rew.id) ? 'Claimed' : 'Claim' }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="calm-stage__boundary">
+                  <Sparkles :size="15" aria-hidden="true" />
+                  <span>Tick habits on the Today tab to earn points for sample rewards here.</span>
+                </div>
+
+                <div class="calm-stage__foot">
+                  <button class="calm-btn calm-btn--quiet" type="button" @click="activeStageTab = 'today'">
+                    Earn points in Today
+                  </button>
+                  <button class="calm-btn calm-stage__cta" type="button" @click="startWithHabit">
+                    Build your shop
+                  </button>
+                </div>
+              </template>
+
+              <template v-else-if="activeStageTab === 'review'">
+                <div class="calm-stage__panel-head">
+                  <div>
+                    <h3 class="calm-stage__panel-title">Sunday review cadence</h3>
+                    <p class="calm-stage__panel-sub">Seven-day consistency paired with private weekly notes.</p>
+                  </div>
+                  <span class="calm-stage__tag calm-stage__tag--rest">Weekly strip</span>
+                </div>
+
+                <div class="calm-stage__week-grid" aria-hidden="true">
+                  <div v-for="day in sampleReviewDays" :key="day.day" class="calm-stage__week-col">
+                    <span class="calm-stage__week-bar" :class="`is-${day.status}`"></span>
+                    <span class="calm-stage__week-day">{{ day.day }}</span>
+                  </div>
+                </div>
+
+                <div class="calm-stage__review-note">
+                  <strong>Reflection prompt</strong>
+                  <p>What worked smoothly this week, and what time window should shift on Monday?</p>
+                </div>
+
+                <div class="calm-stage__foot">
+                  <span class="calm-stage__foot-note">Private to your account</span>
+                  <button class="calm-btn calm-stage__cta" type="button" @click="startWithHabit">
+                    Start tracking
+                  </button>
+                </div>
+              </template>
+
+              <template v-else>
+                <div class="calm-stage__panel-head">
+                  <div>
+                    <h3 class="calm-stage__panel-title">Focus station and ambience</h3>
+                    <p class="calm-stage__panel-sub">Distraction-free blocks built inside Account Tools.</p>
+                  </div>
+                  <span class="calm-stage__tag calm-stage__tag--work mono-num">{{ selectedFocusPreset }}:00</span>
+                </div>
+
+                <div class="calm-stage__focus-controls" role="group" aria-label="Sample focus duration">
+                  <button
+                    v-for="mins in [25, 50, 90]"
+                    :key="mins"
+                    type="button"
+                    class="calm-stage__pill-btn mono-num"
+                    :class="{ 'is-selected': selectedFocusPreset === mins }"
+                    :aria-pressed="selectedFocusPreset === mins ? 'true' : 'false'"
+                    @click="selectedFocusPreset = mins"
+                  >
+                    {{ mins }} min
+                  </button>
+                </div>
+
+                <div class="calm-stage__focus-controls" role="group" aria-label="Sample ambient sound">
+                  <button
+                    v-for="sound in ['rain', 'brown noise', 'chime']"
+                    :key="sound"
+                    type="button"
+                    class="calm-stage__pill-btn"
+                    :class="{ 'is-selected': selectedFocusSound === sound }"
+                    :aria-pressed="selectedFocusSound === sound ? 'true' : 'false'"
+                    @click="selectedFocusSound = sound"
+                  >
+                    {{ sound === 'rain' ? 'Rain ambience' : sound === 'brown noise' ? 'Brown noise' : 'Quiet chime' }}
+                  </button>
+                </div>
+
+                <div class="calm-stage__partner-grid">
+                  <div class="calm-stage__partner-box">
+                    <span class="calm-stage__partner-role">Selected timer</span>
+                    <strong class="calm-stage__partner-state is-kept mono-num">{{ selectedFocusPreset }} min</strong>
+                  </div>
+                  <div class="calm-stage__partner-box">
+                    <span class="calm-stage__partner-role">Sound channel</span>
+                    <strong class="calm-stage__focus-sound">
+                      {{ selectedFocusSound === 'rain' ? 'Rain ambience' : selectedFocusSound === 'brown noise' ? 'Brown noise' : 'Quiet chime' }}
+                    </strong>
+                  </div>
+                </div>
+
+                <div class="calm-stage__boundary">
+                  <Bell :size="15" aria-hidden="true" />
+                  <span>Scheduled habit reminders keep running quietly while you focus.</span>
+                </div>
+
+                <div class="calm-stage__foot">
+                  <span class="calm-stage__foot-note">Web Audio offline synthesis</span>
+                  <button class="calm-btn calm-stage__cta" type="button" @click="startWithHabit">
+                    Open workspace
+                  </button>
+                </div>
+              </template>
             </div>
           </aside>
         </div>
       </section>
 
-      <section id="how-it-works" class="calm-landing__facts" data-calm-section aria-label="What Habuilt keeps">
-        <article class="calm-fact calm-fact--accent calm-fact--today">
-          <div class="calm-fact__head">
-            <h2>Today</h2>
-            <span class="calm-fact__tag">Checklist</span>
+      <section id="how-it-works" class="calm-workflow" data-calm-section aria-labelledby="workflow-heading">
+        <div class="calm-section-head">
+          <h2 id="workflow-heading">Every day connects cleanly to your week.</h2>
+          <p>Four synchronized surfaces built on one saved definition list and one check-in ledger.</p>
+        </div>
+
+        <div class="calm-bento">
+          <article class="calm-pillar calm-pillar--today">
+            <div class="calm-pillar__top">
+              <h3>Today and daily goals</h3>
+              <span class="calm-pillar__tag">Checklist</span>
+            </div>
+            <p>Habits group by Morning, Midday, and Evening windows with adaptive Light, Solid, and Full point targets.</p>
+            <div class="calm-pillar__preview" aria-hidden="true">
+              <div class="calm-pillar__row is-done">
+                <span class="calm-fact__check is-done"><Check :size="12" stroke-width="2.8" /></span>
+                <span>Morning movement</span>
+                <span class="calm-pillar__score mono-num">+2 pts</span>
+              </div>
+              <div class="calm-pillar__tiers">
+                <span class="tier-light">Light 2</span>
+                <span class="tier-solid">Solid 4</span>
+                <span class="tier-full">Full 8</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="calm-pillar calm-pillar--partner">
+            <div class="calm-pillar__top">
+              <h3>Shared day privacy</h3>
+              <span class="calm-pillar__tag calm-pillar__tag--family">Partner view</span>
+            </div>
+            <p>Accountability without surveillance. Paired households see Kept or Not yet for your local day.</p>
+            <div class="calm-fact__chips" aria-hidden="true">
+              <span class="is-on">Kept</span>
+              <span class="is-pending">Not yet</span>
+            </div>
+          </article>
+
+          <article class="calm-pillar calm-pillar--rewards">
+            <div class="calm-pillar__top">
+              <h3>Reward shop</h3>
+              <span class="calm-pillar__tag calm-pillar__tag--reward">Point wallet</span>
+            </div>
+            <p>Redeem points earned through completed check-ins on personal rewards without rewriting past history.</p>
+            <div class="calm-pillar__balance" aria-hidden="true">
+              <span>Current balance</span>
+              <strong class="mono-num">Verified from check-ins</strong>
+            </div>
+          </article>
+
+          <article class="calm-pillar calm-pillar--review">
+            <div class="calm-pillar__top">
+              <h3>Sunday review and Focus</h3>
+              <span class="calm-pillar__tag calm-pillar__tag--rest">Weekly loop</span>
+            </div>
+            <p>Inspect seven-day completion trends, log private Sunday reflections, and launch focused work blocks.</p>
+            <div class="calm-fact__dots" aria-hidden="true">
+              <span class="is-on"></span>
+              <span class="is-on"></span>
+              <span class="is-on"></span>
+              <span class="is-on"></span>
+              <span class="is-mid"></span>
+              <span></span>
+              <span></span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section id="architecture" class="calm-arch-section" data-calm-section aria-labelledby="arch-heading">
+        <div class="calm-arch-layout">
+          <div class="calm-arch-intro">
+            <h2 id="arch-heading">Engineered for permanence and trust.</h2>
+            <p>Reliable offline state reconciliation, clear privacy boundaries, and full data portability.</p>
+            <div class="calm-arch-actions">
+              <a
+                v-if="!isNativeApp && apkDownloadUrl && isAndroidBrowser"
+                class="calm-btn calm-btn--android"
+                :href="apkDownloadUrl"
+                download="Habuilt.apk"
+              >
+                <Download :size="17" aria-hidden="true" />
+                <span>Install Android APK</span>
+              </a>
+              <button
+                v-else-if="!isNativeApp && apkDownloadUrl"
+                ref="archInstallTrigger"
+                type="button"
+                class="calm-btn calm-btn--android"
+                aria-haspopup="dialog"
+                @click="openInstallModal('android', archInstallTrigger)"
+              >
+                <Download :size="17" aria-hidden="true" />
+                <span>Install Android APK</span>
+              </button>
+              <button
+                ref="allDevicesTrigger"
+                type="button"
+                class="calm-btn calm-btn--quiet"
+                aria-haspopup="dialog"
+                @click="openInstallModal('', allDevicesTrigger)"
+              >
+                <span>All devices</span>
+              </button>
+            </div>
           </div>
-          <p>See what’s scheduled and mark each habit as kept.</p>
-          <div class="calm-fact__sample" aria-hidden="true">
-            <span class="calm-fact__check is-done"><Check :size="12" stroke-width="2.8" /></span>
-            <span class="calm-fact__sample-name">Morning routine</span>
-            <span class="calm-fact__status">+2 pts · Kept</span>
-          </div>
-        </article>
-        <article class="calm-fact calm-fact--partner">
-          <div class="calm-fact__head">
-            <h2>Partner</h2>
-            <span class="calm-fact__tag calm-fact__tag--partner">Shared day</span>
-          </div>
-          <p>After pairing, see Kept or Not yet for your partner’s local day.</p>
-          <div class="calm-fact__chips" aria-hidden="true">
-            <span class="is-on">Kept</span>
-            <span class="is-pending">Not yet</span>
-          </div>
-        </article>
-        <article class="calm-fact calm-fact--review">
-          <div class="calm-fact__head">
-            <h2>Review</h2>
-            <span class="calm-fact__tag calm-fact__tag--review">Weekly</span>
-          </div>
-          <p>Compare habits kept and missed. Make a private note for next week.</p>
-          <div class="calm-fact__dots" aria-hidden="true">
-            <span class="is-on"></span>
-            <span class="is-on"></span>
-            <span class="is-on"></span>
-            <span class="is-on"></span>
-            <span class="is-mid"></span>
-            <span></span>
-            <span></span>
-          </div>
-        </article>
+
+          <ul class="calm-spec-list">
+            <li
+              v-for="spec in architectureSpecs"
+              :key="spec.title"
+              class="calm-spec-row"
+              :class="`calm-spec-row--${spec.tone}`"
+            >
+              <div class="calm-spec-copy">
+                <div class="calm-spec-head">
+                  <h3>{{ spec.title }}</h3>
+                  <span class="calm-spec-tag">{{ spec.tag }}</span>
+                </div>
+                <p>{{ spec.copy }}</p>
+              </div>
+            </li>
+          </ul>
+        </div>
       </section>
 
       <section id="auth-station" class="calm-auth" data-calm-section>
@@ -459,7 +857,7 @@ const startWithHabit = () => {
           </p>
           <div class="calm-auth__trust">
             <ShieldCheck :size="16" aria-hidden="true" />
-            <span>Syncs calmly across browser, installed app, and Android with offline check-ins.</span>
+            <span>Syncs across browser, installed PWA, and signed Android APK with offline check-ins.</span>
           </div>
         </div>
 
@@ -542,15 +940,10 @@ const startWithHabit = () => {
   --pub-muted: var(--text-secondary);
   --pub-accent: var(--accent);
   --pub-success: var(--semantic-success);
-  --pub-phone-bezel: color-mix(in srgb, var(--text-primary) 94%, var(--surface-line));
   --pub-fact-tone: var(--cat-fitness);
   --pub-fact-ink: var(--cat-fitness-ink);
-  min-height: 100vh;
   min-height: 100dvh;
-  background:
-    radial-gradient(640px 360px at 84% 12%, color-mix(in srgb, var(--cat-fitness) 10%, transparent), transparent 72%),
-    radial-gradient(520px 320px at 14% 24%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 74%),
-    var(--page-bg);
+  background: var(--page-bg);
   color: var(--pub-ink);
   font-family: var(--font-base);
   font-size: 16px;
@@ -573,9 +966,9 @@ const startWithHabit = () => {
   width: 100%;
   min-height: 48px;
   padding: 12px 16px;
-  border: 1px solid var(--pub-line);
+  border: 1px solid var(--pub-border-strong);
   border-radius: 12px;
-  background: var(--pub-surface);
+  background: var(--page-bg);
   color: var(--pub-ink);
   font-size: 1rem;
   transition: border-color 0.16s ease, background-color 0.16s ease;
@@ -585,14 +978,17 @@ const startWithHabit = () => {
   outline: 2px solid var(--pub-success);
   outline-offset: 2px;
   border-color: var(--pub-ink);
+  background: var(--pub-surface);
 }
 
 .calm-landing__bar,
 .calm-landing__hero,
-.calm-landing__facts,
+.calm-workflow,
+.calm-arch-section,
+.calm-auth,
 .calm-landing__consent,
 footer {
-  width: min(1120px, calc(100% - (var(--calm-page-gutter, 20px) * 2)));
+  width: min(1184px, calc(100% - (var(--calm-page-gutter, 24px) * 2)));
   margin-inline: auto;
 }
 
@@ -606,10 +1002,10 @@ footer {
   flex-wrap: wrap;
   gap: 12px;
   padding: calc(16px + env(safe-area-inset-top, 0px)) 0 16px;
-  background: color-mix(in srgb, var(--page-bg) 88%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid color-mix(in srgb, var(--pub-border) 75%, transparent);
+  background: color-mix(in srgb, var(--page-bg) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--pub-line);
 }
 
 .calm-landing__nav {
@@ -624,7 +1020,7 @@ footer {
   align-items: center;
   min-height: 44px;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: 10px;
   color: var(--pub-muted);
   font-size: 14px;
   font-weight: 500;
@@ -635,7 +1031,7 @@ footer {
 
 .calm-landing__nav-link:hover {
   color: var(--pub-ink);
-  background: color-mix(in srgb, var(--pub-surface) 88%, transparent);
+  background: var(--pub-surface);
 }
 
 @media (min-width: 768px) {
@@ -646,15 +1042,15 @@ footer {
 
 .calm-landing__hero {
   display: grid;
-  grid-template-columns: minmax(0, 34rem) minmax(240px, 320px);
-  justify-content: center;
-  gap: clamp(24px, 4vw, 56px);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: clamp(28px, 4vw, 56px);
   align-items: center;
-  padding: clamp(20px, 4vw, 44px) 0 clamp(36px, 5vw, 64px);
+  padding: clamp(24px, 3.5vw, 44px) 0 clamp(44px, 5vw, 64px);
 }
 
 .calm-landing__copy h1,
-.calm-landing__facts h2,
+.calm-section-head h2,
+.calm-arch-intro h2,
 .calm-auth h2 {
   font-family: var(--font-display);
   letter-spacing: -0.04em;
@@ -663,19 +1059,19 @@ footer {
 
 .calm-landing__copy h1 {
   margin: 0 0 16px;
-  max-width: 12ch;
-  font-size: var(--type-fluid-display, clamp(2.5rem, 1.35rem + 3.6vw, 5.15rem));
+  max-width: 11ch;
+  font-size: clamp(2.6rem, 1.35rem + 3.2vw, 4.4rem);
   font-weight: 650;
-  line-height: 0.94;
+  line-height: 0.96;
   overflow-wrap: break-word;
 }
 
 .calm-landing__lead {
-  max-width: 38rem;
+  max-width: 38ch;
   margin: 0;
   color: var(--pub-muted);
-  font-size: clamp(16px, 1.55vw, 18px);
-  line-height: 1.55;
+  font-size: clamp(16px, 1.5vw, 18px);
+  line-height: 1.5;
 }
 
 .calm-landing__actions,
@@ -688,6 +1084,29 @@ footer {
 
 .calm-landing__actions {
   margin-top: 24px;
+}
+
+.calm-hero-metrics {
+  margin: 32px 0 0;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--pub-line);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.calm-hero-metric dt {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--pub-ink);
+}
+
+.calm-hero-metric dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--pub-muted);
 }
 
 .calm-btn,
@@ -707,7 +1126,7 @@ footer button {
   min-width: 44px;
   box-sizing: border-box;
   border: 1.5px solid var(--pub-ink);
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--pub-accent);
   padding: 12px 20px;
   font-weight: 650;
@@ -716,13 +1135,17 @@ footer button {
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, border-color 0.2s ease;
 }
 
+.calm-btn--nav {
+  padding: 8px 16px;
+}
+
 .calm-btn:hover {
   background: color-mix(in srgb, var(--pub-accent) 78%, var(--pub-surface));
 }
 
 .calm-btn--quiet {
   background: var(--pub-surface);
-  border: 1px solid var(--pub-border);
+  border: 1px solid var(--pub-border-strong);
 }
 
 .calm-btn--quiet:hover {
@@ -770,59 +1193,91 @@ footer button {
   z-index: 60;
   margin: 0;
   padding: 12px 16px;
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--pub-ink);
   color: var(--page-bg);
   font-size: 14px;
   font-weight: 600;
 }
 
-.calm-landing__phone-col {
+.calm-landing__stage-col {
   align-self: start;
+  min-width: 0;
 }
 
-.calm-phone {
-  position: relative;
-  width: min(320px, 100%);
-  margin-inline: auto;
-  padding: 12px;
-  border-radius: 40px;
-  background: var(--pub-phone-bezel);
-  box-shadow: 0 28px 60px -24px color-mix(in srgb, var(--pub-ink) 32%, transparent);
+.calm-stage {
+  border: 1.5px solid var(--pub-border-strong);
+  border-radius: 20px;
+  background: var(--pub-surface);
+  overflow: hidden;
   will-change: transform;
 }
 
-.calm-phone__island {
-  width: 72px;
-  height: 16px;
-  margin: 0 auto 8px;
-  border-radius: 12px;
-  background: var(--pub-ink);
+.calm-stage__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--page-bg) 72%, var(--pub-surface));
+  border-bottom: 1px solid var(--pub-line);
 }
 
-.calm-phone__screen {
+.calm-stage__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--pub-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.calm-stage__tab:hover {
+  color: var(--pub-ink);
+  background: var(--pub-surface);
+}
+
+.calm-stage__tab.is-active {
+  background: var(--pub-accent);
+  border-color: var(--pub-ink);
+  color: var(--pub-ink);
+}
+
+.calm-stage__body {
+  padding: 20px 24px 24px;
+  min-height: 444px;
   display: flex;
   flex-direction: column;
-  min-height: 492px;
-  padding: 16px;
-  border-radius: 30px;
-  background: var(--page-bg);
-  color: var(--pub-ink);
 }
 
 .calm-phone__top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 16px;
+}
+
+.calm-phone__badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .calm-phone__mark {
   display: inline-flex;
   margin: 0;
   padding: 4px 12px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--pub-accent);
   color: var(--pub-ink);
   font-size: 12px;
@@ -834,26 +1289,37 @@ footer button {
   color: var(--cat-fitness-ink);
 }
 
+.calm-phone__tier {
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cat-work) 14%, var(--page-bg));
+  border: 1px solid color-mix(in srgb, var(--cat-work) 28%, var(--pub-border));
+  color: var(--cat-work-ink);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .calm-phone__pts {
   padding: 4px 8px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--reward-warm) 18%, var(--pub-surface));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--reward-warm) 18%, var(--page-bg));
   border: 1px solid color-mix(in srgb, var(--reward-warm) 36%, var(--pub-border));
   color: var(--reward-warm-ink);
   font-size: 12px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .calm-phone__hero {
   margin: 0 0 12px;
   font-family: var(--font-display);
-  font-size: clamp(1.55rem, 3.6vw, 2.25rem);
+  font-size: clamp(1.55rem, 2.8vw, 2.1rem);
   font-weight: 650;
   line-height: 1.04;
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
   text-wrap: balance;
-  overflow-wrap: break-word;
 }
 
 .calm-phone__meter {
@@ -873,12 +1339,12 @@ footer button {
 }
 
 .calm-phone__meter::-webkit-progress-value {
-  background: linear-gradient(90deg, var(--cat-fitness), var(--pub-accent));
+  background: var(--cat-fitness);
   border-radius: 8px;
 }
 
 .calm-phone__meter::-moz-progress-bar {
-  background: linear-gradient(90deg, var(--cat-fitness), var(--pub-accent));
+  background: var(--cat-fitness);
   border-radius: 8px;
 }
 
@@ -896,8 +1362,8 @@ footer button {
   min-height: 48px;
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--sample-cat, var(--pub-border)) 28%, var(--pub-border));
-  border-radius: 16px;
-  background: var(--pub-surface);
+  border-radius: 12px;
+  background: var(--page-bg);
   color: var(--pub-ink);
   font: inherit;
   text-align: left;
@@ -910,11 +1376,11 @@ footer button {
 }
 
 .calm-phone__item:active {
-  transform: scale(0.985);
+  transform: scale(0.99);
 }
 
 .calm-phone__item.is-kept {
-  background: color-mix(in srgb, var(--sample-cat, var(--pub-accent)) 12%, color-mix(in srgb, var(--pub-accent) 26%, var(--pub-surface)));
+  background: color-mix(in srgb, var(--sample-cat, var(--pub-accent)) 12%, color-mix(in srgb, var(--pub-accent) 24%, var(--pub-surface)));
   border-color: color-mix(in srgb, var(--sample-cat, var(--pub-ink)) 46%, var(--pub-ink));
 }
 
@@ -969,108 +1435,498 @@ footer button {
 .calm-phone__item-pts {
   flex-shrink: 0;
   padding: 4px 8px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--sample-cat, var(--reward-warm)) 14%, var(--page-bg));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--sample-cat, var(--reward-warm)) 14%, var(--pub-surface));
   color: var(--sample-ink, var(--pub-ink));
   font-size: 12px;
   font-weight: 700;
 }
 
-.calm-phone__cta {
+.calm-stage__foot {
   margin-top: auto;
-  width: 100%;
-  justify-content: center;
-}
-
-.calm-landing__facts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  padding: 12px 0 64px;
-}
-
-.calm-fact {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 24px;
-  border: 1px solid color-mix(in srgb, var(--pub-fact-tone) 24%, var(--pub-border));
-  border-radius: 24px;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--pub-fact-tone) 8%, var(--pub-surface)) 0%,
-    var(--pub-surface) 58%
-  );
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s ease;
-}
-
-.calm-fact:hover {
-  transform: translateY(-2px);
-  border-color: var(--pub-fact-tone);
-}
-
-.calm-fact--today {
-  --pub-fact-tone: var(--cat-fitness);
-  --pub-fact-ink: var(--cat-fitness-ink);
-}
-
-.calm-fact--partner {
-  --pub-fact-tone: var(--cat-family);
-  --pub-fact-ink: var(--cat-family-ink);
-}
-
-.calm-fact--review {
-  --pub-fact-tone: var(--cat-rest);
-  --pub-fact-ink: var(--cat-rest-ink);
-}
-
-.calm-fact__head {
+  padding-top: 16px;
+  border-top: 1px solid var(--pub-line);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
-.calm-fact__tag {
-  padding: 4px 12px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--pub-fact-tone) 16%, var(--pub-surface));
-  border: 1px solid color-mix(in srgb, var(--pub-fact-tone) 30%, var(--pub-border));
-  color: var(--pub-fact-ink);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.calm-landing__facts h2 {
-  margin: 0;
-  font-size: 28px;
-  font-weight: 650;
-}
-
-.calm-landing__facts p {
-  margin: 0;
-  color: var(--pub-muted);
-  line-height: 1.5;
-}
-
-.calm-fact__sample {
-  margin-top: auto;
-  display: flex;
+.calm-due-pill {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 12px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--pub-accent) 20%, var(--pub-surface));
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cat-fitness) 12%, var(--page-bg));
   border: 1px solid color-mix(in srgb, var(--cat-fitness) 28%, var(--pub-border));
+  color: var(--cat-fitness-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.calm-stage__cta {
+  padding: 12px 16px;
+}
+
+.calm-stage__panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.calm-stage__panel-title {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+.calm-stage__panel-sub {
+  margin: 0;
+  font-size: 14px;
+  color: var(--pub-muted);
+  line-height: 1.45;
+}
+
+.calm-stage__tag {
+  flex-shrink: 0;
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.calm-stage__tag--family {
+  background: color-mix(in srgb, var(--cat-family) 16%, var(--page-bg));
+  border: 1px solid color-mix(in srgb, var(--cat-family) 32%, var(--pub-border));
+  color: var(--cat-family-ink);
+}
+
+.calm-stage__tag--rest {
+  background: color-mix(in srgb, var(--cat-rest) 16%, var(--page-bg));
+  border: 1px solid color-mix(in srgb, var(--cat-rest) 32%, var(--pub-border));
+  color: var(--cat-rest-ink);
+}
+
+.calm-stage__tag--work {
+  background: color-mix(in srgb, var(--cat-work) 16%, var(--page-bg));
+  border: 1px solid color-mix(in srgb, var(--cat-work) 32%, var(--pub-border));
+  color: var(--cat-work-ink);
+}
+
+.calm-stage__partner-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.calm-stage__partner-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--pub-border);
+  background: var(--page-bg);
+}
+
+.calm-stage__partner-box--partner {
+  border-color: color-mix(in srgb, var(--cat-family) 36%, var(--pub-border));
+}
+
+.calm-stage__partner-role {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--pub-muted);
+}
+
+.calm-stage__partner-state {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--reward-warm-ink);
+}
+
+.calm-stage__partner-state.is-kept {
+  color: var(--cat-fitness-ink);
+}
+
+.calm-stage__partner-note {
+  font-size: 12.5px;
+  color: var(--pub-muted);
+}
+
+.calm-stage__boundary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--pub-line);
+  background: var(--page-bg);
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--pub-muted);
+  margin-bottom: 16px;
+}
+
+.calm-stage__boundary svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--pub-ink);
+}
+
+.calm-stage__rewards-list {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.calm-stage__reward-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--reward-warm) 32%, var(--pub-border));
+  background: var(--page-bg);
+}
+
+.calm-stage__reward-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.calm-stage__reward-copy strong {
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.calm-stage__reward-copy span {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--reward-warm-ink);
+}
+
+.calm-stage__mini-btn {
+  padding: 8px 16px;
   font-size: 13px;
+}
+
+.calm-stage__week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  height: 144px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--pub-border);
+  background: var(--page-bg);
+  margin-bottom: 16px;
+}
+
+.calm-stage__week-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  height: 100%;
+}
+
+.calm-stage__week-bar {
+  width: 100%;
+  max-width: 28px;
+  border-radius: 8px;
+  background: var(--pub-border);
+  height: 28%;
+}
+
+.calm-stage__week-bar.is-full {
+  height: 92%;
+  background: var(--cat-fitness);
+}
+
+.calm-stage__week-bar.is-solid {
+  height: 68%;
+  background: var(--pub-accent);
+  border: 1px solid var(--pub-ink);
+}
+
+.calm-stage__week-bar.is-light {
+  height: 44%;
+  background: var(--cat-work);
+}
+
+.calm-stage__week-bar.is-rest {
+  height: 28%;
+  background: var(--cat-rest);
+}
+
+.calm-stage__week-bar.is-today {
+  height: 76%;
+  background: var(--pub-accent);
+  border: 1.5px solid var(--pub-ink);
+}
+
+.calm-stage__week-day {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--pub-muted);
+}
+
+.calm-stage__review-note {
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--pub-line);
+  background: var(--page-bg);
+  margin-bottom: 16px;
+}
+
+.calm-stage__review-note strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.calm-stage__review-note p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--pub-muted);
+  line-height: 1.45;
+}
+
+.calm-stage__foot-note {
+  font-size: 13px;
+  color: var(--pub-muted);
   font-weight: 550;
 }
 
-.calm-fact__sample-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.calm-stage__focus-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.calm-stage__focus-sound {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--pub-ink);
+}
+
+.calm-stage__pill-btn {
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--pub-border-strong);
+  background: var(--page-bg);
+  color: var(--pub-ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
   white-space: nowrap;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.calm-stage__pill-btn:hover {
+  border-color: var(--pub-ink);
+}
+
+.calm-stage__pill-btn.is-selected {
+  background: var(--pub-accent);
+  border: 1.5px solid var(--pub-ink);
+  font-weight: 700;
+}
+
+.calm-workflow {
+  border-top: 1px solid var(--pub-line);
+  padding: clamp(44px, 6vw, 72px) 0;
+}
+
+.calm-section-head {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(16px, 3vw, 48px);
+  align-items: end;
+  margin-bottom: 32px;
+}
+
+.calm-section-head h2 {
+  margin: 0;
+  font-size: clamp(1.75rem, 1.2rem + 1.8vw, 2.75rem);
+  font-weight: 650;
+  line-height: 1.05;
+}
+
+.calm-section-head p {
+  margin: 0;
+  color: var(--pub-muted);
+  font-size: 16px;
+  line-height: 1.55;
+  max-width: 44ch;
+}
+
+.calm-bento {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.calm-pillar {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--pillar-tone, var(--pub-border)) 28%, var(--pub-border));
+  background: var(--pub-surface);
+  transition: border-color 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.calm-pillar:hover {
+  border-color: var(--pillar-tone, var(--pub-ink));
+  transform: translateY(-2px);
+}
+
+.calm-pillar--today {
+  grid-column: span 7;
+  --pillar-tone: var(--cat-fitness);
+  --pillar-ink: var(--cat-fitness-ink);
+}
+
+.calm-pillar--partner {
+  grid-column: span 5;
+  --pillar-tone: var(--cat-family);
+  --pillar-ink: var(--cat-family-ink);
+}
+
+.calm-pillar--rewards {
+  grid-column: span 5;
+  --pillar-tone: var(--reward-warm);
+  --pillar-ink: var(--reward-warm-ink);
+}
+
+.calm-pillar--review {
+  grid-column: span 7;
+  --pillar-tone: var(--cat-rest);
+  --pillar-ink: var(--cat-rest-ink);
+}
+
+.calm-pillar__top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.calm-pillar__top h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+
+.calm-pillar p {
+  margin: 0;
+  color: var(--pub-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.calm-pillar__tag {
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--pillar-tone, var(--cat-fitness)) 16%, var(--page-bg));
+  border: 1px solid color-mix(in srgb, var(--pillar-tone, var(--cat-fitness)) 30%, var(--pub-border));
+  color: var(--pillar-ink, var(--cat-fitness-ink));
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.calm-pillar__preview {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--pub-line);
+  background: var(--page-bg);
+}
+
+.calm-pillar__row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.calm-pillar__score {
+  color: var(--cat-fitness-ink);
+  font-weight: 700;
+}
+
+.calm-pillar__tiers {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.calm-pillar__tiers span {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--pub-border);
+  background: var(--pub-surface);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.calm-pillar__tiers .tier-full {
+  background: var(--pub-accent);
+  border-color: var(--pub-ink);
+}
+
+.calm-pillar__balance {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--reward-warm) 32%, var(--pub-border));
+  background: var(--page-bg);
+  font-size: 13.5px;
+}
+
+.calm-pillar__balance strong {
+  color: var(--reward-warm-ink);
+  font-size: 13.5px;
 }
 
 .calm-fact__check {
@@ -1085,23 +1941,16 @@ footer button {
   flex-shrink: 0;
 }
 
-.calm-fact__status {
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--cat-fitness-ink);
-  white-space: nowrap;
-}
-
 .calm-fact__chips {
   margin-top: auto;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .calm-fact__chips span {
   padding: 8px 12px;
-  border-radius: 12px;
+  border-radius: 8px;
   border: 1px solid var(--pub-border);
   background: var(--page-bg);
   font-size: 12.5px;
@@ -1124,46 +1973,153 @@ footer button {
 .calm-fact__dots {
   margin-top: auto;
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 8px;
   padding-top: 8px;
 }
 
 .calm-fact__dots span {
   height: 12px;
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--pub-border);
 }
 
 .calm-fact__dots span.is-on {
-  background: linear-gradient(180deg, var(--cat-fitness), var(--pub-accent));
+  background: var(--cat-fitness);
 }
 
 .calm-fact__dots span.is-mid {
   background: color-mix(in srgb, var(--cat-work) 62%, var(--pub-surface));
 }
 
+.calm-arch-section {
+  border-top: 1px solid var(--pub-line);
+  padding: clamp(44px, 6vw, 72px) 0;
+}
+
+.calm-arch-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(28px, 4vw, 56px);
+  align-items: start;
+}
+
+.calm-arch-intro h2 {
+  margin: 0 0 12px;
+  font-size: clamp(1.75rem, 1.2rem + 1.8vw, 2.75rem);
+  font-weight: 650;
+  line-height: 1.05;
+}
+
+.calm-arch-intro p {
+  margin: 0 0 24px;
+  color: var(--pub-muted);
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.calm-arch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.calm-spec-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--pub-border-strong);
+  border-radius: 16px;
+  background: var(--pub-surface);
+  overflow: hidden;
+}
+
+.calm-spec-row {
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--pub-line);
+}
+
+.calm-spec-row:last-child {
+  border-bottom: 0;
+}
+
+.calm-spec-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.calm-spec-tag {
+  display: inline-flex;
+  justify-content: center;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--spec-tone, var(--cat-work)) 16%, var(--page-bg));
+  border: 1px solid color-mix(in srgb, var(--spec-tone, var(--cat-work)) 32%, var(--pub-border));
+  color: var(--spec-ink, var(--cat-work-ink));
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.calm-spec-row--work {
+  --spec-tone: var(--cat-work);
+  --spec-ink: var(--cat-work-ink);
+}
+
+.calm-spec-row--fitness {
+  --spec-tone: var(--cat-fitness);
+  --spec-ink: var(--cat-fitness-ink);
+}
+
+.calm-spec-row--family {
+  --spec-tone: var(--cat-family);
+  --spec-ink: var(--cat-family-ink);
+}
+
+.calm-spec-row--rest {
+  --spec-tone: var(--cat-rest);
+  --spec-ink: var(--cat-rest-ink);
+}
+
+.calm-spec-row--nutrition {
+  --spec-tone: var(--cat-nutrition);
+  --spec-ink: var(--cat-nutrition-ink);
+}
+
+.calm-spec-copy h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.calm-spec-copy p {
+  margin: 0;
+  color: var(--pub-muted);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
 .calm-auth {
-  width: min(880px, calc(100% - (var(--calm-page-gutter, 16px) * 2)));
+  padding: clamp(24px, 4vw, 44px);
   margin: 0 auto 48px;
-  padding: clamp(20px, 3vw, 32px);
-  border: 1px solid color-mix(in srgb, var(--cat-work) 20%, var(--pub-border));
-  border-radius: 28px;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--pub-accent) 10%, var(--pub-surface)) 0%,
-    var(--pub-surface) 40%
-  );
+  border: 1.5px solid var(--pub-border-strong);
+  border-radius: 20px;
+  background: var(--pub-surface);
   box-sizing: border-box;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-  gap: clamp(20px, 4vw, 48px);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(24px, 4vw, 56px);
   align-items: start;
 }
 
 .calm-auth__intro h2 {
   margin: 0 0 12px;
-  font-size: 36px;
+  font-size: clamp(1.75rem, 1.2rem + 1.6vw, 2.35rem);
   font-weight: 650;
 }
 
@@ -1178,7 +2134,7 @@ footer button {
   align-items: flex-start;
   gap: 8px;
   padding: 12px 16px;
-  border-radius: 16px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--cat-work) 8%, var(--page-bg));
   border: 1px solid color-mix(in srgb, var(--cat-work) 24%, var(--pub-border));
   color: var(--cat-work-ink);
@@ -1204,6 +2160,8 @@ footer button {
 
 .calm-btn:focus-visible,
 .calm-landing__nav-link:focus-visible,
+.calm-stage__tab:focus-visible,
+.calm-stage__pill-btn:focus-visible,
 .calm-phone__item:focus-visible,
 .calm-auth input:focus-visible,
 .calm-auth__alt-link:focus-visible,
@@ -1286,18 +2244,26 @@ footer {
   padding: 8px 0 calc(32px + env(safe-area-inset-bottom, 0px));
 }
 
-@media (min-width: 768px) {
-  .calm-landing__phone-col {
-    position: sticky;
-    top: 96px;
+@media (max-width: 960px) {
+  .calm-landing__hero,
+  .calm-section-head,
+  .calm-arch-layout,
+  .calm-auth {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+
+  .calm-pillar--today,
+  .calm-pillar--partner,
+  .calm-pillar--rewards,
+  .calm-pillar--review {
+    grid-column: span 12;
   }
 }
 
 @media (max-width: 767px) {
   .calm-landing__hero {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 28px;
-    padding-top: 12px;
+    padding-top: 16px;
     padding-bottom: 32px;
   }
 
@@ -1305,12 +2271,25 @@ footer {
     max-width: 12ch;
   }
 
-  .calm-phone {
-    width: min(300px, 100%);
+  .calm-hero-metrics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding-top: 16px;
+    margin-top: 24px;
   }
 
-  .calm-phone__screen {
+  .calm-stage__body {
     min-height: 0;
+    padding: 16px;
+  }
+
+  .calm-stage__partner-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .calm-spec-row {
+    padding: 16px;
   }
 
   .calm-landing__actions {
@@ -1322,26 +2301,17 @@ footer {
     width: 100%;
     justify-content: center;
   }
-
-  .calm-landing__facts {
-    grid-template-columns: 1fr;
-    gap: 16px;
-    padding-bottom: 40px;
-  }
-
-  .calm-auth {
-    grid-template-columns: 1fr;
-    gap: 20px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .calm-landing [data-calm-reveal],
   .calm-landing [data-calm-section],
-  .calm-phone,
+  .calm-stage,
+  .calm-pillar,
   .calm-phone__item,
   .calm-phone__check,
-  .calm-fact,
+  .calm-stage__tab,
+  .calm-stage__pill-btn,
   .calm-btn,
   .calm-landing__nav-link,
   .calm-auth__alt-link {
