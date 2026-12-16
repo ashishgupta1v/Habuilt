@@ -75,6 +75,7 @@ import {
   testSoundEffect,
 } from '@/lib/soundEffects';
 import { useCircadianAtmosphere, SOLAR_CITY_PRESETS } from '@/Composables/useCircadianAtmosphere';
+import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -125,24 +126,39 @@ const navGroups = [
     id: 'prefs',
     label: 'Preferences',
     items: [
-      { id: 'reminders', label: 'Reminders', icon: Bell },
-      { id: 'audio', label: 'Sound', icon: Volume2 },
-      { id: 'scoring', label: 'Daily goals', icon: Trophy },
-      { id: 'schedule', label: 'Schedule & daylight', icon: Clock },
+      { id: 'reminders', label: 'Reminders', icon: Bell, tone: 'morning' },
+      { id: 'audio', label: 'Sound', icon: Volume2, tone: 'work' },
+      { id: 'scoring', label: 'Daily goals', icon: Trophy, tone: 'reward' },
+      { id: 'schedule', label: 'Schedule & daylight', icon: Clock, tone: 'evening' },
     ],
   },
   {
     id: 'lists',
     label: 'Lists & account',
     items: [
-      { id: 'presets', label: 'Starter routines', icon: Layers },
-      { id: 'taxonomy', label: 'Categories & order', icon: Tag },
-      { id: 'security', label: 'Account', icon: Shield },
+      { id: 'presets', label: 'Starter routines', icon: Layers, tone: 'fitness' },
+      { id: 'taxonomy', label: 'Categories & order', icon: Tag, tone: 'rest' },
+      { id: 'security', label: 'Account', icon: Shield, tone: 'ops' },
     ],
   },
 ];
 
 const allNavItems = navGroups.flatMap((g) => g.items);
+const activeNavItem = computed(() => allNavItems.find((item) => item.id === activeSection.value) || allNavItems[0]);
+
+const getOrderHabitAppearance = (catId) => {
+  const custom = taxonomyCategories.value.find((c) => c.id === catId);
+  return resolveCategoryAppearance(catId, custom);
+};
+
+const protocolToneClass = (protoId = '') => {
+  const key = String(protoId).toLowerCase();
+  if (key.includes('founder') || key.includes('work')) return 'pset-tone--work';
+  if (key.includes('longevity') || key.includes('well')) return 'pset-tone--fitness';
+  if (key.includes('postpartum') || key.includes('family')) return 'pset-tone--family';
+  if (key.includes('athlete') || key.includes('train')) return 'pset-tone--reward';
+  return 'pset-tone--rest';
+};
 
 const sectionMeta = {
   reminders: { title: 'Reminders', subtitle: 'Choose whether this device notifies you when a scheduled habit starts.' },
@@ -926,7 +942,12 @@ watch(
     >
       <header class="pset-header">
         <div class="pset-header__title-wrap">
-          <h3 id="habuilt-settings-title" class="pset-title">Settings</h3>
+          <div class="pset-header__heading-row">
+            <span class="pset-header__badge" :class="`pset-tone--${activeNavItem.tone}`" aria-hidden="true">
+              <component :is="activeNavItem.icon" :size="18" />
+            </span>
+            <h3 id="habuilt-settings-title" class="pset-title">Settings</h3>
+          </div>
           <p class="pset-subtitle">{{ sectionMeta[activeSection]?.subtitle }}</p>
         </div>
         <button
@@ -949,11 +970,16 @@ watch(
                 <button
                   type="button"
                   class="pset-nav-btn"
-                  :class="{ 'pset-nav-btn--active': activeSection === item.id }"
+                  :class="[
+                    `pset-tone--${item.tone}`,
+                    { 'pset-nav-btn--active': activeSection === item.id },
+                  ]"
                   :aria-current="activeSection === item.id ? 'page' : undefined"
                   @click="selectSection(item.id)"
                 >
-                  <component :is="item.icon" :size="16" class="pset-nav-btn__icon" aria-hidden="true" />
+                  <span class="pset-nav-btn__icon-wrap" aria-hidden="true">
+                    <component :is="item.icon" :size="15" class="pset-nav-btn__icon" />
+                  </span>
                   <span>{{ item.label }}</span>
                 </button>
               </li>
@@ -967,11 +993,14 @@ watch(
             :key="'mob-' + item.id"
             type="button"
             class="pset-pill-tab"
-            :class="{ 'pset-pill-tab--active': activeSection === item.id }"
+            :class="[
+              `pset-tone--${item.tone}`,
+              { 'pset-pill-tab--active': activeSection === item.id },
+            ]"
             :aria-pressed="activeSection === item.id"
             @click="selectSection(item.id)"
           >
-            <component :is="item.icon" :size="15" aria-hidden="true" />
+            <component :is="item.icon" :size="15" class="pset-pill-tab__icon" aria-hidden="true" />
             <span>{{ item.label }}</span>
           </button>
         </nav>
@@ -1235,30 +1264,30 @@ watch(
             </div>
 
             <div v-if="scoringMode === 'percent'" class="pset-stack">
-              <div class="pset-panel">
+              <div class="pset-panel pset-panel--tier pset-tone--tier-light">
                 <div class="pset-panel__head">
                   <label for="pset-goal-floor" class="pset-label">Baseline target</label>
-                  <span class="pset-value mono-num">{{ floorPct }}% ({{ previewPoints.floor }} pts)</span>
+                  <span class="pset-tier-badge mono-num">{{ floorPct }}% ({{ previewPoints.floor }} pts)</span>
                 </div>
-                <input id="pset-goal-floor" v-model.number="floorPct" type="range" min="10" max="40" step="5" class="pset-slider" />
+                <input id="pset-goal-floor" v-model.number="floorPct" type="range" min="10" max="40" step="5" class="pset-slider pset-slider--tier" />
                 <p class="pset-muted">A lighter minimum to protect your rhythm on busy days.</p>
               </div>
 
-              <div class="pset-panel">
+              <div class="pset-panel pset-panel--tier pset-tone--tier-solid">
                 <div class="pset-panel__head">
                   <label for="pset-goal-half" class="pset-label">Steady day target</label>
-                  <span class="pset-value mono-num">{{ halfPct }}% ({{ previewPoints.half }} pts)</span>
+                  <span class="pset-tier-badge mono-num">{{ halfPct }}% ({{ previewPoints.half }} pts)</span>
                 </div>
-                <input id="pset-goal-half" v-model.number="halfPct" type="range" min="35" max="75" step="5" class="pset-slider" />
+                <input id="pset-goal-half" v-model.number="halfPct" type="range" min="35" max="75" step="5" class="pset-slider pset-slider--tier" />
                 <p class="pset-muted">A solid midpoint for ordinary weekdays.</p>
               </div>
 
-              <div class="pset-panel">
+              <div class="pset-panel pset-panel--tier pset-tone--tier-full">
                 <div class="pset-panel__head">
                   <label for="pset-goal-full" class="pset-label">Full day target</label>
-                  <span class="pset-value mono-num">{{ fullPct }}% ({{ previewPoints.full }} pts)</span>
+                  <span class="pset-tier-badge mono-num">{{ fullPct }}% ({{ previewPoints.full }} pts)</span>
                 </div>
-                <input id="pset-goal-full" v-model.number="fullPct" type="range" min="80" max="120" step="5" class="pset-slider" />
+                <input id="pset-goal-full" v-model.number="fullPct" type="range" min="80" max="120" step="5" class="pset-slider pset-slider--tier" />
                 <p class="pset-muted">Your complete planned score for the day.</p>
               </div>
             </div>
@@ -1287,15 +1316,15 @@ watch(
                 </button>
               </div>
               <dl class="pset-preview__grid">
-                <div class="pset-preview__stat">
+                <div class="pset-preview__stat pset-tone--tier-light">
                   <dt>Baseline</dt>
                   <dd class="mono-num">{{ previewPoints.floor }} pts</dd>
                 </div>
-                <div class="pset-preview__stat">
+                <div class="pset-preview__stat pset-tone--tier-solid">
                   <dt>Steady day</dt>
                   <dd class="mono-num">{{ previewPoints.half }} pts</dd>
                 </div>
-                <div class="pset-preview__stat">
+                <div class="pset-preview__stat pset-tone--tier-full">
                   <dt>Full day</dt>
                   <dd class="mono-num">{{ previewPoints.full }} pts</dd>
                 </div>
@@ -1460,19 +1489,24 @@ watch(
                   :id="`proto-card-${proto.id}`"
                   :key="proto.id"
                   class="pset-routine-row"
-                  :class="{ 'pset-routine-row--active': activeProtocolId === proto.id || activeProtocol?.id === proto.id }"
+                  :class="[
+                    protocolToneClass(proto.id),
+                    { 'pset-routine-row--active': activeProtocolId === proto.id || activeProtocol?.id === proto.id },
+                  ]"
                 >
                   <div class="pset-routine-row__info">
                     <div class="pset-routine-row__head">
-                      <component :is="resolveProtocolIconComponent(proto.icon)" :size="17" class="pset-icon-accent" aria-hidden="true" />
+                      <span class="pset-routine-icon" aria-hidden="true">
+                        <component :is="resolveProtocolIconComponent(proto.icon)" :size="16" />
+                      </span>
                       <strong>{{ proto.name }}</strong>
                       <span v-if="proto.id.startsWith('custom-') || proto.isRemote" class="pset-tag">Custom</span>
                     </div>
                     <p class="pset-muted">{{ proto.tagline || proto.description }}</p>
                     <div class="pset-routine-hours mono-num">
-                      <span><Sun :size="13" aria-hidden="true" /> {{ proto.wakeTime || '05:00' }}</span>
-                      <span><Zap :size="13" aria-hidden="true" /> {{ proto.workStart || '08:30' }} to {{ proto.workEnd || '18:00' }}</span>
-                      <span><Moon :size="13" aria-hidden="true" /> {{ proto.sleepTime || '22:00' }}</span>
+                      <span class="pset-hour-pill pset-tone--morning"><Sun :size="13" aria-hidden="true" /> {{ proto.wakeTime || '05:00' }}</span>
+                      <span class="pset-hour-pill pset-tone--midday"><Zap :size="13" aria-hidden="true" /> {{ proto.workStart || '08:30' }} to {{ proto.workEnd || '18:00' }}</span>
+                      <span class="pset-hour-pill pset-tone--evening"><Moon :size="13" aria-hidden="true" /> {{ proto.sleepTime || '22:00' }}</span>
                       <span>{{ (proto.habits || []).length }} habits</span>
                     </div>
                   </div>
@@ -1789,7 +1823,16 @@ watch(
                 <h4 id="pset-tax-title" class="pset-h4">Checklist order</h4>
                 <p v-if="localHabitList.length === 0" class="pset-muted">No active habits loaded yet.</p>
                 <ul v-else class="pset-order-list">
-                  <li v-for="(habit, idx) in localHabitList" :id="`proto-habit-row-${habit.id}`" :key="habit.id" class="pset-order-row">
+                  <li
+                    v-for="(habit, idx) in localHabitList"
+                    :id="`proto-habit-row-${habit.id}`"
+                    :key="habit.id"
+                    class="pset-order-row"
+                    :style="{
+                      '--ps-order-cat': getOrderHabitAppearance(habit.category).accentVar,
+                      '--ps-order-cat-ink': getOrderHabitAppearance(habit.category).inkVar,
+                    }"
+                  >
                     <div class="pset-order-row__left">
                       <span class="pset-order-index mono-num">{{ idx + 1 }}</span>
                       <div class="pset-order-row__meta">
@@ -2124,6 +2167,77 @@ watch(
   min-width: 0;
 }
 
+.pset-header__heading-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pset-header__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ps-tone, var(--ps-focus)) 16%, var(--ps-surface));
+  border: 1px solid color-mix(in srgb, var(--ps-tone, var(--ps-focus)) 32%, var(--ps-line));
+  color: var(--ps-tone-ink, var(--ps-ink));
+  flex-shrink: 0;
+}
+
+.pset-tone--morning {
+  --ps-tone: var(--phase-morning);
+  --ps-tone-ink: var(--phase-morning-ink);
+}
+
+.pset-tone--midday,
+.pset-tone--work {
+  --ps-tone: var(--cat-work);
+  --ps-tone-ink: var(--cat-work-ink);
+}
+
+.pset-tone--evening,
+.pset-tone--rest {
+  --ps-tone: var(--cat-rest);
+  --ps-tone-ink: var(--cat-rest-ink);
+}
+
+.pset-tone--reward {
+  --ps-tone: var(--reward-warm);
+  --ps-tone-ink: var(--reward-warm-ink);
+}
+
+.pset-tone--fitness {
+  --ps-tone: var(--cat-fitness);
+  --ps-tone-ink: var(--cat-fitness-ink);
+}
+
+.pset-tone--family {
+  --ps-tone: var(--cat-family);
+  --ps-tone-ink: var(--cat-family-ink);
+}
+
+.pset-tone--ops {
+  --ps-tone: var(--cat-ops);
+  --ps-tone-ink: var(--cat-ops-ink);
+}
+
+.pset-tone--tier-light {
+  --ps-tone: var(--tier-light);
+  --ps-tone-ink: var(--tier-light-ink);
+}
+
+.pset-tone--tier-solid {
+  --ps-tone: var(--tier-solid);
+  --ps-tone-ink: var(--tier-solid-ink);
+}
+
+.pset-tone--tier-full {
+  --ps-tone: var(--tier-full);
+  --ps-tone-ink: var(--tier-full-ink);
+}
+
 .pset-title {
   margin: 0;
   font-family: var(--ps-font-display);
@@ -2224,8 +2338,25 @@ watch(
   transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
 }
 
+.pset-nav-btn__icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ps-tone, var(--ps-focus)) 15%, var(--ps-card));
+  color: var(--ps-tone-ink, var(--ps-ink));
+  flex-shrink: 0;
+}
+
 .pset-nav-btn__icon {
   flex-shrink: 0;
+}
+
+.pset-nav-btn--active .pset-nav-btn__icon-wrap {
+  background: color-mix(in srgb, var(--ps-surface) 84%, transparent);
+  color: var(--ps-ink);
 }
 
 .pset-nav-btn:hover:not(.pset-nav-btn--active) {
@@ -2490,6 +2621,25 @@ watch(
   cursor: pointer;
 }
 
+.pset-slider--tier {
+  accent-color: var(--ps-tone, var(--ps-focus));
+}
+
+.pset-panel--tier {
+  border-color: color-mix(in srgb, var(--ps-tone) 26%, var(--ps-line));
+}
+
+.pset-tier-badge {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ps-tone) 16%, var(--ps-surface));
+  border: 1px solid color-mix(in srgb, var(--ps-tone) 30%, var(--ps-line));
+  color: var(--ps-tone-ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .pset-slider:disabled {
   cursor: not-allowed;
 }
@@ -2567,11 +2717,16 @@ watch(
 .pset-preview__stat {
   display: grid;
   gap: 4px;
+  padding: 12px;
+  border-radius: var(--ps-radius-md);
+  background: color-mix(in srgb, var(--ps-tone, var(--ps-accent)) 10%, var(--ps-card));
+  border: 1px solid color-mix(in srgb, var(--ps-tone, var(--ps-line)) 26%, var(--ps-line));
 }
 
 .pset-preview__stat dt {
   font-size: 0.8125rem;
-  color: var(--ps-muted);
+  font-weight: 650;
+  color: var(--ps-tone-ink, var(--ps-muted));
 }
 
 .pset-preview__stat dd {
@@ -2734,6 +2889,23 @@ watch(
   gap: 8px;
 }
 
+.pset-routine-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ps-tone, var(--ps-focus)) 16%, var(--ps-surface));
+  border: 1px solid color-mix(in srgb, var(--ps-tone, var(--ps-focus)) 30%, var(--ps-line));
+  color: var(--ps-tone-ink, var(--ps-ink));
+  flex-shrink: 0;
+}
+
+.pset-hour-pill svg {
+  color: var(--ps-tone-ink, var(--ps-muted));
+}
+
 .pset-routine-hours {
   display: flex;
   flex-wrap: wrap;
@@ -2865,8 +3037,9 @@ watch(
   width: 28px;
   height: 28px;
   border-radius: 999px;
-  background: var(--ps-surface);
-  border: 1px solid var(--ps-line);
+  background: color-mix(in srgb, var(--ps-order-cat, var(--ps-accent)) 16%, var(--ps-surface));
+  border: 1px solid color-mix(in srgb, var(--ps-order-cat, var(--ps-line)) 34%, var(--ps-line));
+  color: var(--ps-order-cat-ink, var(--ps-ink));
   font-size: 0.8125rem;
   font-weight: 700;
   flex-shrink: 0;
@@ -3236,11 +3409,19 @@ watch(
     transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
   }
 
+  .pset-pill-tab__icon {
+    color: var(--ps-tone-ink, currentColor);
+  }
+
   .pset-pill-tab--active {
     background: var(--ps-accent);
     border-color: var(--ps-accent-border);
     color: var(--ps-ink);
     font-weight: 650;
+  }
+
+  .pset-pill-tab--active .pset-pill-tab__icon {
+    color: var(--ps-ink);
   }
 
   .pset-pill-tab:active {

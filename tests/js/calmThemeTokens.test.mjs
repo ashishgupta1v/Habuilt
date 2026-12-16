@@ -257,3 +257,35 @@ test('Focus station and Shared day use Warm Multi-Accent Calm tokens cleanly', (
   assert.match(household, /household-day__person--partner/);
   assert.match(household, /household-day__anchor--violet/);
 });
+
+test('Phase 4 onboarding and modals use Warm Multi-Accent Calm tokens cleanly', () => {
+  const wizard = readFileSync(new URL('../../resources/js/Components/Modals/ProtocolWizardModal.vue', import.meta.url), 'utf8');
+  const onboarding = readFileSync(new URL('../../resources/js/Components/Onboarding/FirstRunOnboarding.vue', import.meta.url), 'utf8');
+  const habitModal = readFileSync(new URL('../../resources/js/Components/Modals/HabitFormModal.vue', import.meta.url), 'utf8');
+  const settingsModal = readFileSync(new URL('../../resources/js/Components/Modals/ProtocolSettingsModal.vue', import.meta.url), 'utf8');
+
+  const forbidden = /#fff\b|#ffffff\b|#0d9488|#00B4A0|#00E5C9|#07111D|#090d16|from-amber-|text-emerald-|transition:\s*(?:all|width)\b/i;
+  for (const [label, src] of [
+    ['ProtocolWizardModal', wizard],
+    ['FirstRunOnboarding', onboarding],
+    ['HabitFormModal', habitModal],
+    ['ProtocolSettingsModal', settingsModal],
+  ]) {
+    assert.doesNotMatch(src, forbidden, label);
+    assert.match(src, /prefers-reduced-motion:\s*reduce/, label);
+  }
+
+  assert.match(wizard, /calm-wizard__arch-option--work/);
+  assert.match(wizard, /calm-wizard__cat-chip/);
+  assert.match(wizard, /calm-wizard__pill--cat/);
+  assert.doesNotMatch(wizard, /calm-wizard__arch-card|calm-wizard__summary-card/);
+  assert.match(onboarding, /onb-tone--work/);
+  assert.match(onboarding, /onb-time--morning/);
+  assert.match(onboarding, /onb-launch__chips/);
+  assert.match(habitModal, /habit-cat-chips/);
+  assert.match(habitModal, /habit-modal__cat-pill/);
+  assert.match(habitModal, /habit-points-badge/);
+  assert.match(settingsModal, /pset-nav-btn__icon-wrap/);
+  assert.match(settingsModal, /pset-tier-badge/);
+  assert.match(settingsModal, /pset-routine-icon/);
+});

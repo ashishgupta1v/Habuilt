@@ -11,6 +11,7 @@ import {
 } from 'lucide-vue-next';
 import { useCategoryTaxonomy } from '@/Composables/useCategoryTaxonomy';
 import { readHabitSchedule } from '@/lib/habitEditing';
+import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -85,6 +86,37 @@ const { categories: categoryOptions, reloadCategories: reloadTaxonomyCategories 
   () => props.activeProtocolId || 'default',
   () => props.userId || 'guest'
 );
+
+const SLOT_PHASE_MAP = {
+  morning: { accent: 'var(--phase-morning)', ink: 'var(--phase-morning-ink)', label: 'Morning' },
+  work: { accent: 'var(--phase-midday)', ink: 'var(--phase-midday-ink)', label: 'Midday' },
+  evening: { accent: 'var(--phase-evening)', ink: 'var(--phase-evening-ink)', label: 'Evening' },
+  anytime: { accent: 'var(--phase-anytime)', ink: 'var(--phase-anytime-ink)', label: 'Anytime' },
+  weekly: { accent: 'var(--cat-ops)', ink: 'var(--cat-ops-ink)', label: 'Weekly' },
+};
+
+const getCategoryMeta = (catId) => {
+  const custom = categoryOptions.value.find((opt) => opt.id === catId);
+  return resolveCategoryAppearance(catId, custom);
+};
+
+const selectedCategoryMeta = computed(() => getCategoryMeta(category.value));
+const activePhaseMeta = computed(() => SLOT_PHASE_MAP[computedSlot.value] || SLOT_PHASE_MAP.anytime);
+
+const modalAccentVars = computed(() => ({
+  '--hf-cat': selectedCategoryMeta.value.accentVar,
+  '--hf-cat-ink': selectedCategoryMeta.value.inkVar,
+  '--hf-phase': activePhaseMeta.value.accent,
+  '--hf-phase-ink': activePhaseMeta.value.ink,
+}));
+
+const selectCategoryOption = (catId) => {
+  category.value = catId;
+  if (!props.habit) {
+    points.value = categoryOptions.value.find((option) => option.id === catId)?.defaultPoints || 1;
+  }
+  clearError();
+};
 
 const dayOptions = [
   { id: 1, label: 'Mon' },
@@ -272,14 +304,18 @@ function confirmHabitAction() {
 </script>
 
 <template>
-  <div v-if="isOpen" class="habit-modal-overlay" @click.self="close">
+  <div v-if="isOpen" class="habit-modal-overlay" :style="modalAccentVars" @click.self="close">
     <form ref="dialog" class="habit-modal-card" role="dialog" aria-modal="true" aria-labelledby="habit-dialog-title"
       novalidate @submit.prevent="handleSave" @keydown.tab="keepTabInDialog" @keydown.escape.stop.prevent="close">
       <!-- Modal Header -->
       <div class="habit-modal__header">
         <div class="habit-modal__header-left">
-          <div>
+          <div class="habit-modal__title-row">
             <h2 id="habit-dialog-title" class="habit-modal__title">{{ habit ? 'Edit habit' : 'Add a habit' }}</h2>
+            <span class="habit-modal__cat-pill">
+              <span class="habit-modal__cat-dot" aria-hidden="true"></span>
+              <span>{{ selectedCategoryMeta.label }}</span>
+            </span>
           </div>
         </div>
         <button type="button" class="habit-modal__close-btn" :disabled="saving" @click="close" aria-label="Close habit form">
@@ -296,30 +332,48 @@ function confirmHabitAction() {
           {{ validationError }}
         </div>
 
-        <!-- 1. Habit Title -->
-        <div class="habit-form-group">
-          <label class="habit-form-label" for="habit-name">
-            <span>Habit name</span>
-          </label>
-          <input
-            v-model="name"
-            id="habit-name"
-            ref="nameInput"
-            type="text"
-            class="habit-form-input"
-            placeholder="e.g. Walk outside"
-            maxlength="120"
-            required
-            :aria-invalid="invalidField === 'name'"
-            :aria-describedby="invalidField === 'name' ? 'habit-form-error' : undefined"
-          />
+        <!-- 1. Habit Title & Points -->
+        <div class="habit-form-pair">
+          <div class="habit-form-group">
+            <label class="habit-form-label" for="habit-name">
+              <span>Habit name</span>
+            </label>
+            <input
+              v-model="name"
+              id="habit-name"
+              ref="nameInput"
+              type="text"
+              class="habit-form-input"
+              placeholder="e.g. Walk outside"
+              maxlength="120"
+              required
+              :aria-invalid="invalidField === 'name'"
+              :aria-describedby="invalidField === 'name' ? 'habit-form-error' : undefined"
+            />
+          </div>
+
+          <div class="habit-form-group">
+            <label class="habit-form-label" for="habit-points">
+              <span>Points</span>
+              <span class="habit-points-badge mono-num">+{{ Number(points) || 1 }} pt</span>
+            </label>
+            <input v-model.number="points" id="habit-points" type="number" min="1" max="100" step="1"
+              inputmode="numeric" class="habit-form-input habit-form-input--points mono-num"
+              :aria-invalid="invalidField === 'points'"
+              :aria-describedby="invalidField === 'points' ? 'habit-form-error' : undefined" />
+          </div>
         </div>
 
         <div v-if="!habit" class="habit-modal__presets" role="group" aria-label="Habit suggestions">
           <span class="habit-modal__presets-label">Or try a suggestion</span>
           <div class="habit-modal__preset-options">
             <button v-for="preset in habitPresets" :key="preset.name" type="button"
-              class="habit-preset-chip" @click="applyPreset(preset)">{{ preset.name }}</button>
+              class="habit-preset-chip"
+              :style="{ '--preset-cat': getCategoryMeta(preset.category).accentVar, '--preset-ink': getCategoryMeta(preset.category).inkVar }"
+              @click="applyPreset(preset)">
+              <span class="habit-preset-dot" aria-hidden="true"></span>
+              <span>{{ preset.name }}</span>
+            </button>
           </div>
         </div>
 
@@ -329,7 +383,9 @@ function confirmHabitAction() {
             <label class="habit-form-label">
               <Clock class="icon-xs" aria-hidden="true" />
               <span>Timing</span>
-              <span v-if="isTimed && durationMinutes > 0" class="habit-timing-duration mono-num">· {{ formattedDuration }}</span>
+              <span v-if="isTimed && durationMinutes > 0" class="habit-timing-duration mono-num">
+                {{ activePhaseMeta.label }} · {{ formattedDuration }}
+              </span>
             </label>
             <div class="timing-segmented-toggle" role="group" aria-label="Timing mode">
               <button
@@ -394,22 +450,33 @@ function confirmHabitAction() {
           </div>
         </div>
 
-        <div class="habit-form-pair">
-          <div class="habit-form-group">
-            <label class="habit-form-label" for="habit-points">Points per check-in</label>
-            <input v-model.number="points" id="habit-points" type="number" min="1" max="100" step="1"
-              inputmode="numeric" class="habit-form-input habit-form-input--points mono-num"
-              :aria-invalid="invalidField === 'points'"
-              :aria-describedby="invalidField === 'points' ? 'habit-form-error' : undefined" />
-          </div>
-
-          <div class="habit-form-group">
-            <label class="habit-form-label" for="habit-category">Category</label>
-            <select id="habit-category" v-model="category" class="habit-form-input"
-              @change="!habit && (points = categoryOptions.find(option => option.id === category)?.defaultPoints || 1)">
-              <option v-if="!categoryOptions.some(option => option.id === category)" :value="category">{{ category }}</option>
-              <option v-for="option in categoryOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
-            </select>
+        <div class="habit-form-group">
+          <span id="habit-category-label" class="habit-form-label">Category</span>
+          <div id="habit-category" class="habit-cat-chips" role="group" aria-labelledby="habit-category-label">
+            <button
+              v-if="!categoryOptions.some(option => option.id === category)"
+              type="button"
+              class="habit-cat-chip is-selected"
+              :style="{ '--chip-cat': getCategoryMeta(category).accentVar, '--chip-ink': getCategoryMeta(category).inkVar }"
+              aria-pressed="true"
+              @click="selectCategoryOption(category)"
+            >
+              <span class="habit-cat-chip__dot" aria-hidden="true"></span>
+              <span>{{ getCategoryMeta(category).label }}</span>
+            </button>
+            <button
+              v-for="option in categoryOptions"
+              :key="'hcat-' + option.id"
+              type="button"
+              class="habit-cat-chip"
+              :class="{ 'is-selected': category === option.id }"
+              :style="{ '--chip-cat': getCategoryMeta(option.id).accentVar, '--chip-ink': getCategoryMeta(option.id).inkVar }"
+              :aria-pressed="category === option.id ? 'true' : 'false'"
+              @click="selectCategoryOption(option.id)"
+            >
+              <span class="habit-cat-chip__dot" aria-hidden="true"></span>
+              <span>{{ option.label }}</span>
+            </button>
           </div>
         </div>
 
@@ -582,8 +649,12 @@ function confirmHabitAction() {
   justify-content: space-between;
   gap: 12px;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--hf-border);
-  background: var(--hf-card);
+  border-bottom: 1px solid color-mix(in srgb, var(--hf-cat) 22%, var(--hf-border));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hf-cat) 9%, var(--hf-card)) 0%,
+    var(--hf-card) 68%
+  );
 }
 
 .habit-modal__header-left {
@@ -591,6 +662,39 @@ function confirmHabitAction() {
   align-items: center;
   gap: 12px;
   min-width: 0;
+}
+
+.habit-modal__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.habit-modal__cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hf-cat) 16%, var(--hf-surface));
+  border: 1px solid color-mix(in srgb, var(--hf-cat) 34%, var(--hf-border));
+  color: var(--hf-cat-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.habit-modal__cat-dot,
+.habit-preset-dot,
+.habit-cat-chip__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.habit-modal__cat-dot {
+  background: var(--hf-cat);
 }
 
 .habit-modal__title {
@@ -601,6 +705,7 @@ function confirmHabitAction() {
   letter-spacing: -0.02em;
   line-height: 1.25;
   color: var(--hf-ink);
+  text-wrap: balance;
 }
 
 .habit-modal__close-btn {
@@ -698,11 +803,14 @@ function confirmHabitAction() {
 }
 
 .habit-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-height: 44px;
   padding: 0 12px;
-  border: 1px solid var(--hf-border);
+  border: 1px solid color-mix(in srgb, var(--preset-cat, var(--hf-border)) 28%, var(--hf-border));
   border-radius: 10px;
-  background: var(--hf-card);
+  background: color-mix(in srgb, var(--preset-cat, var(--hf-card)) 8%, var(--hf-card));
   color: var(--hf-ink);
   font: inherit;
   font-size: 0.84rem;
@@ -711,9 +819,13 @@ function confirmHabitAction() {
   transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
 }
 
+.habit-preset-dot {
+  background: var(--preset-cat, var(--accent));
+}
+
 .habit-preset-chip:hover:not(:disabled) {
-  background: var(--accent);
-  border-color: var(--hf-border-strong);
+  background: color-mix(in srgb, var(--preset-cat, var(--accent)) 18%, var(--hf-card));
+  border-color: var(--preset-cat, var(--hf-border-strong));
 }
 
 .habit-preset-chip:active:not(:disabled) {
@@ -729,7 +841,7 @@ function confirmHabitAction() {
 
 .habit-form-pair {
   display: grid;
-  grid-template-columns: minmax(120px, 0.7fr) minmax(0, 1.3fr);
+  grid-template-columns: minmax(0, 1.55fr) minmax(136px, 0.55fr);
   gap: 12px;
 }
 
@@ -756,9 +868,71 @@ function confirmHabitAction() {
 }
 
 .habit-timing-duration {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hf-phase) 16%, var(--hf-card));
+  border: 1px solid color-mix(in srgb, var(--hf-phase) 30%, var(--hf-border));
+  color: var(--hf-phase-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.habit-points-badge {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--reward-warm) 18%, var(--hf-card));
+  border: 1px solid color-mix(in srgb, var(--reward-warm) 36%, var(--hf-border));
+  color: var(--reward-warm-ink);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.habit-form-input--cat {
+  border-color: color-mix(in srgb, var(--hf-cat) 34%, var(--hf-border));
+}
+
+.habit-cat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.habit-cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--chip-cat) 24%, var(--hf-border));
+  background: color-mix(in srgb, var(--chip-cat) 7%, var(--hf-card));
   color: var(--hf-muted);
+  font: inherit;
   font-size: 0.8rem;
   font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s var(--spring-smooth);
+}
+
+.habit-cat-chip__dot {
+  background: var(--chip-cat);
+}
+
+.habit-cat-chip:hover:not(:disabled) {
+  border-color: var(--chip-cat);
+  background: color-mix(in srgb, var(--chip-cat) 14%, var(--hf-card));
+  color: var(--chip-ink);
+}
+
+.habit-cat-chip.is-selected {
+  border-color: var(--chip-cat);
+  background: color-mix(in srgb, var(--chip-cat) 18%, var(--hf-surface));
+  color: var(--chip-ink);
+  font-weight: 700;
+}
+
+.habit-cat-chip:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .habit-form-input {
@@ -840,6 +1014,10 @@ function confirmHabitAction() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  padding: 12px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--hf-phase) 9%, var(--hf-card));
+  border: 1px solid color-mix(in srgb, var(--hf-phase) 26%, var(--hf-border));
 }
 
 .time-field-box {
@@ -1119,9 +1297,11 @@ function confirmHabitAction() {
   .schedule-pill,
   .custom-day-btn,
   .habit-form-options__chevron,
+  .habit-cat-chip,
   .btn-habit-delete {
     animation: none;
     transition: none;
+    transform: none;
   }
 }
 </style>

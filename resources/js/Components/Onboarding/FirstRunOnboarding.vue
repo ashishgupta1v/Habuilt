@@ -4,22 +4,18 @@ import {
   Sparkles,
   Check,
   User,
-  Target,
   Sun,
   Moon,
-  Clock,
-  Shield,
   Activity,
   Briefcase,
   Heart,
   Crown,
   Zap,
-  Sliders,
-  CheckCircle2,
   Compass,
-  Flame
+  Flame,
 } from 'lucide-vue-next';
 import { PROTOCOL_ARCHETYPES } from '@/Composables/useDynamicProtocols';
+import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 
 const props = defineProps({
   initialName: { type: String, default: '' },
@@ -42,35 +38,37 @@ watch(currentStep, async () => {
 const displayName = ref(props.initialName || (props.userEmail ? props.userEmail.split('@')[0] : 'Guest'));
 const selectedGoal = ref('cognitive');
 
+const STEP_LABELS = ['Focus', 'Starting list', 'Daily hours'];
+
 const goals = [
   {
     id: 'cognitive',
     title: 'Work',
     subtitle: 'Focus blocks and an evening stop',
     icon: Zap,
-    color: 'from-amber-500/20 to-yellow-500/10 border-amber-500/30 text-amber-400'
+    tone: 'work',
   },
   {
     id: 'vitality',
     title: 'Movement',
     subtitle: 'A walk, mobility, and rest',
     icon: Activity,
-    color: 'from-emerald-500/20 to-teal-500/10 border-emerald-500/30 text-emerald-400'
+    tone: 'fitness',
   },
   {
     id: 'harmony',
     title: 'Family',
     subtitle: 'Shared time and a quieter evening',
     icon: Heart,
-    color: 'from-rose-500/20 to-pink-500/10 border-rose-500/30 text-rose-400'
+    tone: 'family',
   },
   {
     id: 'discipline',
     title: 'The whole list',
     subtitle: 'Movement, family, and work on one list',
     icon: Crown,
-    color: 'from-[#D9F27A]/35 to-[#F7F8F2] border-[#E4E6DC] text-[#0C110D]'
-  }
+    tone: 'nutrition',
+  },
 ];
 
 // Step 2: Routine Archetype Selection
@@ -80,40 +78,45 @@ const commercialArchetypes = [
   {
     id: 'archetype-founder',
     key: 'founder',
+    badge: 'Focus',
     name: 'Focused work',
     icon: Briefcase,
-    colorClass: 'text-amber-400 border-amber-500/40 bg-amber-500/10',
-    description: 'Make time for focused work, movement, and a clear end to the day.'
+    tone: 'work',
+    description: 'Make time for focused work, movement, and a clear end to the day.',
   },
   {
     id: 'archetype-longevity',
     key: 'longevity',
+    badge: 'Well-being',
     name: 'Daily well-being',
     icon: Activity,
-    colorClass: 'text-emerald-400 border-emerald-500/40 bg-emerald-500/10',
-    description: 'Start with habits for daylight, movement, and quiet breaks.'
+    tone: 'fitness',
+    description: 'Start with habits for daylight, movement, and quiet breaks.',
   },
   {
     id: 'archetype-athlete',
     key: 'athlete',
+    badge: 'Training',
     name: 'Training and recovery',
     icon: Flame,
-    colorClass: 'text-orange-400 border-orange-500/40 bg-orange-500/10',
-    description: 'Plan time for training, meals, and rest.'
+    tone: 'nutrition',
+    description: 'Plan time for training, meals, and rest.',
   },
   {
     id: 'archetype-postpartum',
     key: 'postpartum',
+    badge: 'Family',
     name: 'Family time',
     icon: Heart,
-    colorClass: 'text-pink-400 border-pink-500/40 bg-pink-500/10',
-    description: 'A starter routine for early parenting and family time.'
-  }
+    tone: 'family',
+    description: 'A starter routine for early parenting and family time.',
+  },
 ];
 
 const archetypeOptions = computed(() => commercialArchetypes);
-const chosenArchetype = computed(() => archetypeOptions.value.find(option => option.id === selectedArchetypeId.value));
+const chosenArchetype = computed(() => archetypeOptions.value.find(option => option.id === selectedArchetypeId.value) || commercialArchetypes[0]);
 const startingHabits = computed(() => PROTOCOL_ARCHETYPES[chosenArchetype.value.key].habits);
+const getHabitCategory = (categoryId) => resolveCategoryAppearance(categoryId);
 
 // Step 3: Circadian Rhythm Tuning
 const wakeTime = ref('05:30');
@@ -121,9 +124,9 @@ const workStart = ref('08:30');
 const workEnd = ref('18:00');
 const sleepTime = ref('22:30');
 
-const morningWindow = computed(() => `${wakeTime.value} – ${workStart.value}`);
-const workWindow = computed(() => `${workStart.value} – ${workEnd.value}`);
-const eveningWindow = computed(() => `${workEnd.value} – ${sleepTime.value}`);
+const morningWindow = computed(() => `${wakeTime.value} to ${workStart.value}`);
+const workWindow = computed(() => `${workStart.value} to ${workEnd.value}`);
+const eveningWindow = computed(() => `${workEnd.value} to ${sleepTime.value}`);
 
 // Navigation
 const handleNext = () => {
@@ -186,12 +189,23 @@ const handleSkip = () => {
           </button>
         </div>
 
-        <div class="onb-progress" aria-hidden="true">
-          <span
+        <div class="onb-progress" role="group" aria-label="Setup steps">
+          <button
             v-for="s in [1, 2, 3]"
             :key="s"
-            :class="{ 'is-on': s <= currentStep }"
-          ></span>
+            type="button"
+            class="onb-progress__step"
+            :class="{
+              'is-done': s < currentStep,
+              'is-on': s === currentStep,
+            }"
+            :disabled="saving || s > currentStep"
+            :aria-current="s === currentStep ? 'step' : undefined"
+            @click="currentStep = s"
+          >
+            <span class="onb-progress__num mono-num">{{ s }}</span>
+            <span class="onb-progress__label">{{ STEP_LABELS[s - 1] }}</span>
+          </button>
         </div>
       </div>
 
@@ -226,7 +240,10 @@ const handleSkip = () => {
                 :key="g.id"
                 type="button"
                 class="onb-card"
-                :class="{ 'is-selected': selectedGoal === g.id }"
+                :class="[
+                  `onb-tone--${g.tone}`,
+                  { 'is-selected': selectedGoal === g.id },
+                ]"
                 :aria-pressed="selectedGoal === g.id ? 'true' : 'false'"
                 @click="selectedGoal = g.id"
               >
@@ -261,7 +278,10 @@ const handleSkip = () => {
               :disabled="saving"
               :id="`onboarding-archetype-${arch.key}`"
               class="onb-arch onboarding-archetype-card"
-              :class="{ 'is-selected': selectedArchetypeId === arch.id }"
+              :class="[
+                `onb-tone--${arch.tone}`,
+                { 'is-selected': selectedArchetypeId === arch.id },
+              ]"
               :aria-pressed="selectedArchetypeId === arch.id ? 'true' : 'false'"
               @click="selectedArchetypeId = arch.id"
             >
@@ -271,6 +291,7 @@ const handleSkip = () => {
               <span class="onb-card__copy">
                 <span class="onb-arch__head">
                   <span class="onb-card__title">{{ arch.name }}</span>
+                  <span class="onb-badge">{{ arch.badge }}</span>
                 </span>
                 <span class="onb-card__sub">{{ arch.description }}</span>
               </span>
@@ -282,7 +303,11 @@ const handleSkip = () => {
           <details class="onb-starter-preview">
             <summary>Preview starter habits · {{ startingHabits.length }}</summary>
             <ul>
-              <li v-for="habit in startingHabits" :key="habit.id">{{ habit.name }}</li>
+              <li v-for="habit in startingHabits" :key="habit.id" :style="{ '--onb-cat': getHabitCategory(habit.category).accentVar, '--onb-cat-ink': getHabitCategory(habit.category).inkVar }">
+                <span class="onb-starter-dot" aria-hidden="true"></span>
+                <span class="onb-starter-name">{{ habit.name }}</span>
+                <span class="onb-starter-cat">{{ getHabitCategory(habit.category).label }}</span>
+              </li>
             </ul>
           </details>
           <button type="button" class="onb-back" :disabled="saving" @click="handleFinish(true)">Start with one habit</button>
@@ -297,9 +322,10 @@ const handleSkip = () => {
           </div>
 
           <div class="onb-grid">
-            <div class="onb-time">
+            <div class="onb-time onb-time--morning">
               <div class="onb-time__label">
-                <Sun aria-hidden="true" /> Morning
+                <span class="onb-time__icon" aria-hidden="true"><Sun /></span>
+                <span>Morning</span>
               </div>
               <label for="onboarding-wake-time">Wake time</label>
               <input
@@ -314,9 +340,10 @@ const handleSkip = () => {
               </p>
             </div>
 
-            <div class="onb-time">
+            <div class="onb-time onb-time--evening">
               <div class="onb-time__label">
-                <Moon aria-hidden="true" /> Evening
+                <span class="onb-time__icon" aria-hidden="true"><Moon /></span>
+                <span>Evening</span>
               </div>
               <label for="onboarding-sleep-time">Bedtime</label>
               <input
@@ -332,15 +359,19 @@ const handleSkip = () => {
             </div>
           </div>
 
-          <div class="onb-launch">
+          <div class="onb-launch" :class="`onb-tone--${chosenArchetype.tone}`">
             <span class="onb-card__icon" aria-hidden="true">
               <Compass />
             </span>
             <span class="onb-card__copy">
-              <span class="onb-card__title">
-                {{ displayName }}’s list · {{ chosenArchetype.name }}
+              <span class="onb-launch__head">
+                <span class="onb-card__title">{{ displayName.trim() || 'Guest' }}’s list</span>
+                <span class="onb-badge">{{ chosenArchetype.name }}</span>
               </span>
-              <span class="onb-card__sub">{{ startingHabits.length }} starter habits</span>
+              <span class="onb-launch__chips">
+                <span class="onb-launch__chip">{{ startingHabits.length }} starter habits</span>
+                <span class="onb-launch__chip mono-num">{{ workWindow }} midday</span>
+              </span>
             </span>
           </div>
         </div>
@@ -376,11 +407,13 @@ const handleSkip = () => {
 </template>
 
 <style scoped>
-/* Hallmark · checked: 2026-11-13 · genre: modern-minimal (inferred)
- * floor: 0 FAIL · fixed: 48, 54, 67, 63 · structural: printed, not rebuilt
- * waive: 24b spacing stays, the polish keeps the layout
- * built: the project · redesign: polish · v2.0.0 */
+/* Multi-accent onboarding flow calibrated on Calm Ivory surface tokens */
 .onb {
+  --onb-surface: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
+  --onb-tone: var(--cat-work);
+  --onb-tone-ink: var(--cat-work-ink);
+  --onb-phase: var(--phase-morning);
+  --onb-phase-ink: var(--phase-morning-ink);
   position: fixed;
   inset: 0;
   z-index: 80;
@@ -395,6 +428,26 @@ const handleSkip = () => {
   font-family: var(--font-base);
 }
 
+.onb-tone--work {
+  --onb-tone: var(--cat-work);
+  --onb-tone-ink: var(--cat-work-ink);
+}
+
+.onb-tone--fitness {
+  --onb-tone: var(--cat-fitness);
+  --onb-tone-ink: var(--cat-fitness-ink);
+}
+
+.onb-tone--family {
+  --onb-tone: var(--cat-family);
+  --onb-tone-ink: var(--cat-family-ink);
+}
+
+.onb-tone--nutrition {
+  --onb-tone: var(--cat-nutrition);
+  --onb-tone-ink: var(--cat-nutrition-ink);
+}
+
 .onb-modal {
   display: flex;
   flex-direction: column;
@@ -403,28 +456,90 @@ const handleSkip = () => {
   margin: auto;
   overflow: hidden;
   box-sizing: border-box;
-  background: var(--surface-card);
+  background: var(--onb-surface);
   color: var(--text-primary);
-  border: 1px solid var(--surface-border);
+  border: 1.5px solid color-mix(in srgb, var(--text-primary) 16%, var(--surface-border));
   border-radius: 24px;
 }
 
 .onb-top,
-.onb-body,
+.onb-body {
+  min-height: 44px;
+}
+
+.onb-starter-preview {
+  border: 1px solid var(--surface-border);
+  border-radius: 16px;
+  background: var(--page-bg);
+  padding: 0 16px;
+}
+
 .onb-starter-preview summary {
   min-height: 44px;
-  align-content: center;
+  display: flex;
+  align-items: center;
+  font-weight: 650;
+  font-size: 14px;
+  color: var(--text-primary);
   cursor: pointer;
 }
 
+.onb-starter-preview ul {
+  margin: 0;
+  padding: 0 0 12px;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
 .onb-starter-preview li {
-  margin-block: .4rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--onb-surface);
+  border: 1px solid color-mix(in srgb, var(--onb-cat, var(--cat-work)) 22%, var(--surface-border));
+  font-size: 13px;
   overflow-wrap: anywhere;
+}
+
+.onb-starter-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--onb-cat, var(--cat-work));
+  flex: 0 0 auto;
+}
+
+.onb-starter-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.onb-starter-cat {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--onb-cat, var(--cat-work)) 14%, var(--onb-surface));
+  color: var(--onb-cat-ink, var(--cat-work-ink));
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .onb-save-error {
   flex-basis: 100%;
   margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--danger-light);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  color: color-mix(in srgb, var(--danger) 85%, var(--text-primary));
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .onb-footer {
@@ -434,8 +549,9 @@ const handleSkip = () => {
 
 .onb-top {
   flex: 0 0 auto;
-  padding: 18px 20px 14px;
+  padding: 16px 20px;
   border-bottom: 1px solid var(--surface-border);
+  background: var(--onb-surface);
 }
 
 .onb-top__row,
@@ -470,7 +586,7 @@ const handleSkip = () => {
 }
 
 .onb-brand {
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
 }
 
@@ -483,8 +599,17 @@ const handleSkip = () => {
   width: 36px;
   height: 36px;
   border-radius: 12px;
-  background: var(--accent);
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--cat-fitness) 22%, var(--accent)));
+  border: 1px solid color-mix(in srgb, var(--text-primary) 16%, transparent);
   color: var(--text-primary);
+}
+
+.onb-card .onb-card__icon,
+.onb-arch .onb-card__icon,
+.onb-launch .onb-card__icon {
+  background: color-mix(in srgb, var(--onb-tone) 16%, var(--onb-surface));
+  border-color: color-mix(in srgb, var(--onb-tone) 34%, transparent);
+  color: var(--onb-tone-ink);
 }
 
 .onb-step__count {
@@ -520,7 +645,7 @@ const handleSkip = () => {
 .onb p,
 .onb-card__sub,
 .onb-arch__tag {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   color: var(--text-secondary);
   font-size: 14px;
   line-height: 1.45;
@@ -550,39 +675,96 @@ const handleSkip = () => {
   min-height: 44px;
   min-width: 44px;
   justify-content: center;
-  padding: 10px 14px;
+  padding: 12px 16px;
   border: 1px solid var(--surface-border);
   border-radius: 999px;
-  background: var(--surface-card);
+  background: var(--onb-surface);
   color: var(--text-primary);
+  font-weight: 600;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.14s var(--spring-smooth);
+}
+
+.onb-skip:hover:not(:disabled),
+.onb-back:hover:not(:disabled) {
+  background: var(--page-bg);
+  border-color: var(--text-primary);
 }
 
 .onb-progress {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 12px;
 }
 
-.onb-progress span {
-  flex: 1 1 0;
-  height: 4px;
-  border-radius: 4px;
-  background: var(--surface-border);
+.onb-progress__step {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--surface-border);
+  background: var(--page-bg);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s var(--spring-smooth);
 }
 
-.onb-progress span.is-on {
+.onb-progress__step:disabled {
+  background: var(--page-bg);
+  border-color: var(--surface-border);
+  color: var(--text-secondary);
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.onb-progress__step.is-done {
+  background: color-mix(in srgb, var(--semantic-success) 12%, var(--onb-surface));
+  border-color: color-mix(in srgb, var(--semantic-success) 32%, var(--surface-border));
+  color: var(--semantic-success);
+}
+
+.onb-progress__step.is-on {
   background: var(--accent);
+  border-color: color-mix(in srgb, var(--text-primary) 26%, var(--accent));
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.onb-progress__num {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--onb-surface) 84%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 750;
+  flex: 0 0 auto;
+}
+
+.onb-progress__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .onb-body {
   flex: 1 1 auto;
   overflow: auto;
-  padding: 18px 20px 22px;
+  padding: 20px;
 }
 
 .onb-step {
   display: grid;
-  gap: 18px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -618,19 +800,20 @@ const handleSkip = () => {
 
 .onb input {
   width: 100%;
+  min-height: 44px;
   box-sizing: border-box;
   margin: 0;
-  padding: 12px 14px;
+  padding: 12px 16px;
   border: 1px solid var(--surface-border);
   border-radius: 12px;
-  background: var(--surface-card);
+  background: var(--onb-surface);
   color: var(--text-primary);
   font: inherit;
   font-size: 16px;
 }
 
 .onb-field__control input {
-  padding-left: 38px;
+  padding-left: 40px;
 }
 
 .onb-grid,
@@ -649,19 +832,69 @@ const handleSkip = () => {
   width: 100%;
   max-width: 100%;
   min-width: 0;
+  min-height: 44px;
   height: 100%;
-  padding: 14px;
-  border: 1px solid var(--surface-border);
+  padding: 16px;
+  border: 1.5px solid color-mix(in srgb, var(--onb-tone) 24%, var(--surface-border));
   border-radius: 16px;
-  background: var(--surface-card);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--onb-tone) 8%, var(--onb-surface)) 0%,
+    var(--onb-surface) 60%
+  );
   color: var(--text-primary);
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s var(--spring-smooth);
+}
+
+.onb-card:hover:not(:disabled),
+.onb-arch:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--onb-tone) 66%, var(--text-primary));
+  transform: translateY(-1px);
 }
 
 .onb-card.is-selected,
-.onb-arch.is-selected,
-.onb-launch {
-  background: var(--accent);
+.onb-arch.is-selected {
+  background: color-mix(in srgb, var(--onb-tone) 12%, color-mix(in srgb, var(--accent) 44%, var(--onb-surface)));
   border-color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--text-primary);
+}
+
+.onb-launch {
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--onb-tone) 32%, var(--surface-border));
+  border-radius: 16px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 42%, var(--onb-surface)) 0%,
+    color-mix(in srgb, var(--onb-tone) 14%, var(--onb-surface)) 100%
+  );
+}
+
+.onb-launch__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.onb-launch__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.onb-launch__chip {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--onb-surface) 84%, transparent);
+  border: 1px solid color-mix(in srgb, var(--onb-tone) 24%, var(--surface-border));
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 650;
 }
 
 .onb-card__copy {
@@ -707,19 +940,19 @@ const handleSkip = () => {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  margin-top: 1px;
-  border: 1px solid var(--surface-border);
+  width: 24px;
+  height: 24px;
+  margin-top: 0;
+  border: 1.5px solid var(--surface-line);
   border-radius: 999px;
-  background: var(--surface-card);
+  background: var(--onb-surface);
   color: transparent;
 }
 
 .onb-card.is-selected .onb-card__check,
 .onb-card__check.is-on {
   border-color: var(--text-primary);
-  background: var(--surface-card);
+  background: var(--accent);
   color: var(--text-primary);
 }
 
@@ -730,10 +963,11 @@ const handleSkip = () => {
 
 .onb-badge {
   flex: 0 0 auto;
-  padding: 3px 8px;
+  padding: 4px 8px;
   border-radius: 999px;
-  background: var(--page-bg);
-  color: var(--text-primary);
+  background: color-mix(in srgb, var(--onb-tone) 14%, var(--onb-surface));
+  border: 1px solid color-mix(in srgb, var(--onb-tone) 28%, var(--surface-border));
+  color: var(--onb-tone-ink);
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
@@ -743,56 +977,90 @@ const handleSkip = () => {
   display: grid;
   gap: 8px;
   min-width: 0;
-  padding: 14px;
-  border: 1px solid var(--surface-border);
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--onb-phase) 30%, var(--surface-border));
   border-radius: 16px;
-  background: var(--surface-card);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--onb-phase) 9%, var(--onb-surface)) 0%,
+    var(--onb-surface) 60%
+  );
+}
+
+.onb-time--morning {
+  --onb-phase: var(--phase-morning);
+  --onb-phase-ink: var(--phase-morning-ink);
+}
+
+.onb-time--evening {
+  --onb-phase: var(--phase-evening);
+  --onb-phase-ink: var(--phase-evening-ink);
 }
 
 .onb-time__label {
   justify-content: flex-start;
   gap: 8px;
-  color: var(--text-primary);
+  color: var(--onb-phase-ink);
   font-size: 13px;
   font-weight: 700;
+}
+
+.onb-time__icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--onb-phase) 18%, var(--onb-surface));
+  color: var(--onb-phase-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .onb-time__window {
   margin: 0;
   gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--onb-phase) 12%, var(--page-bg));
+  border: 1px solid color-mix(in srgb, var(--onb-phase) 24%, var(--surface-border));
+}
+
+.onb-time__window span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--onb-phase-ink);
 }
 
 .onb-time__window strong {
+  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
-}
-
-.onb-launch {
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px;
-  border-radius: 16px;
 }
 
 .onb-footer {
   flex: 0 0 auto;
   flex-wrap: wrap;
-  padding: 14px 20px;
+  padding: 16px 20px;
   border-top: 1px solid var(--surface-border);
-  background: var(--surface-card);
+  background: var(--onb-surface);
 }
 
 .onb-next {
-  gap: 6px;
+  gap: 8px;
   margin-left: auto;
   min-height: 44px;
   min-width: 44px;
   justify-content: center;
-  padding: 11px 18px;
-  border: 0;
+  padding: 12px 20px;
+  border: 1.5px solid color-mix(in srgb, var(--text-primary) 24%, var(--accent));
   border-radius: 999px;
   background: var(--accent);
   color: var(--text-primary);
   font-weight: 700;
+  transition: background-color 0.15s ease, transform 0.14s var(--spring-smooth);
+}
+
+.onb-next:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
 }
 
 .onb-back {
@@ -804,16 +1072,26 @@ const handleSkip = () => {
   text-wrap: balance;
 }
 .onb button:focus-visible,
-.onb input:focus-visible {
-  outline: 2px solid var(--text-primary);
-  outline-offset: 3px;
+.onb input:focus-visible,
+.onb summary:focus-visible {
+  outline: 2px solid var(--semantic-success);
+  outline-offset: 2px;
 }
-.onb button:active {
+.onb button:active:not(:disabled) {
   transform: scale(0.98);
 }
 .onb button:disabled {
-  opacity: 0.45;
+  background: var(--surface-wash);
+  border-color: var(--surface-border);
+  color: var(--text-secondary);
+  opacity: 0.55;
   cursor: not-allowed;
+}
+
+@media (max-width: 639px) {
+  .onb-progress__label {
+    display: none;
+  }
 }
 
 @media (min-width: 768px) {
@@ -833,7 +1111,11 @@ const handleSkip = () => {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .onb button:active {
+  .onb button,
+  .onb-card,
+  .onb-arch,
+  .onb-progress__step {
+    transition: none;
     transform: none;
   }
 }
