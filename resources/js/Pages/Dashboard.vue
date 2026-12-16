@@ -4181,6 +4181,7 @@ onBeforeUnmount(() => {
             v-for="tab in primaryTabs"
             :key="tab.id"
             type="button"
+            :data-tab="tab.id"
             :aria-current="shellTab === tab.id ? 'page' : undefined"
             @click="shellTab = tab.id"
           >
@@ -4224,6 +4225,8 @@ onBeforeUnmount(() => {
         :points="todayPoints"
         :thresholds="tierThresholds"
         :habit-start="(habit) => getScheduleForHabit(habit)?.start || ''"
+        :category-for="getHabitCategory"
+        :category-meta-for="getTaxonomyCategoryMeta"
         @toggle="toggleTodayHabit"
         @add="openAddHabitModal('morning')"
         @schedule="shellTab = 'habits'"
@@ -4394,6 +4397,7 @@ onBeforeUnmount(() => {
             :get-tier-descriptions="getTierDescriptions"
             :tier-color-class="tierColorClass"
             :get-habit-category="getHabitCategory"
+            :get-category-meta="getTaxonomyCategoryMeta"
             :tier-detail-habit-id="tierDetailHabitId"
             :habit-notes-open="habitNotesOpen"
             :get-habit-note="getHabitNote"
@@ -4929,12 +4933,29 @@ onBeforeUnmount(() => {
   font-weight: 650;
   white-space: nowrap;
 }
-.calm-tab-icon { display: inline-grid; place-items: center; }
-.calm-tabs button[aria-current='page'] {
-  background: #D9F27A;
-  color: #0C110D;
+.calm-tab-icon {
+  display: inline-grid;
+  place-items: center;
+  color: var(--tab-accent, var(--text-primary));
+  transition: transform 0.16s var(--spring-smooth), background-color 0.16s ease, color 0.16s ease;
 }
-.calm-tabs button:not([aria-current]):hover { background: #eff2e7; }
+.calm-tabs button[data-tab='today'] { --tab-accent: var(--tab-today, #10b981); }
+.calm-tabs button[data-tab='habits'] { --tab-accent: var(--tab-habits, #0284c7); }
+.calm-tabs button[data-tab='rewards'] { --tab-accent: var(--tab-rewards, #f59e0b); }
+.calm-tabs button[data-tab='review'] { --tab-accent: var(--tab-review, #7c3aed); }
+.calm-tabs button[aria-current='page'] {
+  background: color-mix(in srgb, var(--accent, #D9F27A) 76%, var(--tab-accent, #D9F27A));
+  color: var(--text-primary, #0C110D);
+}
+.calm-tabs button[aria-current='page'] .calm-tab-icon {
+  color: var(--text-primary, #0C110D);
+}
+.calm-tabs button:not([aria-current]):hover {
+  background: color-mix(in srgb, var(--tab-accent, #D9F27A) 11%, var(--page-bg, #F7F8F2));
+}
+.calm-tabs button:not([aria-current]):hover .calm-tab-icon {
+  transform: translateY(-1px) scale(1.06);
+}
 .dashboard-flow > .calm-page {
   width: min(100%, 62rem);
   margin: clamp(1.5rem, 4vw, 3.5rem) auto 0;
@@ -5206,8 +5227,11 @@ onBeforeUnmount(() => {
     text-align: center;
   }
   .calm-tabs button[aria-current='page'] { background: transparent; }
-  .calm-tab-icon { width: 48px; min-height: 27px; border-radius: 99px; }
-  .calm-tabs button[aria-current='page'] .calm-tab-icon { background: #D9F27A; }
+  .calm-tab-icon { width: 48px; min-height: 28px; border-radius: 99px; }
+  .calm-tabs button[aria-current='page'] .calm-tab-icon {
+    background: color-mix(in srgb, var(--accent, #D9F27A) 72%, var(--tab-accent, #D9F27A));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tab-accent, #0C110D) 22%, transparent);
+  }
   .calm-page__head :deep(.btn) {
     margin: 0;
     min-height: 44px;

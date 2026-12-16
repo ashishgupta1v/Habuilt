@@ -98,6 +98,47 @@
   --brand-violet-subtle: rgba(124, 58, 237, 0.1);
   --brand-sky: #0284c7;
   --brand-sky-subtle: rgba(2, 132, 199, 0.1);
+
+  /* Warm Multi-Accent Calm Palette: Category, Phase, Tier & Navigation Tokens */
+  --surface-line: #dce1d3;
+  --surface-wash: #eef1e6;
+
+  --cat-fitness: #10b981;
+  --cat-fitness-ink: #065f46;
+  --cat-nutrition: #f59e0b;
+  --cat-nutrition-ink: #92400e;
+  --cat-work: #3b82f6;
+  --cat-work-ink: #1e40af;
+  --cat-family: #ec4899;
+  --cat-family-ink: #9d174d;
+  --cat-rest: #8b5cf6;
+  --cat-rest-ink: #5b21b6;
+  --cat-ops: #0284c7;
+  --cat-ops-ink: #075985;
+
+  --phase-morning: #f59e0b;
+  --phase-morning-ink: #92400e;
+  --phase-midday: #0284c7;
+  --phase-midday-ink: #075985;
+  --phase-evening: #7c3aed;
+  --phase-evening-ink: #5b21b6;
+  --phase-anytime: #10b981;
+  --phase-anytime-ink: #065f46;
+
+  --tier-light: #f59e0b;
+  --tier-light-ink: #92400e;
+  --tier-solid: #0284c7;
+  --tier-solid-ink: #075985;
+  --tier-full: #10b981;
+  --tier-full-ink: #065f46;
+
+  --tab-today: #10b981;
+  --tab-habits: #0284c7;
+  --tab-rewards: #f59e0b;
+  --tab-review: #7c3aed;
+
+  --reward-warm: #f59e0b;
+  --reward-warm-ink: #92400e;
   
   --danger: #ef4444;
   --danger-light: #fef2f2;

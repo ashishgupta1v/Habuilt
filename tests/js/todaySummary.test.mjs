@@ -163,3 +163,15 @@ test('Today summarizes earned points and Light/Solid/Full goal progress cleanly'
     tone: 'full',
   });
 });
+
+test('Today computes Light, Solid, and Full segmented tier steps cleanly', () => {
+  assert.deepEqual(today.buildTodayTierSteps({ points: 0, thresholds: null }), []);
+  assert.deepEqual(
+    today.buildTodayTierSteps({ points: 9, thresholds: { floor: 4, half: 8, full: 15 } }),
+    [
+      { id: 'light', label: 'Light', target: 4, reached: true },
+      { id: 'solid', label: 'Solid', target: 8, reached: true },
+      { id: 'full', label: 'Full', target: 15, reached: false },
+    ],
+  );
+});

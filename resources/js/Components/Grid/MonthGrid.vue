@@ -32,6 +32,14 @@ function dayLabel(day) {
   return label + (day.total ? ', ' + day.completed + ' of ' + day.total + ' kept' : ', no habits scheduled');
 }
 
+function dayTone(day) {
+  if (day.isFuture || !day.total || !day.completed) return 'none';
+  const ratio = day.completed / day.total;
+  if (ratio >= 0.8) return 'high';
+  if (ratio >= 0.4) return 'mid';
+  return 'low';
+}
+
 function moveDayFocus(event, day) {
   const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
   if (!offset) return;
@@ -52,6 +60,15 @@ function moveDayFocus(event, day) {
       </button>
     </div>
 
+    <div class="habit-calendar__legend" aria-hidden="true">
+      <span>Less</span>
+      <span class="habit-calendar__swatch habit-calendar__swatch--none"></span>
+      <span class="habit-calendar__swatch habit-calendar__swatch--low"></span>
+      <span class="habit-calendar__swatch habit-calendar__swatch--mid"></span>
+      <span class="habit-calendar__swatch habit-calendar__swatch--high"></span>
+      <span>More</span>
+    </div>
+
     <div class="habit-calendar__days">
       <span v-for="weekday in daysOfWeek" :key="weekday" class="habit-calendar__weekday" aria-hidden="true">{{ weekday }}</span>
       <span v-for="blank in leadingDays" :key="'blank-' + blank" aria-hidden="true"></span>
@@ -60,7 +77,10 @@ function moveDayFocus(event, day) {
         :key="day.day"
         type="button"
         class="habit-calendar__day"
-        :class="{ 'has-check-ins': day.completed > 0 && !day.isFuture }"
+        :class="[
+          `habit-calendar__day--${dayTone(day)}`,
+          { 'has-check-ins': day.completed > 0 && !day.isFuture }
+        ]"
         :data-day="day.day"
         :tabindex="day.day === tabDay ? 0 : -1"
         :disabled="day.isFuture"
@@ -79,32 +99,171 @@ function moveDayFocus(event, day) {
 </template>
 
 <style scoped>
-.habit-calendar { width: min(100%, 52rem); margin-inline: auto; color: #0c110d; }
-.habit-calendar__header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-bottom: 12px; text-align: center; }
-.habit-calendar__header h2 { margin: 0; font-size: clamp(1.125rem, 4vw, 1.5rem); overflow-wrap: anywhere; }
-.habit-calendar__header .btn { min-width: 44px; min-height: 44px; margin: 0; padding: 0; }
-.habit-calendar__days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: clamp(3px, 1vw, 8px); }
-.habit-calendar__weekday { text-align: center; color: #50594b; font-size: .75rem; }
+.habit-calendar {
+  width: min(100%, 52rem);
+  margin-inline: auto;
+  color: var(--text-primary);
+}
+
+.habit-calendar__header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  text-align: center;
+}
+
+.habit-calendar__header h2 {
+  margin: 0;
+  font-size: clamp(1.125rem, 4vw, 1.5rem);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.habit-calendar__header .btn {
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+}
+
+.habit-calendar__legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.habit-calendar__swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  border: 1px solid var(--surface-line);
+}
+
+.habit-calendar__swatch--none {
+  background: var(--surface-card);
+}
+
+.habit-calendar__swatch--low {
+  background: color-mix(in srgb, var(--phase-morning) 26%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--phase-morning) 45%, var(--surface-line));
+}
+
+.habit-calendar__swatch--mid {
+  background: color-mix(in srgb, var(--tier-solid) 24%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-solid) 42%, var(--surface-line));
+}
+
+.habit-calendar__swatch--high {
+  background: color-mix(in srgb, var(--tier-full) 28%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-full) 52%, var(--surface-line));
+}
+
+.habit-calendar__days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: clamp(4px, 1vw, 8px);
+}
+
+.habit-calendar__weekday {
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
 .habit-calendar__day {
   display: grid;
   place-content: center;
   gap: 2px;
   min-width: 0;
   min-height: 48px;
-  padding: 3px 0;
-  background: #fff;
-  border: 1px solid #dce1d3;
-  border-radius: 8px;
+  padding: 4px 0;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-line);
+  border-radius: 10px;
+  color: var(--text-primary);
   font-weight: 650;
   line-height: 1.15;
+  cursor: pointer;
+  transition: transform 0.12s var(--spring-smooth), background-color 0.15s ease, border-color 0.15s ease;
 }
-.habit-calendar__day small { color: #465638; font-size: .7rem; font-variant-numeric: tabular-nums; }
-.habit-calendar__day.has-check-ins { background: #eaf1d8; }
-.habit-calendar__day[aria-pressed='true'] { background: #d9f27a; border-color: #73894a; }
-.habit-calendar__day[aria-current='date'] > span { text-decoration: underline; text-underline-offset: 2px; }
-.habit-calendar__day:disabled { background: transparent; opacity: .56; }
-.habit-calendar button:focus-visible { outline: 2px solid #435a1e; outline-offset: -2px; }
+
+.habit-calendar__day:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--text-primary);
+}
+
+.habit-calendar__day:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.habit-calendar__day small {
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.habit-calendar__day--low {
+  background: color-mix(in srgb, var(--phase-morning) 22%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--phase-morning) 42%, var(--surface-line));
+}
+
+.habit-calendar__day--mid {
+  background: color-mix(in srgb, var(--tier-solid) 20%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-solid) 40%, var(--surface-line));
+}
+
+.habit-calendar__day--high {
+  background: color-mix(in srgb, var(--tier-full) 26%, var(--accent));
+  border-color: color-mix(in srgb, var(--tier-full) 48%, var(--surface-line));
+}
+
+.habit-calendar__day[aria-pressed='true'] {
+  background: linear-gradient(
+    145deg,
+    var(--accent),
+    color-mix(in srgb, var(--tier-full) 25%, var(--accent))
+  );
+  border-color: var(--semantic-success);
+  box-shadow: var(--card-elev-1);
+}
+
+.habit-calendar__day[aria-current='date'] {
+  box-shadow: inset 0 0 0 2px var(--cat-work);
+}
+
+.habit-calendar__day[aria-current='date'] > span {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.habit-calendar__day:disabled {
+  background: transparent;
+  opacity: 0.56;
+  cursor: default;
+}
+
+.habit-calendar button:focus-visible {
+  outline: 2px solid var(--semantic-success);
+  outline-offset: -2px;
+}
+
 @media (min-width: 768px) {
-  .habit-calendar__day { min-height: 58px; }
+  .habit-calendar__day {
+    min-height: 58px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .habit-calendar__day {
+    transition: none;
+  }
 }
 </style>

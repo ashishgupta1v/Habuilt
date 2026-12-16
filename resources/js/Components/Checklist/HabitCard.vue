@@ -3,7 +3,6 @@ import { computed, ref } from 'vue';
 import {
   Check,
   Clock,
-  MessageSquare,
   Info,
   FileText,
   Edit2,
@@ -11,6 +10,7 @@ import {
 } from 'lucide-vue-next';
 import CheckInIndicator from './CheckInIndicator.vue';
 import HabitGuidanceCard from './HabitGuidanceCard.vue';
+import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 import { useAudioHapticFeedback } from '../../Composables/useAudioHapticFeedback.js';
 
 const props = defineProps({
@@ -26,6 +26,7 @@ const props = defineProps({
   tierDescriptions: { type: Array, default: () => [] },
   tierColorClass: { type: Function, required: true },
   getHabitCategory: { type: Function, required: true },
+  getCategoryMeta: { type: Function, default: null },
   tierDetailExpanded: { type: Boolean, default: false },
   noteOpen: { type: Boolean, default: false },
   noteValue: { type: String, default: '' },
@@ -171,6 +172,18 @@ const upNextLabel = computed(() => {
   }
   return badge;
 });
+
+const categoryVisual = computed(() => {
+  const catId = props.getHabitCategory(props.habit);
+  const meta = typeof props.getCategoryMeta === 'function' ? props.getCategoryMeta(catId) : null;
+  return resolveCategoryAppearance(catId, meta);
+});
+
+const cardDynamicStyle = computed(() => ({
+  '--row-accent': categoryVisual.value.accentVar,
+  '--row-ink': categoryVisual.value.inkVar,
+  ...(swipeOffset.value !== 0 ? { transform: `translateX(${swipeOffset.value}px)` } : {}),
+}));
 </script>
 
 <template>
@@ -200,9 +213,9 @@ const upNextLabel = computed(() => {
         'mobile-daily__card--up-next': mobileDayIsToday && isUpNext && !isDone,
         'mobile-daily__card--future': mobileDayIsFuture,
         'mobile-daily__card--celebrating': celebratingNow,
-        [`mobile-daily__card--cat-${getHabitCategory(habit)}`]: true
+        [`mobile-daily__card--cat-${categoryVisual.id}`]: true
       }"
-      :style="swipeOffset !== 0 ? { transform: `translateX(${swipeOffset}px)` } : {}"
+      :style="cardDynamicStyle"
       @touchstart.passive="onCardTouchStart"
       @touchmove.passive="onCardTouchMove"
       @touchend="onCardTouchEnd"
@@ -230,10 +243,8 @@ const upNextLabel = computed(() => {
           <span v-if="parsedHabitLabel.time" class="habit-row__time mono-num">{{ parsedHabitLabel.time }}</span>
           <span class="mobile-daily__card-name">{{ parsedHabitLabel.title }}</span>
         </div>
-        <span
-          v-if="(mobileDayIsToday && isUpNext && !isDone) || (habit.scheduleLabel && scheduleFilterMode === 'all')"
-          class="mobile-daily__card-meta"
-        >
+        <span class="mobile-daily__card-meta">
+          <span class="habit-category-pill">{{ categoryVisual.label }}</span>
           <span v-if="mobileDayIsToday && isUpNext && !isDone" class="habit-row__next">
             <Clock class="icon-xs" aria-hidden="true" /> {{ upNextLabel }}
           </span>
@@ -277,8 +288,7 @@ const upNextLabel = computed(() => {
           @click.stop="emit('toggle-tier-detail')"
         >
           <span>+{{ habit.points }} pt{{ habit.points !== 1 ? 's' : '' }}</span>
-          <span class="habit-meta-pill__sep" aria-hidden="true">·</span>
-          <span>T{{ tier }}</span>
+          <span class="habit-meta-pill__tier">T{{ tier }}</span>
         </button>
 
         <button
@@ -327,46 +337,52 @@ const upNextLabel = computed(() => {
 
 <style scoped>
 .habit-card-wrapper {
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
 .mobile-daily__card {
   display: flex !important;
   align-items: flex-start !important;
-  gap: 10px !important;
-  padding: 6px 10px 6px 8px !important;
-  min-height: 56px;
+  gap: 8px !important;
+  padding: 8px 12px 8px 8px !important;
+  min-height: 60px;
   margin-bottom: 0 !important;
-  border: 1px solid #dce1d3 !important;
-  border-radius: 14px !important;
-  background: #ffffff !important;
+  border: 1.5px solid color-mix(in srgb, var(--row-accent, var(--surface-line)) 28%, var(--surface-line)) !important;
+  border-radius: 16px !important;
+  background: color-mix(in srgb, var(--row-accent, var(--surface-card)) 6%, var(--surface-card)) !important;
   box-shadow: none !important;
-  transition: background-color 0.16s ease, border-color 0.16s ease !important;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s var(--spring-smooth) !important;
 }
 
 .mobile-daily__card:hover {
-  transform: none !important;
-  border-color: #aeb8a0 !important;
-  box-shadow: none !important;
+  transform: translateY(-1px) !important;
+  border-color: color-mix(in srgb, var(--row-accent, var(--surface-line)) 58%, var(--surface-line)) !important;
+  background: color-mix(in srgb, var(--row-accent, var(--surface-card)) 10%, var(--surface-card)) !important;
+  box-shadow: var(--card-elev-1) !important;
+}
+
+.mobile-daily__card:active {
+  transform: scale(0.992) !important;
 }
 
 .mobile-daily__card--done {
-  background: #f5faea !important;
-  border-color: #c5d98a !important;
+  background: color-mix(in srgb, var(--row-accent, var(--accent)) 8%, var(--surface-wash)) !important;
+  border-color: color-mix(in srgb, var(--tier-full) 34%, var(--surface-line)) !important;
 }
 
 .mobile-daily__card--done .mobile-daily__card-name {
-  color: #5a6554 !important;
+  color: var(--text-secondary) !important;
   text-decoration: line-through;
-  text-decoration-color: #9bb556;
+  text-decoration-color: color-mix(in srgb, var(--row-accent, var(--semantic-success)) 55%, var(--surface-line));
 }
 
 .mobile-daily__card--up-next {
-  background: #f5f8ed !important;
-  border-color: #b7cb7b !important;
-  border-left: 3px solid #6b8e23 !important;
-  animation: none !important;
-  box-shadow: none !important;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--row-accent, var(--tier-light)) 14%, var(--surface-card)),
+    color-mix(in srgb, var(--accent) 24%, var(--surface-card))
+  ) !important;
+  border-color: color-mix(in srgb, var(--row-accent, var(--tier-light)) 52%, var(--surface-line)) !important;
 }
 
 .mobile-daily__card-check-btn {
@@ -383,6 +399,11 @@ const upNextLabel = computed(() => {
   padding: 0;
   flex-shrink: 0;
   cursor: pointer;
+  transition: transform 0.12s var(--spring-smooth);
+}
+
+.mobile-daily__card-check-btn:active:not(:disabled) {
+  transform: scale(0.92);
 }
 
 .mobile-daily__card-body {
@@ -391,29 +412,29 @@ const upNextLabel = computed(() => {
   gap: 4px;
   flex: 1 1 auto;
   min-width: 0;
-  padding-top: 11px;
-  padding-bottom: 10px;
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 
 .habit-row__headline {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .habit-row__time {
   flex: 0 0 3.1rem;
   font-size: 0.78rem;
-  font-weight: 600;
-  color: #5c6756;
+  font-weight: 650;
+  color: var(--text-secondary);
   letter-spacing: 0.01em;
 }
 
 .mobile-daily__card-name {
-  font-size: 0.9rem !important;
-  font-weight: 600 !important;
-  color: #0c110d !important;
+  font-size: 0.92rem !important;
+  font-weight: 650 !important;
+  color: var(--text-primary) !important;
   line-height: 1.35 !important;
   letter-spacing: -0.01em !important;
   overflow-wrap: anywhere;
@@ -423,17 +444,39 @@ const upNextLabel = computed(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+}
+
+.habit-category-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--row-accent, var(--cat-ops)) 14%, var(--surface-card));
+  color: var(--row-ink, var(--text-primary));
+  font-size: 0.72rem;
+  font-weight: 700;
 }
 
 .habit-row__next {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: #e5efd0;
-  color: #2f4219;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tier-light) 22%, var(--brand-amber));
+  color: var(--tier-light-ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.habit-schedule-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-wash);
+  color: var(--text-secondary);
   font-size: 0.72rem;
   font-weight: 650;
 }
@@ -450,41 +493,40 @@ const upNextLabel = computed(() => {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 9px;
-  margin-right: 2px;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  margin-right: 4px;
   border-radius: 999px;
-  border: 1px solid #e4e6dc;
-  background: #f7f8f2;
-  color: #3a4338;
+  border: 1px solid var(--surface-border);
+  background: var(--page-bg);
+  color: var(--text-secondary);
   font-size: 0.75rem;
   font-weight: 650;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.habit-meta-pill::after {
-  content: '';
-  position: absolute;
-  inset: -6px 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s var(--spring-smooth);
 }
 
 .habit-meta-pill:hover,
 .habit-meta-pill.is-open {
-  background: #eaf1d8;
-  border-color: #88a43b;
-  color: #0c110d;
+  background: color-mix(in srgb, var(--row-accent, var(--accent)) 18%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--row-accent, var(--semantic-success)) 48%, var(--surface-border));
+  color: var(--text-primary);
+}
+
+.habit-meta-pill:active {
+  transform: scale(0.96);
 }
 
 .habit-meta-pill.is-custom-tier {
-  background: #eef4df;
-  border-color: #b7cb7b;
-  color: #2f4219;
+  background: color-mix(in srgb, var(--accent) 42%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--semantic-success) 40%, var(--surface-line));
+  color: var(--text-primary);
 }
 
-.habit-meta-pill__sep {
-  opacity: 0.45;
+.habit-meta-pill__tier {
+  padding-left: 8px;
+  border-left: 1px solid var(--surface-line);
 }
 
 .habit-action-btn {
@@ -496,75 +538,80 @@ const upNextLabel = computed(() => {
   border: 1px solid transparent !important;
   border-radius: 10px !important;
   background: transparent !important;
-  color: #50594b !important;
+  color: var(--text-secondary) !important;
   box-shadow: none !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   cursor: pointer;
   flex-shrink: 0;
-  transform: none !important;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s var(--spring-smooth) !important;
 }
 
 .habit-action-btn:hover {
-  background: #f2f4ec !important;
-  border-color: #dce1d3 !important;
-  color: #0c110d !important;
-  transform: none !important;
+  background: var(--surface-wash) !important;
+  border-color: var(--surface-line) !important;
+  color: var(--text-primary) !important;
+}
+
+.habit-action-btn:active {
+  transform: scale(0.94) !important;
 }
 
 .habit-note-btn--has {
-  background: #eef4df !important;
-  border-color: #c5d98a !important;
-  color: #2f4219 !important;
-  box-shadow: none !important;
+  background: color-mix(in srgb, var(--row-accent, var(--accent)) 16%, var(--surface-card)) !important;
+  border-color: color-mix(in srgb, var(--row-accent, var(--semantic-success)) 38%, var(--surface-line)) !important;
+  color: var(--row-ink, var(--text-primary)) !important;
 }
 
 .habit-note-btn--open {
-  background: #d9f27a !important;
-  border-color: #88a43b !important;
-  color: #0c110d !important;
-  box-shadow: none !important;
+  background: var(--accent) !important;
+  border-color: color-mix(in srgb, var(--semantic-success) 50%, var(--surface-line)) !important;
+  color: var(--text-primary) !important;
 }
 
 .tier-detail-expand {
-  margin-top: 6px;
+  margin-top: 8px;
   padding: 8px;
   border-radius: 10px;
-  background: #f7f8f2;
-  border: 1px solid #e4e6dc;
+  background: var(--page-bg);
+  border: 1px solid var(--surface-border);
 }
 
 .habit-note-input {
-  margin-top: 6px;
-  padding: 10px 12px;
-  background: #ffffff;
-  border: 1px solid #dce1d3;
+  margin-top: 8px;
+  padding: 12px;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-line);
   border-radius: 12px;
 }
 
 .habit-note-input :deep(.habit-note-guidance) {
-  background: #f7f8f2;
-  border-color: #e4e6dc;
-  color: #3a4338;
+  background: var(--page-bg);
+  border-color: var(--surface-border);
+  color: var(--text-secondary);
+}
+
+.mobile-daily__card button:focus-visible {
+  outline: 2px solid var(--semantic-success);
+  outline-offset: 2px;
 }
 
 @media (max-width: 639px) {
   .mobile-daily__card {
     align-items: flex-start !important;
     flex-wrap: wrap;
-    padding: 8px 8px 8px 6px !important;
+    padding: 8px !important;
   }
 
   .mobile-daily__card-body {
     flex: 1 1 calc(100% - 56px);
-    padding-top: 6px;
+    padding-top: 8px;
   }
 
   .habit-row__headline {
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
   }
 
   .habit-row__time {
@@ -575,12 +622,21 @@ const upNextLabel = computed(() => {
   .mobile-daily__card-right {
     width: 100%;
     justify-content: flex-end;
-    padding-top: 2px;
+    padding-top: 4px;
   }
 
   .habit-meta-pill {
     margin-right: auto;
     margin-left: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-daily__card,
+  .mobile-daily__card-check-btn,
+  .habit-meta-pill,
+  .habit-action-btn {
+    transition: none !important;
   }
 }
 </style>

@@ -108,21 +108,28 @@ export function groupRemainingHabits({ remaining, nextHabitId, startTimeFor }) {
   return sections;
 }
 
+function normalizeTodayThresholds(thresholds) {
+  const fullNum = Number(thresholds?.full);
+  if (!thresholds || !Number.isFinite(fullNum) || fullNum <= 0) return null;
+  const floor = Math.max(1, Number(thresholds.floor) || 1);
+  const half = Math.max(floor + 1, Number(thresholds.half) || floor + 1);
+  const full = Math.max(half + 1, fullNum);
+  return { floor, half, full };
+}
+
 /**
  * Summarize today's earned points alongside Light, Solid, and Full goal thresholds.
  */
 export function describeTodayGoalProgress({ points, thresholds }) {
   const pts = Math.max(0, Math.round(Number(points) || 0));
   const pointsLabel = `${pts} ${pts === 1 ? 'pt' : 'pts'}`;
-  const fullNum = Number(thresholds?.full);
+  const limits = normalizeTodayThresholds(thresholds);
 
-  if (!thresholds || !Number.isFinite(fullNum) || fullNum <= 0) {
+  if (!limits) {
     return { pointsLabel, badgeText: '', tone: 'neutral' };
   }
 
-  const floor = Math.max(1, Number(thresholds.floor) || 1);
-  const half = Math.max(floor + 1, Number(thresholds.half) || floor + 1);
-  const full = Math.max(half + 1, fullNum);
+  const { floor, half, full } = limits;
 
   if (pts >= full) {
     return { pointsLabel, badgeText: 'Full goal met', tone: 'full' };
@@ -134,6 +141,20 @@ export function describeTodayGoalProgress({ points, thresholds }) {
     return { pointsLabel, badgeText: `Light met (Solid ${half})`, tone: 'light' };
   }
   return { pointsLabel, badgeText: `Light goal ${floor} pts`, tone: 'open' };
+}
+
+/**
+ * Return segmented Light/Solid/Full milestone pills with completion state for Today progress UI.
+ */
+export function buildTodayTierSteps({ points, thresholds }) {
+  const limits = normalizeTodayThresholds(thresholds);
+  if (!limits) return [];
+  const pts = Math.max(0, Math.round(Number(points) || 0));
+  return [
+    { id: 'light', label: 'Light', target: limits.floor, reached: pts >= limits.floor },
+    { id: 'solid', label: 'Solid', target: limits.half, reached: pts >= limits.half },
+    { id: 'full', label: 'Full', target: limits.full, reached: pts >= limits.full },
+  ];
 }
 
 export function todayMutationIds(items, userId, monthKey, day) {

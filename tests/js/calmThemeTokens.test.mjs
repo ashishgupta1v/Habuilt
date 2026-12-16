@@ -181,3 +181,32 @@ test('Settings Reminders upgrades Android/PWA reliability, status facts, and rec
   assert.match(modal, /safe-area-inset-top/);
   assert.doesNotMatch(modal, /#fff\b|#ffffff\b|transition:\s*(?:all|width)\b/i);
 });
+
+test('Today, Habits, Calendar, and Rewards use Warm Multi-Accent Calm tokens cleanly', () => {
+  assert.match(css, /--cat-fitness:/);
+  assert.match(css, /--phase-morning:/);
+  assert.match(css, /--tier-light:/);
+  assert.match(css, /--reward-warm:/);
+
+  const files = [
+    '../../resources/js/Components/Checklist/TodayPlan.vue',
+    '../../resources/js/Components/Checklist/TodayChecklist.vue',
+    '../../resources/js/Components/Checklist/TimeSlotAccordion.vue',
+    '../../resources/js/Components/Checklist/HabitCard.vue',
+    '../../resources/js/Components/Grid/MonthGrid.vue',
+    '../../resources/js/Components/Rewards/RewardShop.vue',
+  ];
+  const forbidden = /#fff\b|#ffffff\b|#0d9488|#00B4A0|#00E5C9|#07111D|#090d16|transition:\s*(?:all|width)\b/i;
+  for (const file of files) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.doesNotMatch(src, forbidden, file);
+    assert.match(src, /prefers-reduced-motion:\s*reduce/, file);
+  }
+
+  const todayPlan = readFileSync(new URL('../../resources/js/Components/Checklist/TodayPlan.vue', import.meta.url), 'utf8');
+  const rewardShop = readFileSync(new URL('../../resources/js/Components/Rewards/RewardShop.vue', import.meta.url), 'utf8');
+  assert.match(todayPlan, /today-plan__tiers/);
+  assert.match(todayPlan, /today-plan__filters/);
+  assert.match(rewardShop, /reward-shop__filters/);
+  assert.match(rewardShop, /reward-catalog-progress/);
+});

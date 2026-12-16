@@ -1,10 +1,14 @@
 <script setup>
 import { computed } from 'vue';
 import {
+  Briefcase,
   ChevronLeft,
   ChevronRight,
+  Moon,
   RotateCcw,
   Sliders,
+  Sparkles,
+  Sunrise,
 } from 'lucide-vue-next';
 import TimeSlotAccordion from './TimeSlotAccordion.vue';
 import HabitCard from './HabitCard.vue';
@@ -37,6 +41,7 @@ const props = defineProps({
   getTierDescriptions: { type: Function, required: true },
   tierColorClass: { type: Function, required: true },
   getHabitCategory: { type: Function, required: true },
+  getCategoryMeta: { type: Function, default: null },
   tierDetailHabitId: { type: String, default: null },
   habitNotesOpen: { type: String, default: null },
   getHabitNote: { type: Function, required: true },
@@ -133,6 +138,13 @@ onMounted(() => {
   animateCardsEntrance();
 });
 
+const SLOT_ICON_MAP = {
+  morning: Sunrise,
+  work: Briefcase,
+  midday: Briefcase,
+  evening: Moon,
+};
+
 const availableTimeSlots = computed(() => {
   const defs = props.timeSlotDefinitions || {};
   return Object.keys(defs)
@@ -140,17 +152,12 @@ const availableTimeSlots = computed(() => {
     .map(key => ({
       key,
       label: key === 'work' && props.isWeekend ? 'Weekend' : (defs[key]?.label || key),
-      emoji: defs[key]?.emoji || '⚡',
-      color: defs[key]?.color || '#D4A03E',
+      icon: SLOT_ICON_MAP[key] || Sparkles,
     }));
 });
 
-const dayProgressPct = computed(() => {
-  const total = Number(props.timeSlotCounts?.all) || 0;
-  const done = Number(props.timeSlotCompleted?.all) || 0;
-  if (total <= 0) return 0;
-  return Math.min(100, Math.max(0, Math.round((done / total) * 100)));
-});
+const dayProgressDone = computed(() => Math.max(0, Number(props.timeSlotCompleted?.all) || 0));
+const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?.all) || 0));
 </script>
 
 <template>
@@ -210,9 +217,12 @@ const dayProgressPct = computed(() => {
         </div>
       </div>
 
-      <div class="habits-day-card__meter" aria-hidden="true">
-        <span class="habits-day-card__meter-fill" :style="{ width: dayProgressPct + '%' }"></span>
-      </div>
+      <progress
+        class="habits-day-card__meter"
+        :value="dayProgressDone"
+        :max="dayProgressTotal"
+        aria-label="Daily habits kept"
+      />
 
       <!-- 7-Day Horizontal Week Strip -->
       <div class="mobile-week-strip habits-day-card__strip" role="group" aria-label="Choose a day">
@@ -260,12 +270,16 @@ const dayProgressPct = computed(() => {
         :key="slot.key"
         class="time-filter-pill"
         :aria-pressed="activeTimeFilter === slot.key"
-        :class="{
-          'time-filter-pill--active': activeTimeFilter === slot.key,
-          'time-filter-pill--current': getCurrentTimeBlock() === slot.key && activeTimeFilter === 'all'
-        }"
+        :class="[
+          `time-filter-pill--${slot.key}`,
+          {
+            'time-filter-pill--active': activeTimeFilter === slot.key,
+            'time-filter-pill--current': getCurrentTimeBlock() === slot.key && activeTimeFilter === 'all'
+          }
+        ]"
         @click="emit('update:activeTimeFilter', activeTimeFilter === slot.key ? 'all' : slot.key)"
       >
+        <component :is="slot.icon" class="time-filter-pill__icon" :size="15" aria-hidden="true" />
         <span class="time-filter-pill__label">{{ slot.label }}</span>
         <span class="time-filter-pill__count mono-num">{{ timeSlotCompleted[slot.key] || 0 }}/{{ timeSlotCounts[slot.key] || 0 }}</span>
       </button>
@@ -317,6 +331,7 @@ const dayProgressPct = computed(() => {
             :tier-descriptions="getTierDescriptions(habit.id)"
             :tier-color-class="tierColorClass"
             :get-habit-category="getHabitCategory"
+            :get-category-meta="getCategoryMeta"
             :tier-detail-expanded="tierDetailHabitId === habit.id"
             :note-open="habitNotesOpen === habit.id + ':' + mobileDay"
             :note-value="getHabitNote(habit.id, mobileDay)"
@@ -343,10 +358,14 @@ const dayProgressPct = computed(() => {
 }
 
 .habits-day-card {
-  background: #ffffff;
-  border: 1px solid #dce1d3;
+  background: linear-gradient(
+    145deg,
+    var(--surface-card),
+    color-mix(in srgb, var(--accent) 11%, var(--surface-card))
+  );
+  border: 1px solid var(--surface-line);
   border-radius: 18px;
-  padding: 12px 14px 10px;
+  padding: 12px 16px;
   margin-bottom: 12px;
 }
 
@@ -361,7 +380,7 @@ const dayProgressPct = computed(() => {
 .habits-day-card__nav {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -370,24 +389,30 @@ const dayProgressPct = computed(() => {
   height: 44px;
   flex-shrink: 0;
   border-radius: 10px;
-  border: 1px solid #e4e6dc;
-  background: #f7f8f2;
-  color: #0c110d;
+  border: 1px solid var(--surface-border);
+  background: var(--page-bg);
+  color: var(--text-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s var(--spring-smooth);
 }
 
 .habits-day-card__arrow:hover:not(:disabled) {
-  background: #eaf1d8;
-  border-color: #aab98a;
+  background: color-mix(in srgb, var(--accent) 42%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--semantic-success) 38%, var(--surface-border));
+}
+
+.habits-day-card__arrow:active:not(:disabled) {
+  transform: scale(0.95);
 }
 
 .habits-day-card__arrow:disabled {
-  opacity: 0.35;
-  cursor: default;
+  background: var(--surface-wash);
+  border-color: var(--surface-border);
+  color: color-mix(in srgb, var(--text-secondary) 52%, var(--page-bg));
+  cursor: not-allowed;
 }
 
 .habits-day-card__date-wrap {
@@ -401,25 +426,25 @@ const dayProgressPct = computed(() => {
 .habits-day-card__date {
   font-size: 0.96rem;
   font-weight: 750;
-  color: #0c110d;
+  color: var(--text-primary);
   letter-spacing: -0.015em;
 }
 
 .habits-day-card__today {
-  padding: 2px 8px;
+  padding: 4px 8px;
   border-radius: 999px;
-  background: #d9f27a;
-  color: #0c110d;
+  background: color-mix(in srgb, var(--accent) 75%, var(--tier-full));
+  color: var(--text-primary);
   font-size: 0.72rem;
-  font-weight: 700;
+  font-weight: 750;
 }
 
 .habits-day-card__jump {
   min-height: 44px;
-  padding: 0 6px;
+  padding: 0 8px;
   border: 0;
   background: transparent;
-  color: #354427;
+  color: var(--semantic-success);
   font: inherit;
   font-size: 0.8rem;
   font-weight: 650;
@@ -428,20 +453,24 @@ const dayProgressPct = computed(() => {
   cursor: pointer;
 }
 
+.habits-day-card__jump:active {
+  transform: scale(0.97);
+}
+
 .habits-day-card__meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .habits-day-card__count {
   font-size: 0.84rem;
-  color: #50594b;
+  color: var(--text-secondary);
 }
 
 .habits-day-card__count strong {
-  color: #0c110d;
+  color: var(--text-primary);
   font-weight: 750;
 }
 
@@ -449,35 +478,51 @@ const dayProgressPct = computed(() => {
   min-height: 44px;
   padding: 0 12px;
   border-radius: 999px;
-  border: 1px solid #dce1d3;
-  background: #f7f8f2;
-  color: #354427;
+  border: 1px solid var(--surface-line);
+  background: var(--page-bg);
+  color: var(--text-secondary);
   font: inherit;
   font-size: 0.8rem;
   font-weight: 650;
   cursor: pointer;
-  transition: border-color 0.16s ease, background-color 0.16s ease;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.12s var(--spring-smooth);
 }
 
 .habits-day-card__mode:hover {
-  border-color: #0c110d;
-  background: #ffffff;
+  border-color: var(--text-primary);
+  background: var(--surface-card);
+  color: var(--text-primary);
+}
+
+.habits-day-card__mode:active {
+  transform: scale(0.97);
 }
 
 .habits-day-card__meter {
-  height: 4px;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border: 0;
   border-radius: 999px;
-  background: #eef1e6;
+  background: var(--surface-wash);
   overflow: hidden;
-  margin: 10px 0 8px;
+  margin: 12px 0 8px;
 }
 
-.habits-day-card__meter-fill {
-  display: block;
-  height: 100%;
+.habits-day-card__meter::-webkit-progress-bar {
   border-radius: 999px;
-  background: #9ec23e;
-  transition: width 0.25s ease-out;
+  background: var(--surface-wash);
+}
+
+.habits-day-card__meter::-webkit-progress-value {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid), var(--tier-full));
+}
+
+.habits-day-card__meter::-moz-progress-bar {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid), var(--tier-full));
 }
 
 .mobile-daily .habits-day-card__strip {
@@ -488,81 +533,139 @@ const dayProgressPct = computed(() => {
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  padding: 2px 0 0;
+  padding: 4px 0 0;
   margin: 0;
 }
 
 .mobile-daily .mobile-week-strip__pill {
   min-height: 46px;
-  padding: 5px 2px;
-  color: #50594b;
+  padding: 4px;
+  color: var(--text-secondary);
   border-radius: 10px;
   border: 1px solid transparent;
   box-shadow: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s var(--spring-smooth);
 }
 
 .mobile-daily .mobile-week-strip__pill:hover:not(.mobile-week-strip__pill--selected) {
-  background: #f7f8f2;
-  color: #0c110d;
+  background: color-mix(in srgb, var(--accent) 18%, var(--page-bg));
+  color: var(--text-primary);
+}
+
+.mobile-daily .mobile-week-strip__pill:active {
+  transform: scale(0.95);
+}
+
+.mobile-daily .mobile-week-strip__pill--today:not(.mobile-week-strip__pill--selected) {
+  border-color: color-mix(in srgb, var(--semantic-success) 38%, var(--surface-border));
 }
 
 .mobile-daily .mobile-week-strip__pill--selected {
-  background: #d9f27a !important;
-  color: #0c110d !important;
-  border-color: #88a43b;
+  background: linear-gradient(
+    145deg,
+    var(--accent),
+    color-mix(in srgb, var(--tier-full) 24%, var(--accent))
+  ) !important;
+  color: var(--text-primary) !important;
+  border-color: color-mix(in srgb, var(--semantic-success) 52%, var(--surface-border));
   box-shadow: none !important;
-  transform: none;
 }
 
 .mobile-daily .mobile-week-strip__pill--selected .mobile-week-strip__dow,
 .mobile-daily .mobile-week-strip__pill--selected .mobile-week-strip__num {
-  color: #0c110d;
+  color: var(--text-primary);
 }
 
 .mobile-daily .mobile-week-strip__dot {
-  background: #435a1e;
+  background: var(--semantic-success);
 }
 
 .mobile-daily .time-filter-bar {
   position: static;
   display: flex;
   flex-wrap: nowrap;
-  gap: 6px;
+  gap: 8px;
   overflow-x: auto;
   background: transparent !important;
-  padding: 2px 0 6px;
+  padding: 4px 0 8px;
   margin: 0 0 8px;
 }
 
 .mobile-daily .time-filter-pill {
+  --slot-accent: var(--semantic-success);
+  --slot-ink: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   flex: 0 0 auto;
   min-height: 44px;
-  padding: 0 14px;
-  background: #ffffff;
-  border: 1px solid #dce1d3;
-  color: #354427;
+  padding: 0 16px;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-line);
+  border-radius: 999px;
+  color: var(--text-secondary);
   box-shadow: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s var(--spring-smooth);
+}
+
+.mobile-daily .time-filter-pill--morning {
+  --slot-accent: var(--phase-morning);
+  --slot-ink: var(--phase-morning-ink);
+}
+
+.mobile-daily .time-filter-pill--work,
+.mobile-daily .time-filter-pill--midday {
+  --slot-accent: var(--phase-midday);
+  --slot-ink: var(--phase-midday-ink);
+}
+
+.mobile-daily .time-filter-pill--evening {
+  --slot-accent: var(--phase-evening);
+  --slot-ink: var(--phase-evening-ink);
+}
+
+.mobile-daily .time-filter-pill__icon {
+  color: var(--slot-accent);
+  flex-shrink: 0;
+}
+
+.mobile-daily .time-filter-pill:hover {
+  border-color: color-mix(in srgb, var(--slot-accent) 48%, var(--surface-border));
+  background: color-mix(in srgb, var(--slot-accent) 10%, var(--surface-card));
+  color: var(--text-primary);
+}
+
+.mobile-daily .time-filter-pill:active {
+  transform: scale(0.96);
 }
 
 .mobile-daily .time-filter-pill--active {
-  background: #eaf1d8 !important;
-  border-color: #7c973e !important;
-  color: #0c110d !important;
+  background: color-mix(in srgb, var(--slot-accent) 22%, var(--surface-card)) !important;
+  border-color: color-mix(in srgb, var(--slot-accent) 60%, var(--surface-border)) !important;
+  color: var(--slot-ink) !important;
+}
+
+.mobile-daily .time-filter-pill--active .time-filter-pill__icon {
+  color: var(--slot-ink);
 }
 
 .mobile-daily__slot {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .mobile-daily button:focus-visible,
 .mobile-daily :deep(button:focus-visible) {
-  outline: 2px solid #435a1e;
+  outline: 2px solid var(--semantic-success);
   outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .habits-day-card__meter-fill {
+  .habits-day-card__arrow,
+  .habits-day-card__mode,
+  .mobile-daily .mobile-week-strip__pill,
+  .mobile-daily .time-filter-pill {
     transition: none;
   }
 }
