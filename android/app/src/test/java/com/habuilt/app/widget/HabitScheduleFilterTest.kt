@@ -154,4 +154,26 @@ class HabitScheduleFilterTest {
         assertFalse(HabitScheduleFilter.hasPendingCheckIn(pending, "other", "walk", "2026-12-07"))
         assertFalse(HabitScheduleFilter.hasPendingCheckIn(pending, "owner", "walk", "2026-12-08"))
     }
+
+    @Test
+    fun nextStartRespectsLeadOffsetsQuietHoursMuteAndPrivacyMasking() {
+        val monday = cal(2026, Calendar.DECEMBER, 7, 5, 30)
+        val habits = JSONArray()
+            .put(JSONObject().put("id", "muted").put("name", "Early quiet").put("startTime", "05:45").put("reminderMuted", true))
+            .put(JSONObject().put("id", "in-quiet").put("name", "Dawn journal").put("startTime", "06:00"))
+            .put(JSONObject().put("id", "walk").put("name", "Walk outside").put("startTime", "07:00").put("reminderOffsetMinutes", 10))
+        val prefs = JSONObject()
+            .put("leadMinutes", 5)
+            .put("quietEnabled", true)
+            .put("quietStart", "22:00")
+            .put("quietEnd", "06:00")
+            .put("hideHabitNames", true)
+
+        val next = HabitScheduleFilter.nextStart(habits, JSONObject(), monday, "2026-12-07", prefs)
+        assertNotNull(next)
+        assertEquals("Scheduled habit", next?.name)
+        assertEquals("07:00", next?.time)
+        assertEquals(10, next?.leadMinutes)
+        assertEquals(cal(2026, Calendar.DECEMBER, 7, 6, 50).timeInMillis, next?.atMillis)
+    }
 }

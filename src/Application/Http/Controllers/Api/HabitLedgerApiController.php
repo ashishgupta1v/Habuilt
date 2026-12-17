@@ -132,7 +132,7 @@ final class HabitLedgerApiController
         }
 
         $data = (array) $record;
-        foreach (['progressive_settings', 'custom_habits', 'rewards', 'reward_ledger', 'weekly_reviews', 'enhanced_state', 'habit_schedule_history'] as $jsonCol) {
+        foreach (['progressive_settings', 'custom_habits', 'rewards', 'reward_ledger', 'weekly_reviews', 'enhanced_state', 'habit_schedule_history', 'reminder_preferences'] as $jsonCol) {
             if (isset($data[$jsonCol]) && is_string($data[$jsonCol])) {
                 $data[$jsonCol] = json_decode($data[$jsonCol], true);
             }
@@ -873,7 +873,7 @@ final class HabitLedgerApiController
      */
     private function deleteSpaRows(string $userId): void
     {
-        foreach (['habit_check_ins', 'user_settings', 'user_protocols', 'user_biomarkers', 'user_monthly_states', 'household_days', 'user_reward_items', 'user_reward_redemptions'] as $table) {
+        foreach (['habit_check_ins', 'user_settings', 'user_protocols', 'user_biomarkers', 'user_monthly_states', 'household_days', 'user_reward_items', 'user_reward_redemptions', 'push_subscriptions', 'push_dispatches'] as $table) {
             if (Schema::hasTable($table)) {
                 DB::table($table)->where('user_id', $userId)->delete();
             }
@@ -907,7 +907,7 @@ final class HabitLedgerApiController
     }
 
     /**
-     * @return array{habit_check_ins: array<int, mixed>, user_settings: mixed, user_protocols: array<int, mixed>, user_biomarkers: array<int, mixed>, user_monthly_states: array<int, mixed>, household_days: array<int, mixed>, user_reward_items: array<int, mixed>, user_reward_redemptions: array<int, mixed>}
+     * @return array{habit_check_ins: array<int, mixed>, user_settings: mixed, user_protocols: array<int, mixed>, user_biomarkers: array<int, mixed>, user_monthly_states: array<int, mixed>, household_days: array<int, mixed>, user_reward_items: array<int, mixed>, user_reward_redemptions: array<int, mixed>, push_subscriptions: array<int, mixed>}
      */
     private function exportOwnedRows(string $userId): array
     {
@@ -928,6 +928,21 @@ final class HabitLedgerApiController
             $settings = $record === null ? null : (array) $record;
         }
 
+        $subscriptions = [];
+        if (Schema::hasTable('push_subscriptions')) {
+            $subscriptions = array_map(
+                static fn (object $row): array => [
+                    'id' => $row->id ?? null,
+                    'endpoint' => $row->endpoint ?? null,
+                    'device_label' => $row->device_label ?? null,
+                    'content_encoding' => $row->content_encoding ?? null,
+                    'last_seen_at' => $row->last_seen_at ?? null,
+                    'created_at' => $row->created_at ?? null,
+                ],
+                DB::table('push_subscriptions')->where('user_id', $userId)->get()->all(),
+            );
+        }
+
         return [
             'habit_check_ins' => $rows('habit_check_ins'),
             'user_settings' => $settings,
@@ -937,6 +952,7 @@ final class HabitLedgerApiController
             'household_days' => $rows('household_days'),
             'user_reward_items' => $rows('user_reward_items'),
             'user_reward_redemptions' => $rows('user_reward_redemptions'),
+            'push_subscriptions' => $subscriptions,
         ];
     }
 

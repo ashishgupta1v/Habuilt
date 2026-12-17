@@ -31,6 +31,7 @@ class HabuiltWidgetPlugin : Plugin() {
             val todayPoints = call.getInt("todayPoints", 0) ?: 0
             val snapshotDate = call.getString("snapshotDate", "") ?: ""
             val remindersEnabled = call.getBoolean("remindersEnabled", true) ?: true
+            val reminderPrefsJson = call.getString("reminderPrefsJson", "{}") ?: "{}"
             val prefs = context.getSharedPreferences("habuilt_widget_prefs", Context.MODE_PRIVATE)
             val editor = prefs.edit()
                 .putString("user_id", userId)
@@ -40,6 +41,7 @@ class HabuiltWidgetPlugin : Plugin() {
                 .putInt("today_points", todayPoints)
                 .putString("snapshot_date", snapshotDate)
                 .putBoolean("reminders_enabled", remindersEnabled)
+                .putString("reminder_preferences_json", reminderPrefsJson)
                 .remove("adherence_rate")
                 .remove("compliance_status")
                 .remove("clinical_directive")

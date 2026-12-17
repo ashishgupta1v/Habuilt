@@ -1,5 +1,5 @@
 // Habuilt Service Worker — versioned per deploy via ?v=__BUILD_TIME__
-const CACHE_NAME = 'habuilt-cache-2026-12-16';
+const CACHE_NAME = 'habuilt-cache-2026-12-17';
 const ACTIVE_CACHE_NAME = (() => {
   try {
     const ver = new URL(self.location.href).searchParams.get('v');
@@ -168,24 +168,43 @@ function reminderTitle(item) {
   return time ? `${name} at ${time}` : name;
 }
 
+function buildHabitNotificationActions(item) {
+  if (item?.isTest || item?.isGrouped) {
+    return [{ action: 'open-dashboard', title: item?.isGrouped ? 'Open Today' : 'Open' }];
+  }
+  return [
+    { action: 'mark-done', title: 'Mark done' },
+    { action: 'snooze', title: 'Snooze 10m' },
+  ];
+}
+
 async function showHabitReminder(item) {
   const title = reminderTitle(item);
+  const tag = item.tag || `habuilt-habit-${item.habitId}-${item.day || ''}`;
+  const existing = await self.registration.getNotifications({ tag }).catch(() => []);
+  if (existing.length > 0 && !item?.isSnooze && !item?.isTest) {
+    return;
+  }
   const options = {
-    body: 'Starts now.',
+    body: item?.body || 'Starts now.',
     icon: '/icons/icon-192x192.png',
     badge: '/icons/badge-monochrome-96.png',
-    tag: `habuilt-habit-${item.habitId}-${item.day || ''}`,
-    renotify: true,
+    tag,
+    renotify: Boolean(item?.isSnooze || item?.isTest),
     data: {
       habitId: item.habitId,
       habitName: item.habitName || title,
       day: item.day,
-      url: '/',
+      completedOn: item.completedOn || '',
+      leadMinutes: item.leadMinutes || 0,
+      isGrouped: Boolean(item.isGrouped),
+      isTest: Boolean(item.isTest),
+      markToken: item.markToken || '',
+      snoozeToken: item.snoozeToken || '',
+      triggerTimestamp: item.triggerTimestamp || Date.now(),
+      url: item.url || '/?tab=today',
     },
-    actions: [
-      { action: 'mark-done', title: 'Mark done' },
-      { action: 'open-dashboard', title: 'Open' },
-    ],
+    actions: buildHabitNotificationActions(item),
   };
   await self.registration.showNotification(title, options);
 }
@@ -238,17 +257,18 @@ function armTimeout(item, delay) {
 
 async function handToTimestampTrigger(item) {
   await self.registration.showNotification(reminderTitle(item), {
-    body: 'Starts now.',
+    body: item?.body || 'Starts now.',
     tag: `habuilt-habit-${item.habitId}-${item.day || ''}`,
     showTrigger: new TimestampTrigger(item.triggerTimestamp),
     icon: '/icons/icon-192x192.png',
     badge: '/icons/badge-monochrome-96.png',
+    actions: buildHabitNotificationActions(item),
     data: {
       habitId: item.habitId,
       habitName: item.habitName,
       day: item.day,
       triggerTimestamp: item.triggerTimestamp,
-      url: '/',
+      url: item.url || '/?tab=today',
     },
   });
 }
@@ -366,7 +386,7 @@ self.addEventListener('message', (event) => {
     const habitTag = `habuilt-habit-${p.habitId}-${p.day || ''}`;
     const title = p.title || (p.timeLabel ? `${p.habitName} at ${p.timeLabel}` : (p.habitName || 'Habit'));
     const options = {
-      body: p.customBody || 'Starts now.',
+      body: p.customBody || p.body || 'Starts now.',
       icon: '/icons/icon-192x192.png',
       badge: '/icons/badge-monochrome-96.png',
       tag: habitTag,
@@ -378,11 +398,11 @@ self.addEventListener('message', (event) => {
         points: p.points,
         day: p.day,
         expiryTimestamp: p.expiryTimestamp,
-        url: '/',
+        url: '/?tab=today',
       },
       actions: [
         { action: 'mark-done', title: 'Mark done' },
-        { action: 'open-dashboard', title: 'Open' },
+        { action: 'snooze', title: 'Snooze 10m' },
       ],
     };
 
@@ -425,6 +445,7 @@ self.addEventListener('message', (event) => {
           habitId: item.habitId,
           habitName: item.habitName || 'Habit',
           title: item.title || '',
+          body: item.body || 'Starts now.',
           time: item.time || '',
           day: item.day,
           triggerTimestamp: item.triggerTimestamp,
@@ -447,11 +468,112 @@ self.addEventListener('message', (event) => {
   if (data.type === 'CHECK_EXPIRED_NOTIFICATIONS') {
     checkAndPurgeExpiredNotifications();
   }
+
+  if (data.type === 'SNOOZE_HABIT_ALERT' && data.payload?.habitId) {
+    const item = data.payload;
+    event.waitUntil((async () => {
+      const list = await loadReminderList();
+      list.push({
+        habitId: item.habitId,
+        habitName: item.habitName || 'Habit',
+        title: item.title || item.habitName || 'Habit',
+        body: item.body || 'Snoozed reminder.',
+        day: item.day,
+        isSnooze: true,
+        triggerTimestamp: Number(item.triggerTimestamp) || (Date.now() + 10 * 60000),
+        fired: false,
+      });
+      await saveReminderList(list);
+      await armStoredReminders();
+    })());
+  }
 });
 
+async function postSignedPushAction(token) {
+  if (!token) return false;
+  try {
+    const response = await fetch('/api/push/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function scheduleLocalSnoozeFallback(data) {
+  const habitId = data.habitId || 'snoozed';
+  const triggerTimestamp = Date.now() + 10 * 60000;
+  const list = await loadReminderList();
+  list.push({
+    habitId,
+    habitName: data.habitName || 'Habit',
+    title: data.habitName || 'Habit',
+    body: 'Snoozed reminder.',
+    day: data.day,
+    isSnooze: true,
+    triggerTimestamp,
+    fired: false,
+  });
+  await saveReminderList(list);
+  await armStoredReminders();
+}
+
 // ══════════════════════════════════════════════════════════════════════
-// NOTIFICATION CLICK — INTERACTIVE 1-TAP [MARK DONE] & [OPEN DASHBOARD]
+// WEB PUSH RECEIVE, SUBSCRIPTION ROTATION & INTERACTIVE ACTIONS
 // ══════════════════════════════════════════════════════════════════════
+self.addEventListener('push', (event) => {
+  event.waitUntil((async () => {
+    let payload = {};
+    try {
+      payload = event.data ? event.data.json() : {};
+    } catch {
+      payload = { title: 'Habuilt reminder', body: event.data?.text() || 'Scheduled habit starts soon.' };
+    }
+    if (!payload || typeof payload !== 'object') return;
+    await showHabitReminder({
+      habitId: payload.habitId || 'push',
+      habitName: payload.habitName || payload.title || 'Habit',
+      title: payload.title || 'Habuilt reminder',
+      body: payload.body || 'Starts now.',
+      tag: payload.tag || undefined,
+      day: payload.day,
+      completedOn: payload.completedOn || '',
+      isGrouped: Boolean(payload.isGrouped),
+      isTest: Boolean(payload.isTest),
+      markToken: payload.markToken || '',
+      snoozeToken: payload.snoozeToken || '',
+      url: payload.url || '/?tab=today',
+    });
+  })());
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    let subscription = null;
+    try {
+      const key = event.oldSubscription?.options?.applicationServerKey;
+      if (key && self.registration?.pushManager) {
+        subscription = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: key,
+        });
+      }
+    } catch {
+      subscription = null;
+    }
+    const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of allClients) {
+      client.postMessage({
+        type: 'PUSH_SUBSCRIPTION_CHANGED',
+        subscription: subscription ? subscription.toJSON() : null,
+      });
+    }
+  })());
+});
+
 self.addEventListener('notificationclick', (event) => {
   const action = event.action;
   const notif = event.notification;
@@ -465,10 +587,51 @@ self.addEventListener('notificationclick', (event) => {
 
   if (action === 'dismiss') return;
 
-  // 1. Background 1-Tap Mark Done (Zero App Opening Required)
+  // 1. Snooze 10 minutes
+  if (action === 'snooze') {
+    event.waitUntil((async () => {
+      const syncedRemote = await postSignedPushAction(data.snoozeToken);
+      if (!syncedRemote) {
+        await scheduleLocalSnoozeFallback(data);
+      }
+      const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of allClients) {
+        client.postMessage({
+          type: 'HABIT_SNOOZED_VIA_NOTIFICATION',
+          habitId: data.habitId,
+          habitName: data.habitName,
+          day: data.day,
+          minutes: 10,
+        });
+      }
+      await self.registration.showNotification('Reminder snoozed 10 min', {
+        body: `${data.habitName || 'Habit'} will remind you again in 10 minutes.`,
+        icon: '/icons/icon-192x192.png',
+        badge: '/icons/badge-monochrome-96.png',
+        tag: 'habuilt-snooze-toast',
+        renotify: false,
+        data: { url: '/?tab=today' },
+      });
+      setTimeout(async () => {
+        try {
+          const toasts = await self.registration.getNotifications({ tag: 'habuilt-snooze-toast' });
+          for (const t of toasts) t.close();
+        } catch { /* ignore */ }
+      }, 3500);
+    })());
+    return;
+  }
+
+  // 2. 1-Tap Mark Done (Server action token when tabs closed, offline cache fallback)
   if (action === 'mark-done') {
     event.waitUntil(
       (async () => {
+        const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        let savedRemotely = false;
+        if (allClients.length === 0 && data.markToken) {
+          savedRemotely = await postSignedPushAction(data.markToken);
+        }
+
         // Broadcast completion to all active client tabs
         try {
           const channel = new BroadcastChannel('habuilt-channel');
@@ -482,7 +645,6 @@ self.addEventListener('notificationclick', (event) => {
           channel.close();
         } catch { /* channel fallback */ }
 
-        const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
         for (const client of allClients) {
           client.postMessage({
             type: 'HABIT_COMPLETED_VIA_NOTIFICATION',
@@ -493,35 +655,34 @@ self.addEventListener('notificationclick', (event) => {
           });
         }
 
-        // Queue completion in persistent cache in case app is currently closed
-        try {
-          const cache = await caches.open('habuilt-action-queue');
-          const existing = await cache.match('/queued-completions');
-          let list = [];
-          if (existing) {
-            try { list = await existing.json(); } catch { list = []; }
-          }
-          list.push({
-            habitId: data.habitId,
-            day: data.day,
-            timestamp: Date.now(),
-          });
-          await cache.put('/queued-completions', new Response(JSON.stringify(list), {
-            headers: { 'Content-Type': 'application/json' },
-          }));
-        } catch { /* cache fallback */ }
+        if (!savedRemotely) {
+          try {
+            const cache = await caches.open('habuilt-action-queue');
+            const existing = await cache.match('/queued-completions');
+            let list = [];
+            if (existing) {
+              try { list = await existing.json(); } catch { list = []; }
+            }
+            list.push({
+              habitId: data.habitId,
+              day: data.day,
+              timestamp: Date.now(),
+            });
+            await cache.put('/queued-completions', new Response(JSON.stringify(list), {
+              headers: { 'Content-Type': 'application/json' },
+            }));
+          } catch { /* cache fallback */ }
+        }
 
-        // 3. Show instant celebratory confirmation toast on Android
         await self.registration.showNotification('Habit marked done', {
           body: `${data.habitName || 'Habit'} is marked done.`,
           icon: '/icons/icon-192x192.png',
           badge: '/icons/badge-monochrome-96.png',
           tag: 'habuilt-completion-toast',
           renotify: false,
-          data: { url: '/' },
+          data: { url: '/?tab=today' },
         });
 
-        // Auto-dismiss confirmation after 3.5s
         setTimeout(async () => {
           try {
             const successNotifs = await self.registration.getNotifications({ tag: 'habuilt-completion-toast' });

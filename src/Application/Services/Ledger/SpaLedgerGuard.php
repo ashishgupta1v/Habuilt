@@ -85,6 +85,7 @@ final class SpaLedgerGuard
                 $table->json('reward_ledger')->nullable();
                 $table->json('weekly_reviews')->nullable();
                 $table->json('enhanced_state')->nullable();
+                $table->json('reminder_preferences')->nullable();
                 $table->string('day_type')->default('home');
                 $table->boolean('dark_mode')->default(true);
                 $table->timestamps();

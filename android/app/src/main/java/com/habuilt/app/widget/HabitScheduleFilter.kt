@@ -320,14 +320,47 @@ object HabitScheduleFilter {
         )
     }
 
-    data class NextStart(val name: String, val time: String, val atMillis: Long)
+    data class NextStart(val name: String, val time: String, val atMillis: Long, val leadMinutes: Int = 0)
 
-    fun nextStart(habits: JSONArray, schedule: JSONObject, now: Calendar = Calendar.getInstance(), snapshotDate: String = dateKey(now)): NextStart? {
+    fun isMinuteInQuietHours(minuteOfDay: Int, enabled: Boolean, startClock: String?, endClock: String?): Boolean {
+        if (!enabled) return false
+        val startMins = parseMinutes(startClock) ?: return false
+        val endMins = parseMinutes(endClock) ?: return false
+        if (startMins == endMins) return false
+        return if (startMins < endMins) {
+            minuteOfDay in startMins until endMins
+        } else {
+            minuteOfDay >= startMins || minuteOfDay < endMins
+        }
+    }
+
+    fun effectiveLeadMinutes(habit: JSONObject, reminderPrefs: JSONObject?): Int? {
+        if (habit.optBoolean("reminderMuted", false)) return null
+        if (habit.has("reminderOffsetMinutes") && !habit.isNull("reminderOffsetMinutes")) {
+            val offset = habit.optInt("reminderOffsetMinutes", -1)
+            if (offset in listOf(0, 5, 10, 15)) return offset
+        }
+        val globalLead = reminderPrefs?.optInt("leadMinutes", 0) ?: 0
+        return if (globalLead in listOf(0, 5, 10, 15)) globalLead else 0
+    }
+
+    fun nextStart(
+        habits: JSONArray,
+        schedule: JSONObject,
+        now: Calendar = Calendar.getInstance(),
+        snapshotDate: String = dateKey(now),
+        reminderPrefs: JSONObject? = null,
+    ): NextStart? {
         val today = dateKey(now)
+        val quietEnabled = reminderPrefs?.optBoolean("quietEnabled", false) == true
+        val quietStart = reminderPrefs?.optString("quietStart", "22:00")
+        val quietEnd = reminderPrefs?.optString("quietEnd", "06:00")
+        val hideHabitNames = reminderPrefs?.optBoolean("hideHabitNames", false) == true
         var best: NextStart? = null
         for (index in 0 until habits.length()) {
             val habit = habits.optJSONObject(index) ?: continue
             if (habit.optBoolean("archived", false)) continue
+            val lead = effectiveLeadMinutes(habit, reminderPrefs) ?: continue
             val window = getScheduleForHabit(habit, schedule) ?: continue
             val firstDay = now.clone() as Calendar
             val pause = habit.optString("pausedUntil", "").trim()
@@ -347,14 +380,17 @@ object HabitScheduleFilter {
                     set(Calendar.MINUTE, window.startMins % 60)
                     set(Calendar.SECOND, 0)
                     set(Calendar.MILLISECOND, 0)
+                    add(Calendar.MINUTE, -lead)
                 }
                 if (at.timeInMillis <= now.timeInMillis + 15000) continue
+                val fireMinute = at.get(Calendar.HOUR_OF_DAY) * 60 + at.get(Calendar.MINUTE)
+                if (isMinuteInQuietHours(fireMinute, quietEnabled, quietStart, quietEnd)) continue
                 if (best == null || at.timeInMillis < best.atMillis) {
                     val hour = window.startMins / 60
                     val minute = window.startMins % 60
                     val time = String.format(Locale.US, "%02d:%02d", hour, minute)
-                    val name = cleanHabitName(habit.optString("name", "Habit"))
-                    best = NextStart(name, time, at.timeInMillis)
+                    val name = if (hideHabitNames) "Scheduled habit" else cleanHabitName(habit.optString("name", "Habit"))
+                    best = NextStart(name, time, at.timeInMillis, lead)
                 }
                 break
             }

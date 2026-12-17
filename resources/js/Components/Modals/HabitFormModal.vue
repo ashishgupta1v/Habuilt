@@ -14,6 +14,7 @@ import { useCategoryTaxonomy } from '@/Composables/useCategoryTaxonomy';
 import { readHabitSchedule } from '@/lib/habitEditing';
 import { scheduleDateKey } from '@/lib/habitSchedule';
 import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
+import { normalizeHabitReminderMode, applyHabitReminderMode } from '@/lib/reminderPreferences';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -42,7 +43,17 @@ const customDays = ref([1, 2, 3, 4, 5, 6, 7]); // 1=Mon .. 7=Sun
 const hint = ref('');
 const pausedUntil = ref('');
 const skippedDates = ref([]);
+const reminderMode = ref('default');
 const validationError = ref('');
+
+const reminderModeOptions = [
+  { value: 'default', label: 'Use default' },
+  { value: '0', label: 'At start' },
+  { value: '5', label: '5m before' },
+  { value: '10', label: '10m before' },
+  { value: '15', label: '15m before' },
+  { value: 'mute', label: 'Mute alerts' },
+];
 
 const effectiveTodayKey = computed(() => (
   /^\d{4}-\d{2}-\d{2}$/.test(String(props.todayDate || '').trim())
@@ -228,6 +239,7 @@ watch(() => props.isOpen, (newVal) => {
         ? props.habit.pausedUntil
         : '';
       skippedDates.value = Array.isArray(props.habit.skippedDates) ? [...props.habit.skippedDates] : [];
+      reminderMode.value = normalizeHabitReminderMode(props.habit);
       isTimed.value = Boolean(savedTiming);
       if (savedTiming) {
         startTime.value = savedTiming.start.padStart(5, '0');
@@ -244,6 +256,7 @@ watch(() => props.isOpen, (newVal) => {
       hint.value = '';
       pausedUntil.value = '';
       skippedDates.value = [];
+      reminderMode.value = 'default';
       isTimed.value = true;
       scheduleType.value = 'all';
       customDays.value = [1, 2, 3, 4, 5, 6, 7];
@@ -281,6 +294,7 @@ function formValues() {
     pausedUntil: /^\d{4}-\d{2}-\d{2}$/.test(pausedUntil.value.trim()) && pausedUntil.value > effectiveTodayKey.value
       ? pausedUntil.value.trim() : null,
     skippedDates: skipped.length > 0 ? skipped : null,
+    reminder: reminderMode.value,
     timing: isTimed.value ? [true, startTime.value, endTime.value] : [false, timeSlot.value],
     schedule: [scheduleType.value, ...(scheduleType.value === 'custom' ? customDays.value : [])],
   };
@@ -353,6 +367,9 @@ function handleSave() {
   if (changed('schedule')) {
     Object.assign(payload, scheduleFields());
   }
+  if (changed('reminder')) {
+    Object.assign(payload, applyHabitReminderMode({}, values.reminder));
+  }
   emit('save', payload);
 }
 
@@ -367,7 +384,7 @@ function duplicateCurrentHabit() {
   const values = formValues();
   if (!validateHabit(values, () => true)) return;
   const suffix = ' (copy)';
-  emit('duplicate', {
+  const duplicated = {
     id: `c-${crypto.randomUUID?.() || Date.now()}`,
     name: values.name.slice(0, 120 - suffix.length).trimEnd() + suffix,
     points: values.points,
@@ -380,7 +397,11 @@ function duplicateCurrentHabit() {
     time: isTimed.value ? startTime.value : timeSlot.value,
     ...scheduleFields(),
     archived: false,
-  });
+  };
+  if (reminderMode.value !== 'default') {
+    Object.assign(duplicated, applyHabitReminderMode({}, reminderMode.value));
+  }
+  emit('duplicate', duplicated);
 }
 </script>
 
@@ -638,6 +659,23 @@ function duplicateCurrentHabit() {
                 class="habit-form-input habit-form-textarea"
                 placeholder="Add a short cue or preparation note"
               ></textarea>
+            </div>
+            <div class="habit-form-group">
+              <span class="habit-form-label" id="habit-reminder-label">Reminder timing</span>
+              <div class="schedule-type-row" role="group" aria-labelledby="habit-reminder-label">
+                <button
+                  v-for="opt in reminderModeOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="schedule-pill"
+                  :class="{ 'schedule-pill--active': reminderMode === opt.value }"
+                  :aria-pressed="reminderMode === opt.value"
+                  @click="reminderMode = opt.value"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+              <p v-if="!isTimed" class="habit-pause-hint">Applies if you set a start time for this habit.</p>
             </div>
             <div class="habit-form-group">
               <label class="habit-form-label" for="habit-pause-until">Pause with auto-resume</label>

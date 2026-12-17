@@ -45,6 +45,7 @@ export function useNativeWidget() {
     complianceStatus,
     clinicalDirective,
     notificationsEnabled,
+    reminderPreferences,
   }) => {
     if (!isNative) return;
 
@@ -67,6 +68,7 @@ export function useNativeWidget() {
           complianceStatus: String(complianceStatus || 'Active Protocol'),
           clinicalDirective: String(clinicalDirective || ''),
           remindersEnabled: notificationsEnabled !== false,
+          reminderPrefsJson: JSON.stringify(reminderPreferences || {}),
         });
       }
     } catch (err) {

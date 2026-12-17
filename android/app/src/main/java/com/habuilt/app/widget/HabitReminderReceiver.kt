@@ -19,7 +19,9 @@ class HabitReminderReceiver : BroadcastReceiver() {
         if (intent?.action != HabitReminderScheduler.ACTION_HABIT_REMINDER) return
         val name = intent.getStringExtra("habit_name")?.ifBlank { "Habit" } ?: "Habit"
         val time = intent.getStringExtra("habit_time").orEmpty()
+        val leadMinutes = intent.getIntExtra("lead_minutes", 0)
         val title = if (time.isNotBlank()) "$name at $time" else name
+        val body = if (leadMinutes > 0) "Starts in $leadMinutes min." else "Starts now."
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -46,7 +48,7 @@ class HabitReminderReceiver : BroadcastReceiver() {
             .setSmallIcon(R.drawable.ic_stat_habuilt)
             .setColor(0xFFD9F27A.toInt())
             .setContentTitle(title)
-            .setContentText("Starts now.")
+            .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(content)

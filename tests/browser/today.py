@@ -1227,6 +1227,59 @@ def check_reminder_delivery(browser, url):
         print(f"PASS {width}px reminder copy, test request and failure, pause, and blocked permission", flush=True)
 
 
+def check_reminder_center_and_habit_overrides(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, HABITS)
+        saved_prefs = []
+
+        def intercept_reminder_prefs(route):
+            if route.request.method == "POST":
+                saved_prefs.append(route.request.post_data_json)
+                route.fulfill(json={"success": True, "preferences": route.request.post_data_json})
+            else:
+                route.continue_()
+
+        page.route("**/api/user-settings/reminders", intercept_reminder_prefs)
+        page.goto(url, wait_until="domcontentloaded")
+        page.get_by_role("button", name="Account", exact=True).click()
+        page.get_by_role("dialog", name="Account", exact=True).get_by_role("button", name="Settings").click()
+        dialog = page.get_by_role("dialog", name="Settings", exact=True)
+
+        dialog.get_by_role("button", name="10 min before", exact=True).click()
+        dialog.get_by_role("button", name="Quiet hours off", exact=True).click()
+        dialog.get_by_label("Quiet from").fill("22:30")
+        dialog.get_by_label("Quiet until").fill("06:15")
+        dialog.get_by_role("button", name="Hide habit names", exact=True).click()
+        save_btn = dialog.get_by_role("button", name="Save reminder rules", exact=True)
+        expect(save_btn).to_be_enabled()
+        save_btn.click()
+        expect(save_btn).to_be_disabled()
+        assert saved_prefs and saved_prefs[-1] == {
+            "leadMinutes": 10,
+            "quietEnabled": True,
+            "quietStart": "22:30",
+            "quietEnd": "06:15",
+            "hideHabitNames": True,
+        }
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        dialog.get_by_role("button", name="Close settings").click()
+
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Habits", exact=True).click()
+        panel = page.locator("#habits")
+        panel.get_by_role("button", name="Edit habit: Drink a glass of water", exact=True).click()
+        form = page.get_by_role("dialog", name="Edit habit")
+        form.locator("details.habit-form-options summary").click()
+        form.get_by_role("button", name="5m before", exact=True).click()
+        form.get_by_role("button", name="Save changes", exact=True).click()
+        expect(form).to_have_count(0)
+        water = next(h for h in modes["settings"]["custom_habits"] if h["id"] == "water")
+        assert water["reminderOffsetMinutes"] == 5 and not water.get("reminderMuted")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Reminder Center lead offset, quiet hours, privacy masking, and habit override", flush=True)
+
+
 def check_coach_sharing(browser, url):
     def open_connection(page):
         page.get_by_role("button", name="Account", exact=True).click()
@@ -1563,6 +1616,7 @@ def check():
             check_starter_selection(browser, url)
             check_install_entry(browser, url)
             check_reminder_delivery(browser, url)
+            check_reminder_center_and_habit_overrides(browser, url)
             check_coach_sharing(browser, url)
             check_calendar_focus(browser, url)
             check_internal_tab_links(browser, url)

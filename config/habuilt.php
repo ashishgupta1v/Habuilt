@@ -3,6 +3,13 @@
 return [
     'demo_user_id' => env('HABUILT_DEMO_USER_ID', '01JQ7M2X4V8K3P6R9T1W5Y7ZAB'),
 
+    'web_push' => [
+        'subject' => env('VAPID_SUBJECT', 'mailto:support@habuilt.com'),
+        'public_key' => env('VAPID_PUBLIC_KEY', ''),
+        'private_key' => env('VAPID_PRIVATE_KEY', ''),
+        'action_secret' => env('WEB_PUSH_ACTION_SECRET', ''),
+    ],
+
     'default_habits' => [
         ['name' => '4:00 AM Wake Up & Hydrate', 'points' => 3],
         ['name' => 'Exercise (HIIT)', 'points' => 2],

@@ -1,7 +1,17 @@
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, watch, onMounted, onUnmounted } from 'vue';
 import { Capacitor } from '@capacitor/core';
-import { reminderScheduleAt } from '@/lib/followUpGates';
 import { habitDueOnDate } from '@/lib/todaySummary';
+import { callLocalApi } from '@/lib/apiClient';
+import { isRetryableAccountId } from '@/lib/syncQueuePolicy';
+import {
+  normalizeReminderPreferences,
+  effectiveHabitOffsetMinutes,
+  isTimestampInQuietHours,
+  scheduleAlertWithOffset,
+  formatReminderCopy,
+  urlBase64ToUint8Array,
+  detectBrowserDeviceLabel,
+} from '@/lib/reminderPreferences';
 import { LocalNotifications } from '@capacitor/local-notifications';
 
 export function useDueNowNotifications({
@@ -12,11 +22,16 @@ export function useDueNowNotifications({
   hasCompletedDay,
   onCompleteHabit,
   habitTimeSchedule,
-  adherenceRate = 0,
-  streak = 0,
+  reminderPreferences,
+  userId,
+  onPreferencesLoaded,
 }) {
   const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
   const isWebSupported = typeof window !== 'undefined' && 'Notification' in window && 'serviceWorker' in navigator;
+  const isWebPushSupported = typeof window !== 'undefined'
+    && !isNative
+    && isWebSupported
+    && 'PushManager' in window;
   const isSupported = isNative || isWebSupported;
 
   const isStandalonePwa = typeof window !== 'undefined' && !isNative && (
@@ -36,6 +51,15 @@ export function useDueNowNotifications({
       ? localStorage.getItem('habuilt.dueNowNotifications.enabled') !== 'false'
       : true
   );
+  const webPushState = reactive({
+    serverConfigured: false,
+    supported: isWebPushSupported,
+    subscribed: false,
+    subscriptionCount: 0,
+    busy: false,
+    error: '',
+  });
+  let cachedVapidPublicKey = '';
 
   const activeNotifiedHabitSessionKey = ref(null);
   let channel = null;
@@ -85,16 +109,149 @@ export function useDueNowNotifications({
     return match ? match[1] : '';
   };
 
-  // Title is the habit name and its start time. No clinical or household copy.
-  const getNotificationCopy = (habit, sched) => {
+  const currentReminderPrefs = () => normalizeReminderPreferences(reminderPreferences?.value);
+  const currentAccountId = () => (userId && 'value' in userId ? String(userId.value || '') : String(userId || ''));
+  const isSignedInAccount = () => isRetryableAccountId(currentAccountId());
+
+  const getNotificationCopy = (habit, sched, { leadMinutes = 0, snoozed = false } = {}) => {
     const name = cleanHabitName(habit);
     const time = clockLabel(sched?.start);
+    const prefs = currentReminderPrefs();
+    const formatted = formatReminderCopy({
+      habitName: name,
+      startTime: time,
+      leadMinutes,
+      snoozed,
+      hideHabitNames: prefs.hideHabitNames,
+    });
     return {
-      title: time ? `${name} at ${time}` : name,
-      body: 'Starts now.',
+      title: formatted.title,
+      body: formatted.body,
+      visibleName: formatted.visibleName,
       time,
       actionTitle: 'Open',
     };
+  };
+
+  const getActiveWebPushSubscription = async () => {
+    if (!isWebPushSupported) return null;
+    try {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (!registration?.pushManager) return null;
+      return await registration.pushManager.getSubscription();
+    } catch {
+      return null;
+    }
+  };
+
+  const postPushSubscription = async (subJson) => {
+    if (!subJson?.endpoint || !isSignedInAccount()) return null;
+    return await callLocalApi('/api/push/subscriptions', 'POST', {
+      endpoint: subJson.endpoint,
+      keys: subJson.keys || {},
+      contentEncoding: 'aes128gcm',
+      device_label: detectBrowserDeviceLabel(),
+    }, { returnError: true });
+  };
+
+  const syncWebPushConfig = async () => {
+    if (isNative || !isSignedInAccount()) {
+      webPushState.serverConfigured = false;
+      webPushState.subscribed = false;
+      webPushState.subscriptionCount = 0;
+      return null;
+    }
+    try {
+      const sub = await getActiveWebPushSubscription();
+      const endpointQuery = sub?.endpoint ? `?endpoint=${encodeURIComponent(sub.endpoint)}` : '';
+      const cfg = await callLocalApi(`/api/push/config${endpointQuery}`, 'GET', null, { returnError: true });
+      if (!cfg || cfg.error || cfg.offline || cfg.status >= 400) return null;
+      webPushState.serverConfigured = Boolean(cfg.enabled);
+      cachedVapidPublicKey = String(cfg.vapidPublicKey || '');
+      webPushState.subscriptionCount = Number(cfg.subscriptionCount || 0);
+      webPushState.subscribed = Boolean(sub && cfg.currentEndpointRegistered);
+      if (cfg.preferences && typeof onPreferencesLoaded === 'function') {
+        onPreferencesLoaded(cfg.preferences);
+      }
+      return cfg;
+    } catch {
+      return null;
+    }
+  };
+
+  const subscribeWebPush = async () => {
+    if (isNative || !isWebPushSupported || !isSignedInAccount()) return false;
+    if (permissionState.value !== 'granted') return false;
+    webPushState.busy = true;
+    webPushState.error = '';
+    try {
+      if (!cachedVapidPublicKey) {
+        await syncWebPushConfig();
+      }
+      if (!cachedVapidPublicKey) {
+        webPushState.error = 'Web Push keys are not configured on the server.';
+        return false;
+      }
+      const registration = await navigator.serviceWorker.ready;
+      if (!registration?.pushManager) return false;
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(cachedVapidPublicKey),
+        });
+      }
+      const res = await postPushSubscription(subscription.toJSON());
+      if (res?.success) {
+        webPushState.subscribed = true;
+        webPushState.subscriptionCount = Number(res.subscriptionCount || 1);
+        return true;
+      }
+      webPushState.error = res?.error || 'Could not register Web Push subscription.';
+      return false;
+    } catch {
+      webPushState.error = 'Browser blocked or cancelled push registration.';
+      return false;
+    } finally {
+      webPushState.busy = false;
+    }
+  };
+
+  const unsubscribeWebPush = async () => {
+    if (isNative || !isWebPushSupported) {
+      webPushState.subscribed = false;
+      return true;
+    }
+    webPushState.busy = true;
+    webPushState.error = '';
+    try {
+      const subscription = await getActiveWebPushSubscription();
+      const endpoint = subscription?.endpoint || '';
+      if (isSignedInAccount() && endpoint) {
+        const res = await callLocalApi('/api/push/subscriptions', 'DELETE', { endpoint }, { returnError: true });
+        if (res?.success) {
+          webPushState.subscriptionCount = Number(res.subscriptionCount || 0);
+        }
+      }
+      if (subscription) {
+        await subscription.unsubscribe().catch(() => false);
+      }
+      webPushState.subscribed = false;
+      return true;
+    } finally {
+      webPushState.busy = false;
+    }
+  };
+
+  const toggleWebPush = async () => {
+    if (webPushState.subscribed) {
+      return !(await unsubscribeWebPush());
+    }
+    if (permissionState.value !== 'granted') {
+      const granted = await requestPermission();
+      if (!granted) return false;
+    }
+    return await subscribeWebPush();
   };
 
   // Initialize Native Action Types
@@ -173,6 +330,9 @@ export function useDueNowNotifications({
           notificationsEnabled.value = true;
           localStorage.setItem('habuilt.dueNowNotifications.enabled', 'true');
           markScheduleSaved();
+          if (webPushState.serverConfigured && isWebPushSupported) {
+            await subscribeWebPush();
+          }
           await scheduleDailyHabitAlerts(true);
           syncDueNowNotification();
           return true;
@@ -213,6 +373,9 @@ export function useDueNowNotifications({
       notificationsEnabled.value = true;
       localStorage.setItem('habuilt.dueNowNotifications.enabled', 'true');
       markScheduleSaved();
+      if (!isNative && webPushState.serverConfigured && isWebPushSupported && !webPushState.subscribed) {
+        await subscribeWebPush();
+      }
       await scheduleDailyHabitAlerts(true);
       syncDueNowNotification();
       return true;
@@ -222,6 +385,9 @@ export function useDueNowNotifications({
     localStorage.removeItem('habuilt.last_scheduled_date');
     dismissDueNowNotification();
     pauseScheduledHabitAlerts();
+    if (!isNative && webPushState.subscribed) {
+      await unsubscribeWebPush();
+    }
     return false;
   };
 
@@ -322,6 +488,7 @@ export function useDueNowNotifications({
       const webAlerts = [];
       const nativeAlerts = [];
 
+      const prefs = currentReminderPrefs();
       for (const dayOffset of [0, 1]) {
         const when = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset);
         const alertDay = when.getDate();
@@ -330,17 +497,22 @@ export function useDueNowNotifications({
           if (dayOffset === 0 && hasCompletedDay && hasCompletedDay(h, alertDay)) continue;
           if (dayOffset === 0 && isHabitNotifiedToday(h.id, alertDay)) continue;
 
+          const offsetMins = effectiveHabitOffsetMinutes(h, prefs);
+          if (offsetMins === null) continue;
+
           const sched = habitTimeSchedule?.[h.id];
           if (!sched || !sched.start) continue;
 
-          const scheduled = reminderScheduleAt(sched.start, when);
+          const scheduled = scheduleAlertWithOffset(sched.start, when, offsetMins);
           if (!scheduled || scheduled.triggerTimestamp <= now.getTime() + 15000) continue;
+          if (isTimestampInQuietHours(scheduled.triggerTimestamp, prefs)) continue;
+
           const [eh, em] = (sched.end || '23:59').split(':').map(Number);
           const endTime = new Date(when.getFullYear(), when.getMonth(), when.getDate(), eh, em, 0);
-          const copy = getNotificationCopy(h, sched);
+          const copy = getNotificationCopy(h, sched, { leadMinutes: scheduled.leadMinutes });
           const alert = {
             habitId: h.id,
-            habitName: cleanHabitName(h),
+            habitName: copy.visibleName,
             title: copy.title,
             body: copy.body,
             time: copy.time,
@@ -350,7 +522,7 @@ export function useDueNowNotifications({
             at: scheduled.at,
           };
           if (isNative) nativeAlerts.push(alert);
-          else webAlerts.push(alert);
+          else if (!webPushState.subscribed) webAlerts.push(alert);
         }
       }
 
@@ -448,10 +620,19 @@ export function useDueNowNotifications({
       return;
     }
 
+    const prefs = currentReminderPrefs();
+    const offsetMins = effectiveHabitOffsetMinutes(habit, prefs);
+    if (offsetMins === null) {
+      return;
+    }
+
     const notifId = hashHabitId(habit.id);
     const sched = habitTimeSchedule?.[habit.id];
-    const copy = getNotificationCopy(habit, sched);
-    const startAt = reminderScheduleAt(sched?.start, new Date());
+    const startAt = scheduleAlertWithOffset(sched?.start, new Date(), offsetMins);
+    if (startAt && isTimestampInQuietHours(startAt.triggerTimestamp, prefs)) {
+      return;
+    }
+    const copy = getNotificationCopy(habit, sched, { leadMinutes: startAt?.leadMinutes ?? offsetMins });
 
     // 1. Native Android Local Notification at the saved start (or immediate if already inside window).
     if (isNative && startAt) {
@@ -484,8 +665,8 @@ export function useDueNowNotifications({
         console.warn('Native local notification dispatch warning:', e);
       }
     }
-    // 2. Web / Service Worker fallback
-    else if (isWebSupported) {
+    // 2. Web / Service Worker fallback (when background Web Push isn't handling this browser)
+    else if (isWebSupported && !webPushState.subscribed) {
       try {
         const sw = await getActiveServiceWorker();
         if (sw?.target) {
@@ -493,7 +674,7 @@ export function useDueNowNotifications({
             type: 'SHOW_DUE_NOW_NOTIFICATION',
             payload: {
               habitId: habit.id,
-              habitName: cleanHabitName(habit),
+              habitName: copy.visibleName,
               title: copy.title,
               time: copy.time,
               timeLabel: copy.time,
@@ -618,7 +799,7 @@ export function useDueNowNotifications({
       } catch { /* channel fallback */ }
     }
 
-    handleSwMessage = (event) => {
+    handleSwMessage = async (event) => {
       if (event.data?.type === 'HABIT_COMPLETED_VIA_NOTIFICATION') {
         const { habitId, day } = event.data;
         if (habitId && day && onCompleteHabit) {
@@ -626,6 +807,9 @@ export function useDueNowNotifications({
           onCompleteHabit(habitId, Number(day));
           dismissDueNowNotification(habitId);
         }
+      } else if (event.data?.type === 'PUSH_SUBSCRIPTION_CHANGED' && event.data?.subscription) {
+        await postPushSubscription(event.data.subscription);
+        await syncWebPushConfig();
       }
     };
 
@@ -699,6 +883,15 @@ export function useDueNowNotifications({
         console.warn('Native test notification error:', e);
       }
     } else if (isWebSupported) {
+      if (webPushState.subscribed && webPushState.serverConfigured && isSignedInAccount()) {
+        try {
+          const sub = await getActiveWebPushSubscription();
+          const res = await callLocalApi('/api/push/test', 'POST', {
+            endpoint: sub?.endpoint || '',
+          }, { returnError: true });
+          if (res?.success) return true;
+        } catch { /* fall through cleanly */ }
+      }
       const options = {
         body,
         icon: '/icons/icon-192x192.png',
@@ -722,6 +915,62 @@ export function useDueNowNotifications({
       } catch (e) {
         console.warn('Browser test notification error:', e);
       }
+    }
+    return false;
+  };
+
+  const snoozeReminder = async (habitId, habitName = 'Habit', minutes = 10) => {
+    if (!habitId) return false;
+    const prefs = currentReminderPrefs();
+    const visibleName = prefs.hideHabitNames ? 'Scheduled habit' : (String(habitName || 'Habit').trim() || 'Habit');
+    if (isNative) {
+      try {
+        await LocalNotifications.schedule({
+          notifications: [{
+            id: hashHabitId(`snooze-${habitId}`),
+            title: visibleName,
+            body: 'Snoozed reminder.',
+            channelId: 'habuilt_reminders',
+            actionTypeId: 'HABUILT_HABIT_ACTION',
+            extra: { habitId, day: Number(currentDay?.value || new Date().getDate()) },
+            schedule: { at: new Date(Date.now() + minutes * 60000), allowWhileIdle: true },
+            foreground: true,
+            isExactNotification: exactAlarmState.value === 'granted',
+            sound: 'default',
+            smallIcon: 'ic_stat_habuilt',
+            iconColor: '#D9F27A',
+          }],
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    if (isSignedInAccount() && webPushState.subscribed && webPushState.serverConfigured) {
+      const res = await callLocalApi('/api/push/snooze', 'POST', {
+        habit_id: habitId,
+        minutes,
+      }, { returnError: true });
+      if (res?.success) return true;
+    }
+    if (isWebSupported) {
+      try {
+        const sw = await getActiveServiceWorker();
+        if (sw?.target) {
+          sw.target.postMessage({
+            type: 'SNOOZE_HABIT_ALERT',
+            payload: {
+              habitId,
+              habitName: visibleName,
+              title: visibleName,
+              body: 'Snoozed reminder.',
+              day: Number(currentDay?.value || new Date().getDate()),
+              triggerTimestamp: Date.now() + minutes * 60000,
+            },
+          });
+          return true;
+        }
+      } catch { /* fallback below */ }
     }
     return false;
   };
@@ -754,10 +1003,15 @@ export function useDueNowNotifications({
     permissionState,
     exactAlarmState,
     notificationsEnabled,
+    webPushState,
+    syncWebPushConfig,
+    toggleWebPush,
+    snoozeReminder,
     requestPermission,
     recheckPermission: checkInitialPermission,
     openExactAlarmSettings,
     armSavedSchedule,
+    scheduleDailyHabitAlerts,
     toggleNotifications,
     sendTestNotification,
     syncDueNowNotification,

@@ -100,6 +100,7 @@ import { useDueNowNotifications } from '@/Composables/useDueNowNotifications';
 import { useNativeWidget } from '@/Composables/useNativeWidget';
 import { widgetConfirmedDays, mergeGuestWidgetDays } from '@/lib/widgetSnapshot';
 import { normalizeHabuiltTab } from '@/lib/habuiltDeepLink';
+import { defaultReminderPreferences, normalizeReminderPreferences } from '@/lib/reminderPreferences';
 import { useAppBadging } from '@/Composables/useAppBadging';
 import { useCircadianAtmosphere } from '@/Composables/useCircadianAtmosphere';
 import {
@@ -2377,6 +2378,33 @@ const cycleDayType = () => {
 };
 const toggleTravelMode = cycleDayType; // Backward-compatible alias
 
+const readLocalReminderPreferences = (ownerId) => {
+  if (typeof localStorage === 'undefined') return defaultReminderPreferences();
+  try {
+    const raw = localStorage.getItem(`habuilt.reminder_preferences.${ownerId || 'guest'}`);
+    return normalizeReminderPreferences(raw ? JSON.parse(raw) : null);
+  } catch {
+    return defaultReminderPreferences();
+  }
+};
+
+const writeLocalReminderPreferences = (ownerId, prefs) => {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(
+      `habuilt.reminder_preferences.${ownerId || 'guest'}`,
+      JSON.stringify(normalizeReminderPreferences(prefs)),
+    );
+  } catch { /* storage optional */ }
+};
+
+const reminderPreferences = ref(readLocalReminderPreferences(effectiveUserId.value));
+const reminderPrefsSaving = ref(false);
+
+watch(effectiveUserId, (ownerId) => {
+  reminderPreferences.value = readLocalReminderPreferences(ownerId);
+});
+
 // ── PWA Due Now Notification & Background 1-Tap Action Hook ──
 const {
   isSupported: notificationsSupported,
@@ -2386,9 +2414,14 @@ const {
   permissionState: notificationPermission,
   exactAlarmState,
   notificationsEnabled: dueNowNotificationsEnabled,
+  webPushState,
+  syncWebPushConfig,
+  toggleWebPush,
+  snoozeReminder,
   recheckPermission: recheckNotificationPermission,
   openExactAlarmSettings,
   armSavedSchedule,
+  scheduleDailyHabitAlerts,
   toggleNotifications: toggleDueNowNotifications,
   sendTestNotification,
   syncDueNowNotification,
@@ -2402,9 +2435,60 @@ const {
   hasCompletedDay,
   onCompleteHabit: markHabitCompletedDirectly,
   habitTimeSchedule,
-  adherenceRate: consistencyScore,
-  streak: systemStreak,
+  reminderPreferences,
+  userId: effectiveUserId,
+  onPreferencesLoaded: (prefs) => {
+    const normalized = normalizeReminderPreferences(prefs);
+    reminderPreferences.value = normalized;
+    writeLocalReminderPreferences(effectiveUserId.value, normalized);
+  },
 });
+
+const handleToggleWebPush = async () => {
+  const active = await toggleWebPush();
+  if (active) {
+    showToast('Background Web Push enabled on this browser.');
+  } else if (webPushState.error) {
+    showToast(webPushState.error);
+  } else {
+    showToast('Background Web Push paused on this browser.');
+  }
+};
+
+const handleSaveReminderPreferences = async (nextPrefs) => {
+  const normalized = normalizeReminderPreferences(nextPrefs);
+  reminderPreferences.value = normalized;
+  writeLocalReminderPreferences(effectiveUserId.value, normalized);
+  scheduleDailyHabitAlerts?.(true);
+  pushToNativeWidget();
+
+  if (!signedInPoints()) {
+    showToast('Reminder rules saved on this device.');
+    return;
+  }
+
+  reminderPrefsSaving.value = true;
+  try {
+    const res = await callLocalApi('/api/user-settings/reminders', 'POST', normalized, { returnError: true });
+    if (res?.success && res.preferences) {
+      const serverNormalized = normalizeReminderPreferences(res.preferences);
+      reminderPreferences.value = serverNormalized;
+      writeLocalReminderPreferences(effectiveUserId.value, serverNormalized);
+      pushToNativeWidget();
+      showToast('Reminder rules saved.');
+    } else if (res?.offline || res?.error) {
+      showToast('Reminder rules saved on this device.');
+    }
+  } finally {
+    reminderPrefsSaving.value = false;
+  }
+};
+
+const handleSnoozeHabit = async ({ habitId, habitName } = {}) => {
+  if (!habitId) return;
+  const ok = await snoozeReminder(habitId, habitName, 10);
+  showToast(ok ? 'Reminder snoozed for 10 minutes.' : 'Could not schedule snooze on this device.');
+};
 
 const handleToggleDueNowNotifications = async () => {
   const enabled = await toggleDueNowNotifications();
@@ -2435,10 +2519,11 @@ const handleRecheckNotificationPermission = async () => {
 const todayReminderSlots = computed(() => {
   const timed = [];
   for (const { habit } of todayChecklist.value.remaining) {
+    if (habit?.reminderMuted === true) continue;
     const start = getScheduleForHabit(habit)?.start || habit?.startTime || '';
     if (start) {
       const cleanName = String(habit?.name || 'Habit').replace(/^\d{1,2}:\d{2}\s*/, '').trim() || 'Habit';
-      timed.push({ time: start, name: cleanName });
+      timed.push({ habitId: String(habit.id), time: start, name: cleanName });
     }
   }
   timed.sort((a, b) => a.time.localeCompare(b.time));
@@ -2451,6 +2536,7 @@ const todayNextAlertPreview = computed(() => {
   const upcoming = todayReminderSlots.value.find((slot) => slot.time >= clock) || null;
   const timedCount = todayScheduledHabits.value.filter((habit) => Boolean(getScheduleForHabit(habit)?.start || habit?.startTime)).length;
   return {
+    habitId: upcoming?.habitId || '',
     time: upcoming?.time || '',
     name: upcoming?.name || '',
     timedCount,
@@ -2544,6 +2630,8 @@ const pushToNativeWidget = () => {
         customDays: recurring.type === 'custom' ? recurring.days : null,
         pausedUntil: h.pausedUntil || null,
         skippedDates: Array.isArray(h.skippedDates) ? h.skippedDates : [],
+        reminderOffsetMinutes: h.reminderOffsetMinutes ?? null,
+        reminderMuted: h.reminderMuted === true,
         hint: h.hint || h.instruction || h.description || '',
         isTimed: h.isTimed !== false,
       };
@@ -2564,6 +2652,7 @@ const pushToNativeWidget = () => {
       complianceStatus: '',
       clinicalDirective: '',
       notificationsEnabled: dueNowNotificationsEnabled.value && notificationPermission.value !== 'denied',
+      reminderPreferences: reminderPreferences.value,
     });
   } catch (e) {
     console.warn('Widget sync error:', e);
@@ -3305,10 +3394,15 @@ const syncCloudState = async (force = false) => {
         if (settingsData.enhanced_state) enhancedState.value = { ...enhancedState.value, ...settingsData.enhanced_state };
         if (settingsData.biomarkers && typeof settingsData.biomarkers === 'object') biomarkersState.value = { ...biomarkersState.value, ...settingsData.biomarkers };
         if (settingsData.hydration_ml !== undefined) hydrationMlState.value = Number(settingsData.hydration_ml) || 0;
+        if (settingsData.reminder_preferences && typeof settingsData.reminder_preferences === 'object') {
+          reminderPreferences.value = normalizeReminderPreferences(settingsData.reminder_preferences);
+          writeLocalReminderPreferences(effectiveUserId.value, reminderPreferences.value);
+        }
         armSavedSchedule();
       }
       await enqueueSavedListPersist({ source: 'sync', settings: settingsRow, ledgerRows: latestLedgerRows, editorVersion });
     }
+    await syncWebPushConfig();
     await refreshRewardAccount();
     await refreshSundayReview();
 
@@ -3680,6 +3774,8 @@ function cleanUpdatedHabit(existing, patch) {
   const merged = existing ? { ...existing, ...patch } : { ...patch };
   if (patch.pausedUntil === null) delete merged.pausedUntil;
   if (patch.skippedDates === null) delete merged.skippedDates;
+  if (patch.reminderOffsetMinutes === null) delete merged.reminderOffsetMinutes;
+  if (patch.reminderMuted === false) delete merged.reminderMuted;
   return merged;
 }
 
@@ -4915,6 +5011,9 @@ onBeforeUnmount(() => {
         :next-reminder-preview="todayNextAlertPreview"
         :reminder-test-message="reminderTestMessage"
         :reminder-test-pending="reminderTestStatus === 'pending'"
+        :reminder-preferences="reminderPreferences"
+        :reminder-prefs-saving="reminderPrefsSaving"
+        :web-push-state="webPushState"
         :progressive-settings="progressiveSettings"
         :tier-thresholds="tierThresholds"
         :today-possible-daily-points="todayPossibleDailyPoints"
@@ -4941,6 +5040,9 @@ onBeforeUnmount(() => {
         @test-notification="handleSendTestNotification"
         @recheck-notifications="handleRecheckNotificationPermission"
         @request-exact-alarm="openExactAlarmSettings"
+        @toggle-web-push="handleToggleWebPush"
+        @save-reminder-preferences="handleSaveReminderPreferences"
+        @snooze-habit="handleSnoozeHabit"
         @open-data-backup="isDataBackupModalOpen = true"
         @open-calendar-sync="openCalendarAfterSettings"
         @toast="msg => showToast(msg)"

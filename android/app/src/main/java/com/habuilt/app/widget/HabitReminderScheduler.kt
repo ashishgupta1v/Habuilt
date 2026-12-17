@@ -27,7 +27,13 @@ object HabitReminderScheduler {
             }
             val habits = JSONArray(prefs.getString("habits_json", "[]") ?: "[]")
             val schedule = JSONObject(prefs.getString("schedule_json", "{}") ?: "{}")
-            val next = HabitScheduleFilter.nextStart(habits, schedule, snapshotDate = prefs.getString("snapshot_date", "") ?: "") ?: run {
+            val reminderPrefs = runCatching { JSONObject(prefs.getString("reminder_preferences_json", "{}") ?: "{}") }.getOrNull()
+            val next = HabitScheduleFilter.nextStart(
+                habits,
+                schedule,
+                snapshotDate = prefs.getString("snapshot_date", "") ?: "",
+                reminderPrefs = reminderPrefs,
+            ) ?: run {
                 cancel(context)
                 return
             }
@@ -37,6 +43,7 @@ object HabitReminderScheduler {
                 action = ACTION_HABIT_REMINDER
                 putExtra("habit_name", next.name)
                 putExtra("habit_time", next.time)
+                putExtra("lead_minutes", next.leadMinutes)
             }
             val pending = PendingIntent.getBroadcast(
                 context,

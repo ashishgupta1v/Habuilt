@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\AccountProductController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BrowserSessionController;
 use App\Http\Controllers\Api\HabitLedgerApiController;
+use App\Http\Controllers\Api\PushController;
 use App\Http\Controllers\Api\ReadinessController;
 use App\Http\Controllers\Api\TelemetryApiController;
 use App\Http\Controllers\Api\ZoetiCoachProxyController;
@@ -17,6 +18,7 @@ Route::get('/health', fn () => response()->json(['status' => 'healthy', 'server'
 Route::get('/ready', ReadinessController::class);
 Route::get('/telemetry/health', [TelemetryApiController::class, 'health']);
 Route::post('/telemetry/tunnel', [TelemetryApiController::class, 'tunnel'])->middleware('throttle:30,1');
+Route::post('/push/action', [PushController::class, 'handleSignedAction'])->middleware('throttle:60,1');
 
 // Habuilt Auth & Session Endpoints (refresh token is an httpOnly cookie on web).
 Route::middleware('throttle:20,1')->group(function (): void {
@@ -45,7 +47,15 @@ Route::middleware([VerifyApiAuthorization::class])->group(function (): void {
     Route::get('/user-settings', [HabitLedgerApiController::class, 'getUserSettings']);
     Route::post('/user-settings', [HabitLedgerApiController::class, 'saveUserSettings']);
     Route::post('/user-settings/time-zone', [HabitLedgerApiController::class, 'saveTimeZone']);
+    Route::post('/user-settings/reminders', [PushController::class, 'savePreferences']);
     Route::post('/guest-import', [HabitLedgerApiController::class, 'importGuest']);
+
+    // Web Push subscriptions, test alert, and snooze
+    Route::get('/push/config', [PushController::class, 'config']);
+    Route::post('/push/subscriptions', [PushController::class, 'storeSubscription']);
+    Route::delete('/push/subscriptions', [PushController::class, 'destroySubscription']);
+    Route::post('/push/test', [PushController::class, 'sendTest'])->middleware('throttle:12,1');
+    Route::post('/push/snooze', [PushController::class, 'snoozeHabit']);
 
     // User Protocols
     Route::get('/user-protocols', [HabitLedgerApiController::class, 'getUserProtocols']);

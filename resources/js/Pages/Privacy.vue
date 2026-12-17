@@ -128,7 +128,7 @@ const scrollToSection = (id) => {
             <p>Your data is used solely to provide and improve the Habuilt Operating System:</p>
             <ul class="styled-list">
               <li>Keeping today's checklist, the weekly review, and the points already stored on each check-in.</li>
-              <li>Scheduling a reminder on this device at a habit's saved start time. Habuilt does not send email, SMS, or web push for reminders.</li>
+              <li>Scheduling reminders on this device or via optional opt-in browser Web Push (end-to-end encrypted via VAPID) at your chosen lead time. You can pause Web Push or mask habit names in Reminders at any time.</li>
               <li>With your opt-in, forwarding new habit events to ZoetiCoach and reading back your adherence. Disconnect in Insights to stop future sharing.</li>
               <li>Syncing progress across multiple devices (phone, desktop web, tablet).</li>
             </ul>
@@ -166,7 +166,7 @@ const scrollToSection = (id) => {
             <p>Depending on your location, you have statutory rights regarding your personal information:</p>
             <ul class="styled-list">
               <li><strong>Right to Access:</strong> Request a complete copy of your habit check-ins, custom protocols, and account metadata.</li>
-              <li><strong>Right to Portability:</strong> Download a JSON file of your check-ins, settings, protocols, biomarkers, and monthly state from Protocol Settings. The file contains the signed-in account only.</li>
+              <li><strong>Right to Portability:</strong> Download a JSON file of your check-ins, settings, protocols, biomarkers, push subscription metadata, and monthly state from Protocol Settings. The file contains the signed-in account only.</li>
               <li><strong>Right to Rectification:</strong> Edit or correct any inaccurate habit details directly in the interface.</li>
               <li><strong>Right to Erasure:</strong> Delete your account identity, refresh sessions, and all app rows tied to your account.</li>
             </ul>
@@ -179,7 +179,7 @@ const scrollToSection = (id) => {
               <span>6. Delete your account</span>
             </h2>
             <p>
-              Signed-in people can delete their own account from Protocol Settings. Deletion atomically removes that person's account identity, active refresh tokens, habit check-ins, settings, protocols, biomarkers, household days, rewards, and partner rows where that person is a party on the Hostinger PostgreSQL database. Browser storage and the phone widget snapshot are not encrypted. Points are not cash.
+              Signed-in people can delete their own account from Protocol Settings. Deletion atomically removes that person's account identity, active refresh tokens, push subscriptions, push dispatch logs, habit check-ins, settings, protocols, biomarkers, household days, rewards, and partner rows where that person is a party on the Hostinger PostgreSQL database. Browser storage and the phone widget snapshot are not encrypted. Points are not cash.
             </p>
             <div class="callout-box rose-box">
               <div class="callout-title">How to delete your app data:</div>

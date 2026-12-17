@@ -22,6 +22,8 @@ const HABIT_FIELDS = [
   'archived',
   'pausedUntil',
   'skippedDates',
+  'reminderOffsetMinutes',
+  'reminderMuted',
 ];
 
 export function habitDefinition(habit) {
