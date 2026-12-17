@@ -68,7 +68,7 @@ export function useHabitScheduler(currentClock, activeProtocol = null) {
   };
 
   const getScheduleForHabit = (habit) => {
-    if (!habit) return null;
+    if (!habit || habit.isTimed === false) return null;
     if (habit.startTime) {
       return { start: String(habit.startTime), end: habit.endTime || endFromStart(habit.startTime, 30) };
     }

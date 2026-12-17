@@ -120,16 +120,30 @@ class HabitScheduleFilterTest {
                     .put("startTime", "09:00")
             )
 
-        val next = HabitReminderScheduler.nextStart(habits, JSONObject(), monday)
+        val next = HabitScheduleFilter.nextStart(habits, JSONObject(), monday)
         assertNotNull(next)
         assertEquals("Deep work", next?.name)
         assertEquals("09:00", next?.time)
 
-        val empty = HabitReminderScheduler.nextStart(
+        val empty = HabitScheduleFilter.nextStart(
             JSONArray().put(JSONObject().put("id", "arch").put("name", "Old").put("startTime", "08:00").put("archived", true)),
             JSONObject(),
             monday,
         )
         assertNull(empty)
+    }
+
+    @Test
+    fun pastMonthCheckInsDoNotBecomeKeptTodayAndReminderCanResumeAfterAWeek() {
+        val now = cal(2026, Calendar.DECEMBER, 7, 7)
+        val habit = JSONObject().put("id", "water").put("name", "Water")
+            .put("startTime", "08:00").put("completed_days", JSONArray().put(7))
+        val habits = JSONArray().put(habit)
+        assertEquals(0, HabitScheduleFilter.selectToday(habits, JSONObject(), now, "2026-11-07").keptCount)
+        assertEquals(1, HabitScheduleFilter.selectToday(habits, JSONObject(), now, "2026-12-07").keptCount)
+        habit.put("pausedUntil", "2026-12-14")
+        habit.put("skippedDates", JSONArray().put("2026-12-14"))
+        val next = HabitScheduleFilter.nextStart(habits, JSONObject(), now, "2026-11-07")
+        assertEquals(cal(2026, Calendar.DECEMBER, 15, 8).timeInMillis, next?.atMillis)
     }
 }

@@ -8,8 +8,6 @@ import android.os.Build
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Calendar
-import java.util.Locale
 
 /**
  * Schedules one local notification at the next saved habit start.
@@ -29,7 +27,7 @@ object HabitReminderScheduler {
             }
             val habits = JSONArray(prefs.getString("habits_json", "[]") ?: "[]")
             val schedule = JSONObject(prefs.getString("schedule_json", "{}") ?: "{}")
-            val next = nextStart(habits, schedule) ?: run {
+            val next = HabitScheduleFilter.nextStart(habits, schedule, snapshotDate = prefs.getString("snapshot_date", "") ?: "") ?: run {
                 cancel(context)
                 return
             }
@@ -73,34 +71,4 @@ object HabitReminderScheduler {
         alarmManager.cancel(pending)
     }
 
-    data class NextStart(val name: String, val time: String, val atMillis: Long)
-
-    fun nextStart(habits: JSONArray, schedule: JSONObject, now: Calendar = Calendar.getInstance()): NextStart? {
-        var best: NextStart? = null
-        for (offset in 0..1) {
-            val day = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, offset) }
-            val dayNumber = day.get(Calendar.DAY_OF_MONTH)
-            for (index in 0 until habits.length()) {
-                val habit = habits.optJSONObject(index) ?: continue
-                if (!HabitScheduleFilter.isScheduledOnDate(habit, day)) continue
-                if (offset == 0 && HabitScheduleFilter.isCompletedOnDay(habit, dayNumber)) continue
-                val window = HabitScheduleFilter.getScheduleForHabit(habit, schedule) ?: continue
-                val at = (day.clone() as Calendar).apply {
-                    set(Calendar.HOUR_OF_DAY, window.startMins / 60)
-                    set(Calendar.MINUTE, window.startMins % 60)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }
-                if (at.timeInMillis <= now.timeInMillis + 15000) continue
-                if (best == null || at.timeInMillis < best.atMillis) {
-                    val hour = window.startMins / 60
-                    val minute = window.startMins % 60
-                    val time = String.format(Locale.US, "%02d:%02d", hour, minute)
-                    val name = HabitScheduleFilter.cleanHabitName(habit.optString("name", "Habit"))
-                    best = NextStart(name, time, at.timeInMillis)
-                }
-            }
-        }
-        return best
-    }
 }

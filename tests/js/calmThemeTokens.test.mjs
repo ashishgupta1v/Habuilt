@@ -467,7 +467,8 @@ test('Phase 4A upgrades Android widget parity, Asset Links, and Calm CalendarSyn
   assert.match(scheduleFilterKt, /skippedDates/);
   assert.match(dueNowWidgetKt, /HabitScheduleFilter\.selectToday/);
   assert.match(compactWidgetKt, /HabitScheduleFilter\.selectToday/);
-  assert.match(reminderSchedulerKt, /HabitScheduleFilter\.isScheduledOnDate/);
+  assert.match(reminderSchedulerKt, /HabitScheduleFilter\.nextStart/);
+  assert.match(scheduleFilterKt, /isScheduledOnDate\(habit, day\)/);
   assert.doesNotMatch(dueNowWidgetKt, /Morning Focus Block|⭐|🔥|⏰|🎯/);
   assert.doesNotMatch(widgetLayout, /⭐|🔥|⏰|🎯|✓|💡|Open Dashboard|MARK DONE/);
   assert.match(compactLayout, /btn_compact_keep/);

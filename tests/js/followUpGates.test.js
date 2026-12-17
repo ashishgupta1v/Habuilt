@@ -274,7 +274,8 @@ test('Android and PWA reminders rotate SW cache, honor pause state, and drop pic
   assert.doesNotMatch(hook, /⚡|⏰|#10B981/);
 
   assert.match(scheduler, /reminders_enabled/);
-  assert.match(scheduler, /isScheduledOnDate\(habit, day\)/);
+  assert.match(scheduler, /HabitScheduleFilter\.nextStart/);
+  assert.match(scheduleFilter, /isScheduledOnDate\(habit, day\)/);
   assert.match(scheduleFilter, /habit\.optString\("pausedUntil"/);
   assert.match(scheduleFilter, /habit\.optJSONArray\("skippedDates"/);
   assert.match(receiver, /R\.drawable\.ic_stat_habuilt/);

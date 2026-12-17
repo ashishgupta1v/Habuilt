@@ -62,7 +62,7 @@ test('buildCalendarBlocks uses real timed active habits and maps recurrence rule
   assert.equal(blocks[1].startDateKey, '2026-12-14');
 });
 
-test('habitRrule shifts first date for active pause windows and builds valid RFC 5545 ICS and deep links', () => {
+test('habitRrule shifts first date for active pause windows and builds valid RFC 5545 ICS and deep links', async () => {
   const pausedHabit = {
     id: 'stretch',
     name: 'Stretch break',
@@ -84,12 +84,14 @@ test('habitRrule shifts first date for active pause windows and builds valid RFC
   assert.equal(blocks[0].startDateKey, '2026-12-16'); // Wednesday on resume date
   assert.equal(blocks[0].endTime, '15:30'); // 30m default
 
-  const ics = buildHabitsIcs({
+  const ics = await buildHabitsIcs({
     blocks,
     timeZone: 'America/New_York',
     dtStampDate: '2026-12-12',
   });
   assert.match(ics, /X-WR-TIMEZONE:America\/New_York/);
+  assert.match(ics, /BEGIN:VTIMEZONE\r\nTZID:America\/New_York/);
+  assert.match(ics, /BEGIN:DAYLIGHT/);
   assert.match(ics, /DTSTART;TZID=America\/New_York:20261216T150000/);
   assert.match(ics, /DTEND;TZID=America\/New_York:20261216T153000/);
   assert.match(ics, /RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR/);
@@ -104,4 +106,23 @@ test('habitRrule shifts first date for active pause windows and builds valid RFC
   const oUrl = buildOutlookCalendarUrl(blocks[0]);
   assert.match(oUrl, /startdt=2026-12-16T15%3A00%3A00/);
   assert.equal(resolveCalendarTimeZone('Invalid/Zone') !== 'Invalid/Zone', true);
+});
+
+test('calendar blocks preserve overnight duration, next active day, and skipped recurrence dates', async () => {
+  const habit = { id: 'late/night', name: 'Night walk', startTime: '23:50', endTime: '00:20', scheduleType: 'daily',
+    pausedUntil: '2026-12-08', skippedDates: ['2026-12-08', '2026-12-10'], hint: 'नमस्ते'.repeat(30) };
+  const blocks = buildCalendarBlocks({ todayKey: '2026-12-07', habits: [habit, { id: 'untimed', name: '08:00 journal', isTimed: false }] });
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].startDateKey, '2026-12-09');
+  assert.equal(blocks[0].endDateKey, '2026-12-10');
+  assert.equal(blocks[0].duration, '30m');
+  const ics = await buildHabitsIcs({ blocks, timeZone: 'Asia/Calcutta', dtStampDate: '2026-12-07' });
+  assert.match(ics, /DTSTART;TZID=Asia\/Kolkata:20261209T235000/);
+  assert.match(ics, /DTEND;TZID=Asia\/Kolkata:20261210T002000/);
+  assert.match(ics, /EXDATE;TZID=Asia\/Kolkata:20261210T235000/);
+  assert.match(ics, /UID:habuilt-late%2Fnight@habuilt.com/);
+  assert.ok(ics.split('\r\n').every(line => Buffer.byteLength(line, 'utf8') <= 75));
+  assert.ok(ics.replace(/\r\n /g, '').includes(habit.hint));
+  assert.match(buildGoogleCalendarUrl(blocks[0], 'Asia/Kolkata'), /20261209T235000%2F20261210T002000/);
+  assert.match(buildOutlookCalendarUrl(blocks[0]), /enddt=2026-12-10T00%3A20%3A00/);
 });

@@ -17,6 +17,7 @@ const props = defineProps({
   todayDate: { type: String, default: '' },
   timeZone: { type: String, default: '' },
   focusReturnTarget: { type: Object, default: null },
+  hasListDraft: Boolean,
 });
 
 const emit = defineEmits(['close', 'toast', 'open-habits']);
@@ -137,6 +138,7 @@ const copyEventDetails = async (evt) => {
             <span>{{ downloading ? 'Preparing…' : 'Download .ics' }}</span>
           </button>
         </div>
+        <p v-if="hasListDraft" class="calm-cal-draft">This export uses your saved habit list. Save your draft to include changes.</p>
         <p v-if="exportError" class="calm-cal-error" role="alert">{{ exportError }}</p>
 
         <div class="calm-cal-body">
@@ -150,7 +152,7 @@ const copyEventDetails = async (evt) => {
               class="btn btn--secondary btn--sm calm-cal-empty-btn"
               @click="emit('open-habits')"
             >
-              Open Habits
+              {{ hasListDraft ? 'Return to draft' : 'Open Habits' }}
             </button>
           </div>
 
@@ -359,6 +361,13 @@ const copyEventDetails = async (evt) => {
   padding: 10px 20px;
   color: var(--danger);
   font-size: 0.875rem;
+}
+
+.calm-cal-draft {
+  margin: 0;
+  padding: 10px 20px;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
 }
 
 .calm-cal-empty {

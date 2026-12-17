@@ -55,14 +55,14 @@ function parseClockMinutes(clock) {
 }
 
 function formatClockFromMinutes(totalMins) {
-  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMins)));
+  const clamped = Math.round(totalMins) % 1440;
   const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
   const mm = String(clamped % 60).padStart(2, '0');
   return `${hh}:${mm}`;
 }
 
 function formatDurationLabel(minutes) {
-  const mins = Math.max(15, Math.round(minutes));
+  const mins = Math.round(minutes);
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   if (h > 0 && m > 0) return `${h}h ${m}m`;
@@ -74,6 +74,12 @@ function parseDateKey(dateKey) {
   const match = String(dateKey || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return new Date();
   return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+}
+
+function addDays(dateKey, days) {
+  const date = parseDateKey(dateKey);
+  date.setDate(date.getDate() + days);
+  return scheduleDateKey(date);
 }
 
 export function cleanCalendarHabitName(rawName) {
@@ -105,13 +111,14 @@ function firstActiveDateKey(habit, todayKey) {
     ? parseDateKey(paused)
     : today;
 
-  for (let offset = 0; offset < 14; offset += 1) {
+  const skipCount = Array.isArray(habit.skippedDates) ? habit.skippedDates.length : 0;
+  for (let offset = 0; offset <= 7 * (skipCount + 1); offset += 1) {
     const candidate = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset);
     if (isHabitScheduledOnDate(habit, candidate)) {
       return scheduleDateKey(candidate);
     }
   }
-  return scheduleDateKey(base);
+  return null;
 }
 
 export function buildCalendarBlocks({ habits = [], timeScheduleMap = {}, todayKey = '' } = {}) {
@@ -121,7 +128,7 @@ export function buildCalendarBlocks({ habits = [], timeScheduleMap = {}, todayKe
 
   const blocks = [];
   for (const habit of Array.isArray(habits) ? habits : []) {
-    if (!habit || !habit.id || habit.archived) continue;
+    if (!habit || !habit.id || habit.archived || habit.isTimed === false) continue;
     const mapped = timeScheduleMap?.[habit.id] || null;
     const nameClockMatch = String(habit.name || '').trim().match(/^(\d{1,2}:\d{2})/);
     const rawStart = habit.startTime || mapped?.start || (parseClockMinutes(habit.time) !== null ? habit.time : '') || nameClockMatch?.[1] || '';
@@ -130,8 +137,8 @@ export function buildCalendarBlocks({ habits = [], timeScheduleMap = {}, todayKe
 
     const rawEnd = habit.endTime || mapped?.end || '';
     const parsedEnd = parseClockMinutes(rawEnd);
-    const durationMins = parsedEnd !== null && parsedEnd > startMins ? parsedEnd - startMins : 30;
-    const endMins = Math.min(23 * 60 + 59, startMins + durationMins);
+    const durationMins = parsedEnd !== null && parsedEnd !== startMins ? (parsedEnd - startMins + 1440) % 1440 : 30;
+    const endMins = startMins + durationMins;
 
     const startTime = formatClockFromMinutes(startMins);
     const endTime = formatClockFromMinutes(endMins);
@@ -139,6 +146,13 @@ export function buildCalendarBlocks({ habits = [], timeScheduleMap = {}, todayKe
     const phaseLabel = PHASE_LABELS[slotKey] || (startMins < 12 * 60 ? 'Morning' : startMins < 17 * 60 ? 'Midday' : 'Evening');
     const rrule = habitRrule(habit);
     if (!rrule) continue;
+    const startDateKey = firstActiveDateKey(habit, referenceDateKey);
+    if (!startDateKey) continue;
+    const { skippedDates: ignoredSkips, ...recurring } = habit;
+    const skippedDates = [...new Set(Array.isArray(habit.skippedDates) ? habit.skippedDates : [])]
+      .filter(date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date > startDateKey
+        && scheduleDateKey(parseDateKey(date)) === date && isHabitScheduledOnDate(recurring, parseDateKey(date)))
+      .sort();
 
     const pausedUntil = /^\d{4}-\d{2}-\d{2}$/.test(String(habit.pausedUntil || '').trim())
       && String(habit.pausedUntil).trim() > referenceDateKey
@@ -151,11 +165,14 @@ export function buildCalendarBlocks({ habits = [], timeScheduleMap = {}, todayKe
       startTime,
       endTime,
       startMins,
-      duration: formatDurationLabel(endMins - startMins),
+      duration: formatDurationLabel(durationMins),
       phase: phaseLabel,
       scheduleSummary: habitScheduleSummary(habit),
       rrule,
-      startDateKey: firstActiveDateKey(habit, referenceDateKey),
+      startDateKey,
+      endDateKey: addDays(startDateKey, Math.floor(endMins / 1440)),
+      overnight: endMins >= 1440,
+      skippedDates,
       pausedUntil,
       description: String(habit.hint || habit.instruction || habit.description || '').trim() || `Scheduled in Habuilt (${habitScheduleSummary(habit)}).`,
     });
@@ -167,7 +184,7 @@ export function buildCalendarBlocks({ habits = [], timeScheduleMap = {}, todayKe
 export function escapeIcsText(value) {
   return String(value ?? '')
     .replace(/\\/g, '\\\\')
-    .replace(/\r?\n/g, '\\n')
+    .replace(/\r\n|\r|\n/g, '\\n')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,');
 }
@@ -176,8 +193,27 @@ function toIcsDateTime(dateKey, clock) {
   return `${String(dateKey).replace(/-/g, '')}T${String(clock).replace(':', '')}00`;
 }
 
-export function buildHabitsIcs({ blocks = [], timeZone = 'UTC', dtStampDate = '' } = {}) {
+function foldIcsLine(line) {
+  const encoder = new TextEncoder();
+  let result = '';
+  let bytes = 0;
+  for (const character of line) {
+    const size = encoder.encode(character).length;
+    if (bytes + size > 75) {
+      result += '\r\n ';
+      bytes = 1;
+    }
+    result += character;
+    bytes += size;
+  }
+  return result;
+}
+
+export async function buildHabitsIcs({ blocks = [], timeZone = 'UTC', dtStampDate = '' } = {}) {
   const safeZone = resolveCalendarTimeZone(timeZone);
+  const { tzlib_get_ical_block } = await import('timezones-ical-library');
+  const [zoneBlock, tzid] = tzlib_get_ical_block(safeZone) || [];
+  if (!zoneBlock || !tzid) throw new Error('Calendar timezone is unavailable.');
   const stamp = /^\d{4}-\d{2}-\d{2}$/.test(dtStampDate)
     ? `${dtStampDate.replace(/-/g, '')}T000000Z`
     : `${scheduleDateKey(new Date()).replace(/-/g, '')}T000000Z`;
@@ -190,21 +226,25 @@ export function buildHabitsIcs({ blocks = [], timeZone = 'UTC', dtStampDate = ''
     'METHOD:PUBLISH',
     'X-WR-CALNAME:Habuilt Habits',
     `X-WR-TIMEZONE:${escapeIcsText(safeZone)}`,
+    ...zoneBlock.split('\r\n'),
   ];
 
   for (const block of blocks) {
     const startVal = toIcsDateTime(block.startDateKey, block.startTime);
-    const endVal = toIcsDateTime(block.startDateKey, block.endTime);
-    const safeId = String(block.id).replace(/[^a-zA-Z0-9._-]/g, '-');
+    const endVal = toIcsDateTime(block.endDateKey || block.startDateKey, block.endTime);
+    const safeId = encodeURIComponent(String(block.id));
     lines.push(
       'BEGIN:VEVENT',
       `UID:habuilt-${safeId}@habuilt.com`,
       `DTSTAMP:${stamp}`,
-      `DTSTART;TZID=${escapeIcsText(safeZone)}:${startVal}`,
-      `DTEND;TZID=${escapeIcsText(safeZone)}:${endVal}`,
+      `DTSTART;${tzid}:${startVal}`,
+      `DTEND;${tzid}:${endVal}`,
     );
     if (block.rrule) {
       lines.push(block.rrule);
+    }
+    if (block.skippedDates?.length) {
+      lines.push(`EXDATE;${tzid}:${block.skippedDates.map(date => toIcsDateTime(date, block.startTime)).join(',')}`);
     }
     lines.push(
       `SUMMARY:${escapeIcsText(block.title)}`,
@@ -220,13 +260,13 @@ export function buildHabitsIcs({ blocks = [], timeZone = 'UTC', dtStampDate = ''
   }
 
   lines.push('END:VCALENDAR');
-  return `${lines.join('\r\n')}\r\n`;
+  return `${lines.map(foldIcsLine).join('\r\n')}\r\n`;
 }
 
 export function buildGoogleCalendarUrl(block, timeZone) {
   const safeZone = resolveCalendarTimeZone(timeZone);
   const startStr = toIcsDateTime(block.startDateKey, block.startTime);
-  const endStr = toIcsDateTime(block.startDateKey, block.endTime);
+  const endStr = toIcsDateTime(block.endDateKey || block.startDateKey, block.endTime);
   const params = new URLSearchParams({
     action: 'TEMPLATE',
     text: block.title,
@@ -247,7 +287,7 @@ export function buildOutlookCalendarUrl(block) {
     subject: block.title,
     body: `${block.description}\n\nScheduled in Habuilt (${block.scheduleSummary}).`,
     startdt: `${block.startDateKey}T${block.startTime}:00`,
-    enddt: `${block.startDateKey}T${block.endTime}:00`,
+    enddt: `${block.endDateKey || block.startDateKey}T${block.endTime}:00`,
   });
   return `https://outlook.live.com/calendar/0/deeplink/compose?${params.toString()}`;
 }

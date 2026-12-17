@@ -98,6 +98,7 @@ import { useDeepWorkTimer } from '@/Composables/useDeepWorkTimer';
 import { useConfetti } from '@/Composables/useConfetti';
 import { useDueNowNotifications } from '@/Composables/useDueNowNotifications';
 import { useNativeWidget } from '@/Composables/useNativeWidget';
+import { widgetConfirmedDays, mergeGuestWidgetDays } from '@/lib/widgetSnapshot';
 import { useAppBadging } from '@/Composables/useAppBadging';
 import { useCircadianAtmosphere } from '@/Composables/useCircadianAtmosphere';
 import {
@@ -2522,6 +2523,9 @@ const buildHabitScheduleMap = () => {
 
 const pushToNativeWidget = () => {
   try {
+    if (!Capacitor.isNativePlatform() || !props.isCurrentMonth || (signedInPoints() && !storedPointsReady.value)) return;
+    const snapshotDate = scheduleDateKey(new Date());
+    if (snapshotDate.slice(0, 7) !== monthScope.value) return;
     const scheduleMap = buildHabitScheduleMap();
     const enrichedHabits = (localHabits.value || []).map(h => {
       const s = scheduleMap[String(h.id)] || getScheduleForHabit(h);
@@ -2530,7 +2534,7 @@ const pushToNativeWidget = () => {
         id: String(h.id),
         name: h.name,
         points: h.points ?? 1,
-        completed_days: h.completed_days || [],
+        completed_days: widgetConfirmedDays(h, monthScope.value, signedInPoints() ? storedCheckInRows.value : null),
         startTime: h.startTime || s?.start || null,
         endTime: h.endTime || s?.end || null,
         archived: isHabitArchived(h),
@@ -2540,6 +2544,7 @@ const pushToNativeWidget = () => {
         pausedUntil: h.pausedUntil || null,
         skippedDates: Array.isArray(h.skippedDates) ? h.skippedDates : [],
         hint: h.hint || h.instruction || h.description || '',
+        isTimed: h.isTimed !== false,
       };
     });
 
@@ -2550,7 +2555,10 @@ const pushToNativeWidget = () => {
       habits: enrichedHabits,
       schedule: scheduleMap,
       streak: streakVal,
-      todayPoints: todayPoints.value ?? 0,
+      todayPoints: signedInPoints()
+        ? dayTotalFromStoredPoints(storedCheckInRows.value.filter(row => !row.pending), monthScope.value, Number(snapshotDate.slice(-2)))
+        : todayPoints.value ?? 0,
+      snapshotDate,
       adherenceRate: 0,
       complianceStatus: '',
       clinicalDirective: '',
@@ -2574,36 +2582,19 @@ const reconcileNativeWidget = async () => {
 
     // 2. Read widget SharedPreferences to synchronize any habits marked done from widget
     const nativeData = await getNativeWidgetData();
-    rememberWidgetSync(nativeData);
-    if (nativeData?.habitsJson) {
-      const widgetHabits = JSON.parse(nativeData.habitsJson);
-      if (Array.isArray(widgetHabits)) {
-        let modified = false;
-        for (const wh of widgetHabits) {
-          const match = (localHabits.value || []).find(h => String(h.id) === String(wh.id));
-          if (match && Array.isArray(wh.completed_days)) {
-            for (const dayNum of wh.completed_days) {
-              if (!match.completed_days.includes(dayNum)) {
-                match.completed_days.push(dayNum);
-                modified = true;
-              }
-            }
-          }
-        }
-        if (modified) {
-          saveState();
-        }
-      }
+    if (nativeData?.userId === effectiveUserId.value) rememberWidgetSync(nativeData);
+    if (isGuestActive.value && mergeGuestWidgetDays(localHabits.value, nativeData, effectiveUserId.value, monthScope.value)) {
+      writeLocalDashboardCache();
     }
   } catch (err) {
     console.debug('Reconcile native widget note:', err);
   } finally {
     isWidgetReconciled = true;
-    pushToNativeWidget();
+    if (!signedInPoints()) pushToNativeWidget();
   }
 };
 
-watch([localHabits, todayPoints, systemStreak, consistencyScore, dayType, activeProtocol, dueNowNotificationsEnabled, notificationPermission], () => {
+watch([localHabits, storedCheckInRows, storedPointsReady, () => props.today, todayPoints, systemStreak, consistencyScore, dayType, activeProtocol, dueNowNotificationsEnabled, notificationPermission], () => {
   if (isWidgetReconciled) {
     pushToNativeWidget();
   }
@@ -2615,7 +2606,7 @@ onMounted(async () => {
     try {
       App.addListener('appStateChange', async ({ isActive }) => {
         if (isActive) {
-          await reconcileNativeWidget();
+          await handleAppResume();
         }
       });
     } catch {}
@@ -3597,6 +3588,17 @@ function cancelEditingHabits() {
   nextTick(() => (editListButton.value || document.getElementById('habits-btn-add'))?.focus());
 }
 
+async function openHabitsFromCalendar() {
+  isCalendarSyncModalOpen.value = false;
+  shellTab.value = 'habits';
+  if (habitsEditing.value && (draftChanged.value || recoveringHabitEdit.value)) return;
+  if (habitsEditing.value) cancelEditingHabits();
+  habitsView.value = 'list';
+  await nextTick();
+  await nextTick();
+  habitListPanel.value?.focus();
+}
+
 const moveDraftHabit = (from, to) => {
   if (to < 0 || to >= habitsDraft.value.length) return;
   const item = habitsDraft.value.splice(from, 1)[0];
@@ -3911,37 +3913,9 @@ const handleAppResume = async () => {
     }
   }
 
-  // 3. Sync completions from Home Screen Widget if marked while app was in background
-  try {
-    const widgetData = await getNativeWidgetData();
-    if (widgetData?.habitsJson) {
-      const widgetHabits = JSON.parse(widgetData.habitsJson);
-      if (Array.isArray(widgetHabits) && widgetHabits.length > 0) {
-        let changed = false;
-        const currentMap = new Map((localHabits.value || []).map(h => [h.id, h]));
-        widgetHabits.forEach(wh => {
-          const lh = currentMap.get(wh.id);
-          if (lh && Array.isArray(wh.completed_days)) {
-            const currentCds = new Set(lh.completed_days || []);
-            wh.completed_days.forEach(d => {
-              if (!currentCds.has(d)) {
-                lh.completed_days.push(d);
-                changed = true;
-              }
-            });
-          }
-        });
-        if (changed) {
-          saveState();
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('Widget sync resume warning:', e);
-  }
-
-  // 4. Immediately pull latest synced database updates
-  syncCloudState(false);
+  // Signed-in widget check-ins are confirmed by the account ledger.
+  await reconcileNativeWidget();
+  if (!isSyncingCloud.value) syncCloudState(Capacitor.isNativePlatform());
 };
 
 const handleVisibilityChange = () => {
@@ -4912,9 +4886,10 @@ onBeforeUnmount(() => {
         :habits="localHabits"
         :time-schedule-map="isCalendarSyncModalOpen ? buildHabitScheduleMap() : {}"
         :today-date="reviewDate"
+        :has-list-draft="habitsEditing && (draftChanged || recoveringHabitEdit)"
         :focus-return-target="calmAccountBtnRef"
         @close="isCalendarSyncModalOpen = false"
-        @open-habits="shellTab = 'habits'; isCalendarSyncModalOpen = false"
+        @open-habits="openHabitsFromCalendar"
         @toast="msg => showToast(msg)"
       />
 

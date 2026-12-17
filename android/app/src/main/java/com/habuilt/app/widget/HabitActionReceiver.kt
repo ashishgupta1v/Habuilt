@@ -9,6 +9,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import org.json.JSONArray
+import java.util.Calendar
 
 class HabitActionReceiver : BroadcastReceiver() {
 
@@ -22,6 +23,14 @@ class HabitActionReceiver : BroadcastReceiver() {
 
             val prefs = context.getSharedPreferences(LaravelCheckInClient.PREFS, Context.MODE_PRIVATE)
             if (owner == null || date == null || owner != prefs.getString("user_id", "") || date != LaravelCheckInClient.localDate()) {
+                HabuiltDueNowWidget.updateAllWidgets(context)
+                return
+            }
+            val snapshotDate = prefs.getString("snapshot_date", "") ?: ""
+            val habits = runCatching { JSONArray(prefs.getString("habits_json", "[]") ?: "[]") }.getOrDefault(JSONArray())
+            val habit = (0 until habits.length()).mapNotNull { habits.optJSONObject(it) }.find { it.optString("id") == habitId }
+            if (snapshotDate.isBlank() || habit == null || !HabitScheduleFilter.isScheduledOnDate(habit, Calendar.getInstance())
+                || (!LaravelCheckInClient.isRetryableAccountId(owner) && snapshotDate.take(7) != date.take(7))) {
                 HabuiltDueNowWidget.updateAllWidgets(context)
                 return
             }
@@ -66,10 +75,12 @@ class HabitActionReceiver : BroadcastReceiver() {
     companion object {
         fun markDisplayedDay(context: Context, owner: String, date: String, habitId: String, points: Int) {
             val prefs = context.getSharedPreferences(LaravelCheckInClient.PREFS, Context.MODE_PRIVATE)
+            synchronized(prefs) {
             if (owner != prefs.getString("user_id", "") || date != LaravelCheckInClient.localDate()) return
             val day = date.takeLast(2).toInt()
             val rawHabits = prefs.getString("habits_json", null)
-            var currentPoints = prefs.getInt("today_points", 0)
+            val snapshotDate = prefs.getString("snapshot_date", "") ?: ""
+            var currentPoints = if (snapshotDate == date) prefs.getInt("today_points", 0) else 0
 
             if (!rawHabits.isNullOrEmpty()) {
                 try {
@@ -78,6 +89,7 @@ class HabitActionReceiver : BroadcastReceiver() {
 
                     for (i in 0 until habitsArr.length()) {
                         val h = habitsArr.getJSONObject(i)
+                        if (snapshotDate.take(7) != date.take(7)) h.put("completed_days", JSONArray())
                         if (h.optString("id") == habitId) {
                             val cd = h.optJSONArray("completed_days") ?: JSONArray()
                             var alreadyDone = false
@@ -100,11 +112,13 @@ class HabitActionReceiver : BroadcastReceiver() {
                         prefs.edit()
                             .putString("habits_json", habitsArr.toString())
                             .putInt("today_points", currentPoints)
+                            .putString("snapshot_date", date)
                             .apply()
                     }
                 } catch (e: Exception) {
                     Log.e("HabuiltWidget", "Failed to update local widget prefs: ${e.message}")
                 }
+            }
             }
         }
     }

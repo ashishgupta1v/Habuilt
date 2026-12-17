@@ -161,19 +161,22 @@ object LaravelCheckInClient {
             .remove(TOKEN_KEY)
             .remove(SESSION_NOTICE_KEY)
             .remove("supabase_access_token")
+            .remove("user_id")
+            .remove("habits_json")
+            .remove("schedule_json")
+            .remove("snapshot_date")
+            .putInt("today_points", 0)
+            .putInt("streak", 0)
+            .putBoolean("reminders_enabled", false)
         if (wipeDisplay) {
             editor
-                .remove("user_id")
-                .remove("habits_json")
-                .remove("schedule_json")
                 .remove(QUEUE_KEY)
                 .remove(DEAD_LETTER_KEY)
                 .remove(LAST_SUCCESS_KEY)
-                .putInt("today_points", 0)
-                .putInt("streak", 0)
         }
         synchronized(prefs) { editor.apply() }
         HabuiltDueNowWidget.updateAllWidgets(context)
+        HabitReminderScheduler.scheduleNext(context)
     }
 
     @Synchronized

@@ -30,7 +30,7 @@ object HabitScheduleFilter {
     )
 
     fun dateKey(cal: Calendar): String =
-        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = cal.timeZone }.format(cal.time)
 
     fun isIsoDate(value: String): Boolean =
         Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(value)
@@ -89,6 +89,9 @@ object HabitScheduleFilter {
         return false
     }
 
+    fun isCompletedOnDate(habit: JSONObject, cal: Calendar, snapshotDate: String): Boolean =
+        snapshotDate.take(7) == dateKey(cal).take(7) && isCompletedOnDay(habit, cal.get(Calendar.DAY_OF_MONTH))
+
     fun cleanHabitName(rawName: String): String {
         val stripped = rawName.replace(Regex("^\\d{1,2}:\\d{2}\\s*"), "").trim()
         return stripped.ifBlank { rawName.trim().ifBlank { "Habit" } }
@@ -106,7 +109,8 @@ object HabitScheduleFilter {
                 val isPm = upper.contains("PM") && h < 12
                 val isAm = upper.contains("AM") && h == 12
                 val finalH = if (isPm) h + 12 else if (isAm) 0 else h
-                return (finalH * 60 + mClean) % 1440
+                if (finalH !in 0..23 || mClean !in 0..59) return null
+                return finalH * 60 + mClean
             }
         } catch (_: Exception) {
             return null
@@ -118,6 +122,7 @@ object HabitScheduleFilter {
         String.format(Locale.US, "%02d:%02d - %02d:%02d", startMins / 60, startMins % 60, endMins / 60, endMins % 60)
 
     fun getScheduleForHabit(habit: JSONObject, scheduleObj: JSONObject): HabitSchedule? {
+        if (habit.has("isTimed") && !habit.optBoolean("isTimed", true)) return null
         val id = habit.optString("id")
 
         if (id.isNotEmpty() && scheduleObj.has(id)) {
@@ -177,7 +182,7 @@ object HabitScheduleFilter {
         return null
     }
 
-    fun selectToday(habitsArr: JSONArray, scheduleObj: JSONObject, cal: Calendar): TodaySelection {
+    fun selectToday(habitsArr: JSONArray, scheduleObj: JSONObject, cal: Calendar, snapshotDate: String = dateKey(cal)): TodaySelection {
         if (habitsArr.length() == 0) {
             return TodaySelection(
                 hasHabits = false,
@@ -194,7 +199,6 @@ object HabitScheduleFilter {
             )
         }
 
-        val currentDay = cal.get(Calendar.DAY_OF_MONTH)
         val currentMinutes = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
 
         var scheduledCount = 0
@@ -213,7 +217,7 @@ object HabitScheduleFilter {
             if (!isScheduledOnDate(h, cal)) continue
 
             scheduledCount++
-            if (isCompletedOnDay(h, currentDay)) {
+            if (isCompletedOnDate(h, cal, snapshotDate)) {
                 keptCount++
                 continue
             }
@@ -305,5 +309,47 @@ object HabitScheduleFilter {
             targetInstruction = hint.ifBlank { "$keptCount of $scheduledCount kept today." },
             nextTransitionMinutes = transition.coerceIn(1, 15),
         )
+    }
+
+    data class NextStart(val name: String, val time: String, val atMillis: Long)
+
+    fun nextStart(habits: JSONArray, schedule: JSONObject, now: Calendar = Calendar.getInstance(), snapshotDate: String = dateKey(now)): NextStart? {
+        val today = dateKey(now)
+        var best: NextStart? = null
+        for (index in 0 until habits.length()) {
+            val habit = habits.optJSONObject(index) ?: continue
+            if (habit.optBoolean("archived", false)) continue
+            val window = getScheduleForHabit(habit, schedule) ?: continue
+            val firstDay = now.clone() as Calendar
+            val pause = habit.optString("pausedUntil", "").trim()
+            if (isIsoDate(pause) && pause > today) {
+                val resume = runCatching {
+                    SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false; timeZone = now.timeZone }.parse(pause)
+                }.getOrNull() ?: continue
+                firstDay.time = resume
+            }
+            val skipCount = habit.optJSONArray("skippedDates")?.length() ?: 0
+            for (offset in 0..(7 * (skipCount + 1))) {
+                val day = (firstDay.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, offset) }
+                if (!isScheduledOnDate(habit, day)) continue
+                if (dateKey(day) == today && isCompletedOnDate(habit, day, snapshotDate)) continue
+                val at = (day.clone() as Calendar).apply {
+                    set(Calendar.HOUR_OF_DAY, window.startMins / 60)
+                    set(Calendar.MINUTE, window.startMins % 60)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                if (at.timeInMillis <= now.timeInMillis + 15000) continue
+                if (best == null || at.timeInMillis < best.atMillis) {
+                    val hour = window.startMins / 60
+                    val minute = window.startMins % 60
+                    val time = String.format(Locale.US, "%02d:%02d", hour, minute)
+                    val name = cleanHabitName(habit.optString("name", "Habit"))
+                    best = NextStart(name, time, at.timeInMillis)
+                }
+                break
+            }
+        }
+        return best
     }
 }

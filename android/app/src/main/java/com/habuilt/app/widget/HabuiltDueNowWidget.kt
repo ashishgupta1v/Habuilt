@@ -100,7 +100,8 @@ class HabuiltDueNowWidget : AppWidgetProvider() {
                 val rawHabits = prefs.getString("habits_json", null)
                 val rawSchedule = prefs.getString("schedule_json", null)
                 val streak = prefs.getInt("streak", 0)
-                val todayPoints = prefs.getInt("today_points", 0)
+                val snapshotDate = prefs.getString("snapshot_date", "") ?: ""
+                val todayPoints = if (snapshotDate == LaravelCheckInClient.localDate()) prefs.getInt("today_points", 0) else 0
                 views.setTextViewText(R.id.tv_widget_brand, "Habuilt")
                 views.setTextViewText(R.id.tv_widget_streak, "${streak}d streak")
                 views.setTextViewText(R.id.tv_widget_today_pts, "$todayPoints pts")
@@ -118,7 +119,7 @@ class HabuiltDueNowWidget : AppWidgetProvider() {
                 }
 
                 val cal = Calendar.getInstance()
-                val selection = HabitScheduleFilter.selectToday(habitsArr, scheduleObj, cal)
+                val selection = HabitScheduleFilter.selectToday(habitsArr, scheduleObj, cal, snapshotDate)
 
                 val statusLabel = when {
                     !selection.hasHabits -> "Sync needed"
@@ -132,7 +133,11 @@ class HabuiltDueNowWidget : AppWidgetProvider() {
                 views.setTextViewText(R.id.tv_widget_schedule, selection.targetTimeLabel)
                 views.setTextViewText(R.id.tv_widget_guidance, selection.targetInstruction)
 
-                val canComplete = selection.hasHabits && !selection.allDone && selection.scheduledCount > 0 && selection.targetHabitId.isNotBlank()
+                val owner = prefs.getString("user_id", "") ?: ""
+                val needsRefresh = snapshotDate.isBlank() || owner.isBlank() ||
+                    (!LaravelCheckInClient.isRetryableAccountId(owner) && snapshotDate.take(7) != LaravelCheckInClient.localDate().take(7))
+                val canComplete = !needsRefresh && selection.hasHabits && !selection.allDone && selection.scheduledCount > 0 && selection.targetHabitId.isNotBlank()
+                if (needsRefresh && selection.hasHabits) views.setTextViewText(R.id.tv_widget_guidance, "Open Habuilt to refresh your list")
                 if (canComplete) {
                     views.setViewVisibility(R.id.tv_widget_points, View.VISIBLE)
                     views.setViewVisibility(R.id.btn_widget_mark_done, View.VISIBLE)
@@ -173,7 +178,7 @@ class HabuiltDueNowWidget : AppWidgetProvider() {
 
                 try {
                     val deadLetters = JSONArray(prefs.getString(LaravelCheckInClient.DEAD_LETTER_KEY, "[]") ?: "[]")
-                    if (deadLetters.length() > 0) {
+                    if ((0 until deadLetters.length()).any { deadLetters.optJSONObject(it)?.optString("user_id") == owner }) {
                         views.setTextViewText(
                             R.id.tv_widget_guidance,
                             "A check-in stopped retrying. Open Habuilt to review it."

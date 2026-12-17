@@ -1,16 +1,17 @@
 import { Capacitor } from '@capacitor/core';
 import { enqueueZoetiCoachEvent, flushZoetiCoachQueue } from '@/lib/zoetiCoachBridge';
-import { getMemoryAccessToken } from '@/lib/browserSession';
+import { getMemoryAccessToken, getMemoryUser } from '@/lib/browserSession';
 
 export async function refreshNativeWidgetToken() {
   if (typeof window === 'undefined' || !Capacitor.isNativePlatform()) return;
   const accessToken = getMemoryAccessToken();
-  if (!accessToken) return;
+  const userId = getMemoryUser()?.id;
+  if (!accessToken || !userId) return;
   try {
     const plugins = Capacitor.Plugins || (window.Capacitor && window.Capacitor.Plugins);
     const HabuiltWidget = plugins?.HabuiltWidget;
     if (HabuiltWidget && typeof HabuiltWidget.refreshAccessToken === 'function') {
-      await HabuiltWidget.refreshAccessToken({ accessToken });
+      await HabuiltWidget.refreshAccessToken({ accessToken, userId });
     }
   } catch {
     console.warn('Native widget token refresh did not finish');
@@ -39,6 +40,7 @@ export function useNativeWidget() {
     schedule,
     streak,
     todayPoints,
+    snapshotDate,
     adherenceRate,
     complianceStatus,
     clinicalDirective,
@@ -60,6 +62,7 @@ export function useNativeWidget() {
           scheduleJson: JSON.stringify(schedule || {}),
           streak: Number.isFinite(Number(streak)) ? Number(streak) : 0,
           todayPoints: Number.isFinite(Number(todayPoints)) ? Number(todayPoints) : 0,
+          snapshotDate,
           adherenceRate: Number.isFinite(Number(adherenceRate)) ? Number(adherenceRate) : 0,
           complianceStatus: String(complianceStatus || 'Active Protocol'),
           clinicalDirective: String(clinicalDirective || ''),

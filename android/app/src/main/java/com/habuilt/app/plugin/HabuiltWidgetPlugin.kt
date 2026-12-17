@@ -29,6 +29,7 @@ class HabuiltWidgetPlugin : Plugin() {
             val scheduleJson = call.getString("scheduleJson", "{}") ?: "{}"
             val streak = call.getInt("streak", 0) ?: 0
             val todayPoints = call.getInt("todayPoints", 0) ?: 0
+            val snapshotDate = call.getString("snapshotDate", "") ?: ""
             val remindersEnabled = call.getBoolean("remindersEnabled", true) ?: true
             val prefs = context.getSharedPreferences("habuilt_widget_prefs", Context.MODE_PRIVATE)
             val editor = prefs.edit()
@@ -37,6 +38,7 @@ class HabuiltWidgetPlugin : Plugin() {
                 .putString("schedule_json", scheduleJson)
                 .putInt("streak", streak)
                 .putInt("today_points", todayPoints)
+                .putString("snapshot_date", snapshotDate)
                 .putBoolean("reminders_enabled", remindersEnabled)
                 .remove("adherence_rate")
                 .remove("compliance_status")
@@ -75,7 +77,9 @@ class HabuiltWidgetPlugin : Plugin() {
                 return
             }
             val accessToken = call.getString("accessToken", "") ?: ""
-            if (accessToken.isBlank()) {
+            val owner = call.getString("userId", "") ?: ""
+            val prefs = context.getSharedPreferences(LaravelCheckInClient.PREFS, Context.MODE_PRIVATE)
+            if (accessToken.isBlank() || owner.isBlank() || owner != prefs.getString("user_id", "")) {
                 call.resolve()
                 return
             }
@@ -104,13 +108,15 @@ class HabuiltWidgetPlugin : Plugin() {
             ret.put("scheduleJson", prefs.getString("schedule_json", "{}"))
             ret.put("streak", prefs.getInt("streak", 0))
             ret.put("todayPoints", prefs.getInt("today_points", 0))
+            ret.put("snapshotDate", prefs.getString("snapshot_date", ""))
             ret.put("adherenceRate", 0)
             ret.put("complianceStatus", "")
             ret.put("clinicalDirective", "")
-            val deadCount = jsonLength(prefs.getString(LaravelCheckInClient.DEAD_LETTER_KEY, "[]"))
+            val owner = prefs.getString("user_id", "") ?: ""
+            val deadCount = jsonLength(prefs.getString(LaravelCheckInClient.DEAD_LETTER_KEY, "[]"), owner)
             ret.put("lastSyncSuccessAt", prefs.getString(LaravelCheckInClient.LAST_SUCCESS_KEY, "") ?: "")
             ret.put("deadLetterCount", deadCount)
-            ret.put("pendingSyncCount", jsonLength(prefs.getString(LaravelCheckInClient.QUEUE_KEY, "[]")))
+            ret.put("pendingSyncCount", jsonLength(prefs.getString(LaravelCheckInClient.QUEUE_KEY, "[]"), owner))
             ret.put("syncFailed", deadCount > 0)
             call.resolve(ret)
         } catch (e: Exception) {
@@ -154,9 +160,10 @@ class HabuiltWidgetPlugin : Plugin() {
         }
     }
 
-    private fun jsonLength(raw: String?): Int {
+    private fun jsonLength(raw: String?, owner: String): Int {
         return try {
-            JSONArray(raw ?: "[]").length()
+            val rows = JSONArray(raw ?: "[]")
+            (0 until rows.length()).count { owner.isNotBlank() && rows.optJSONObject(it)?.optString("user_id") == owner }
         } catch (_: Exception) {
             0
         }

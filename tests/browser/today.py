@@ -1380,20 +1380,28 @@ def check_calendar_export(browser, url):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         context.close()
 
-        if width == 390:
-            empty_ctx, empty_page, _ = account_context(browser, 390, 900, [
-                {"id": "anytime-only", "name": "Read pages", "timeSlot": "anytime", "points": 1},
-            ])
-            empty_page.goto(url, wait_until="domcontentloaded")
-            empty_page.get_by_role("navigation", name="Habuilt", exact=True).get_by_role("button", name="Habits", exact=True).click()
-            empty_page.locator("#habits").get_by_role("button", name="Manage list", exact=True).click()
-            empty_page.get_by_role("button", name="Calendar (.ics)", exact=True).click()
-            empty_dialog = empty_page.get_by_role("dialog", name="Calendar export (.ics)", exact=True)
-            expect(empty_dialog.get_by_text("No timed habits on your list yet", exact=True)).to_be_visible()
-            expect(empty_dialog.get_by_role("button", name="Download .ics", exact=True)).to_be_disabled()
-            empty_dialog.get_by_role("button", name="Open Habits", exact=True).click()
-            expect(empty_dialog).to_have_count(0)
-            empty_ctx.close()
+        empty_ctx, empty_page, empty_modes = account_context(browser, width, 900, [
+            {"id": "anytime-only", "name": "Read pages", "timeSlot": "anytime", "points": 1},
+        ])
+        empty_page.goto(url, wait_until="domcontentloaded")
+        empty_page.get_by_role("navigation", name="Habuilt", exact=True).get_by_role("button", name="Habits", exact=True).click()
+        empty_page.locator("#habits").get_by_role("button", name="Manage list", exact=True).click()
+        empty_page.get_by_role("button", name="Calendar (.ics)", exact=True).click()
+        empty_dialog = empty_page.get_by_role("dialog", name="Calendar export (.ics)", exact=True)
+        expect(empty_dialog.get_by_text("No timed habits on your list yet", exact=True)).to_be_visible()
+        expect(empty_dialog.get_by_role("button", name="Download .ics", exact=True)).to_be_disabled()
+        empty_dialog.get_by_role("button", name="Open Habits", exact=True).click()
+        expect(empty_dialog).to_have_count(0)
+        expect(empty_page.get_by_role("region", name="Habit list", exact=True)).to_be_focused()
+        empty_page.get_by_role("button", name="Manage list", exact=True).click()
+        empty_page.get_by_role("button", name="Archive Read pages", exact=True).click()
+        empty_page.get_by_role("button", name="Calendar (.ics)", exact=True).click()
+        expect(empty_dialog.get_by_text("This export uses your saved habit list.", exact=False)).to_be_visible()
+        empty_dialog.get_by_role("button", name="Return to draft", exact=True).click()
+        expect(empty_page.get_by_role("button", name="Restore Read pages", exact=True)).to_be_visible()
+        assert not empty_modes["settings"]["custom_habits"][0].get("archived")
+        empty_page.get_by_role("button", name="Cancel", exact=True).click()
+        empty_ctx.close()
         print(f"PASS {width}px Calm Calendar export (.ics) uses real timed habits and timezone", flush=True)
 
 

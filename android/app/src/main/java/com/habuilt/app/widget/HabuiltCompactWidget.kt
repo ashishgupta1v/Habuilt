@@ -50,6 +50,7 @@ class HabuiltCompactWidget : AppWidgetProvider() {
                 for (id in appWidgetIds) {
                     updateAppWidget(context, appWidgetManager, id)
                 }
+                if (appWidgetIds.isNotEmpty()) HabuiltDueNowWidget.scheduleNextAlarm(context, 15)
             } catch (e: Exception) {
                 Log.e(TAG, "Error updating compact widgets: ${e.message}", e)
             }
@@ -74,7 +75,8 @@ class HabuiltCompactWidget : AppWidgetProvider() {
                 }
 
                 val cal = Calendar.getInstance()
-                val selection = HabitScheduleFilter.selectToday(habitsArr, scheduleObj, cal)
+                val snapshotDate = prefs.getString("snapshot_date", "") ?: ""
+                val selection = HabitScheduleFilter.selectToday(habitsArr, scheduleObj, cal, snapshotDate)
 
                 val progressLabel = when {
                     !selection.hasHabits -> "Sync needed"
@@ -90,7 +92,11 @@ class HabuiltCompactWidget : AppWidgetProvider() {
                     views.setTextViewText(R.id.tv_compact_time, "Open Habuilt to refresh session")
                 }
 
-                val canComplete = selection.hasHabits && !selection.allDone && selection.scheduledCount > 0 && selection.targetHabitId.isNotBlank()
+                val owner = prefs.getString("user_id", "") ?: ""
+                val needsRefresh = snapshotDate.isBlank() || owner.isBlank() ||
+                    (!LaravelCheckInClient.isRetryableAccountId(owner) && snapshotDate.take(7) != LaravelCheckInClient.localDate().take(7))
+                val canComplete = !needsRefresh && selection.hasHabits && !selection.allDone && selection.scheduledCount > 0 && selection.targetHabitId.isNotBlank()
+                if (needsRefresh && selection.hasHabits) views.setTextViewText(R.id.tv_compact_time, "Open Habuilt to refresh your list")
                 if (canComplete) {
                     views.setViewVisibility(R.id.btn_compact_keep, View.VISIBLE)
                     val markIntent = Intent(context, HabitActionReceiver::class.java).apply {
