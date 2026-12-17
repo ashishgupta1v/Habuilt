@@ -92,6 +92,15 @@ object HabitScheduleFilter {
     fun isCompletedOnDate(habit: JSONObject, cal: Calendar, snapshotDate: String): Boolean =
         snapshotDate.take(7) == dateKey(cal).take(7) && isCompletedOnDay(habit, cal.get(Calendar.DAY_OF_MONTH))
 
+    fun hasPendingCheckIn(rows: JSONArray, owner: String, habitId: String, date: String): Boolean {
+        if (owner.isBlank() || habitId.isBlank()) return false
+        return (0 until rows.length()).any { index ->
+            val row = rows.optJSONObject(index)
+            row != null && row.optString("user_id") == owner && row.optString("habit_id").equals(habitId, ignoreCase = true)
+                && row.optString("completed_on") == date
+        }
+    }
+
     fun cleanHabitName(rawName: String): String {
         val stripped = rawName.replace(Regex("^\\d{1,2}:\\d{2}\\s*"), "").trim()
         return stripped.ifBlank { rawName.trim().ifBlank { "Habit" } }

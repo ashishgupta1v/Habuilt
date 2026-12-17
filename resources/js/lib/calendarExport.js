@@ -174,7 +174,7 @@ export function buildCalendarBlocks({ habits = [], timeScheduleMap = {}, todayKe
       overnight: endMins >= 1440,
       skippedDates,
       pausedUntil,
-      description: String(habit.hint || habit.instruction || habit.description || '').trim() || `Scheduled in Habuilt (${habitScheduleSummary(habit)}).`,
+      description: String(habit.hint || habit.instruction || habit.description || '').trim(),
     });
   }
 
@@ -248,7 +248,7 @@ export async function buildHabitsIcs({ blocks = [], timeZone = 'UTC', dtStampDat
     }
     lines.push(
       `SUMMARY:${escapeIcsText(block.title)}`,
-      `DESCRIPTION:${escapeIcsText(block.description)}`,
+      `DESCRIPTION:${escapeIcsText(block.description || `Scheduled in Habuilt (${block.scheduleSummary}).`)}`,
       'STATUS:CONFIRMED',
       'BEGIN:VALARM',
       'TRIGGER:-PT10M',
@@ -270,7 +270,7 @@ export function buildGoogleCalendarUrl(block, timeZone) {
   const params = new URLSearchParams({
     action: 'TEMPLATE',
     text: block.title,
-    details: `${block.description}\n\nScheduled in Habuilt (${block.scheduleSummary}).`,
+    details: [block.description, `Scheduled in Habuilt (${block.scheduleSummary}).`].filter(Boolean).join('\n\n'),
     dates: `${startStr}/${endStr}`,
     ctz: safeZone,
   });
@@ -280,14 +280,30 @@ export function buildGoogleCalendarUrl(block, timeZone) {
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
-export function buildOutlookCalendarUrl(block) {
+function localTimeAsUtc(dateKey, clock, timeZone) {
+  const wallTime = Date.parse(`${dateKey}T${clock}:00Z`);
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: resolveCalendarTimeZone(timeZone), year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  });
+  const offsetAt = instant => {
+    const parts = Object.fromEntries(formatter.formatToParts(instant).map(({ type, value }) => [type, Number(value)]));
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - instant;
+  };
+  const before = offsetAt(wallTime - 86400000);
+  const after = offsetAt(wallTime + 86400000);
+  const candidates = [wallTime - before, wallTime - after].filter(instant => instant + offsetAt(instant) === wallTime);
+  return new Date(candidates.length ? Math.min(...candidates) : wallTime - before).toISOString();
+}
+
+export function buildOutlookCalendarUrl(block, timeZone) {
   const params = new URLSearchParams({
     path: '/calendar/action/compose',
     rru: 'addevent',
     subject: block.title,
-    body: `${block.description}\n\nScheduled in Habuilt (${block.scheduleSummary}).`,
-    startdt: `${block.startDateKey}T${block.startTime}:00`,
-    enddt: `${block.endDateKey || block.startDateKey}T${block.endTime}:00`,
+    body: [block.description, `Scheduled in Habuilt (${block.scheduleSummary}).`].filter(Boolean).join('\n\n'),
+    startdt: localTimeAsUtc(block.startDateKey, block.startTime, timeZone),
+    enddt: localTimeAsUtc(block.endDateKey || block.startDateKey, block.endTime, timeZone),
   });
   return `https://outlook.live.com/calendar/0/deeplink/compose?${params.toString()}`;
 }

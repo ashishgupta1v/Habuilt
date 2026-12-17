@@ -103,8 +103,8 @@ test('habitRrule shifts first date for active pause windows and builds valid RFC
   assert.match(gUrl, /ctz=America%2FNew_York/);
   assert.match(gUrl, /recur=RRULE%3AFREQ%3DWEEKLY%3BBYDAY%3DMO%2CWE%2CFR/);
 
-  const oUrl = buildOutlookCalendarUrl(blocks[0]);
-  assert.match(oUrl, /startdt=2026-12-16T15%3A00%3A00/);
+  const oUrl = new URL(buildOutlookCalendarUrl(blocks[0], 'America/New_York'));
+  assert.equal(oUrl.searchParams.get('startdt'), '2026-12-16T20:00:00.000Z');
   assert.equal(resolveCalendarTimeZone('Invalid/Zone') !== 'Invalid/Zone', true);
 });
 
@@ -124,5 +124,5 @@ test('calendar blocks preserve overnight duration, next active day, and skipped 
   assert.ok(ics.split('\r\n').every(line => Buffer.byteLength(line, 'utf8') <= 75));
   assert.ok(ics.replace(/\r\n /g, '').includes(habit.hint));
   assert.match(buildGoogleCalendarUrl(blocks[0], 'Asia/Kolkata'), /20261209T235000%2F20261210T002000/);
-  assert.match(buildOutlookCalendarUrl(blocks[0]), /enddt=2026-12-10T00%3A20%3A00/);
+  assert.equal(new URL(buildOutlookCalendarUrl(blocks[0], 'Asia/Kolkata')).searchParams.get('enddt'), '2026-12-09T18:50:00.000Z');
 });

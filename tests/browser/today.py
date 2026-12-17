@@ -1302,6 +1302,35 @@ def check_calendar_focus(browser, url):
         print(f"PASS {width}px Calendar dialog keyboard trap, Escape and focus return from both entry paths", flush=True)
 
 
+def check_internal_tab_links(browser, url):
+    for width in (390, 800, 1440):
+        context, page, _ = account_context(browser, width, 900, HABITS)
+        page.goto(url + "?tab=review", wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        expect(nav.get_by_role("button", name="Review", exact=True)).to_have_attribute("aria-current", "page")
+        page.evaluate("""() => {
+            const next = new URL(location.href);
+            next.searchParams.set('tab', 'rewards');
+            const state = history.state;
+            history.replaceState(state, '', next);
+            dispatchEvent(new PopStateEvent('popstate', { state }));
+        }""")
+        expect(nav.get_by_role("button", name="Rewards", exact=True)).to_have_attribute("aria-current", "page")
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        page.evaluate("""() => {
+            const next = new URL(location.href);
+            next.searchParams.delete('tab');
+            const state = history.state;
+            history.replaceState(state, '', next);
+            dispatchEvent(new PopStateEvent('popstate', { state }));
+        }""")
+        expect(nav.get_by_role("button", name="Today", exact=True)).to_have_attribute("aria-current", "page")
+        expect(today(page)).to_be_visible()
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        context.close()
+        print(f"PASS {width}px cold and warm app tab links reach the requested screen without an exit prompt", flush=True)
+
+
 def check_calendar_accuracy(browser, url):
     for width in (390, 800, 1440):
         long_name = "Night" + "walk" * 28
@@ -1322,7 +1351,7 @@ def check_calendar_accuracy(browser, url):
         expect(row.get_by_text("Starts 2026-12-09", exact=True)).to_be_visible()
         expect(row.get_by_text("1 skipped date included in .ics.", exact=True)).to_be_visible()
         expect(row.get_by_role("link", name=pattern("Add .* to Google Calendar"))).to_have_count(0)
-        expect(row.get_by_role("link", name=pattern("Add one .* event to Outlook Calendar"))).to_have_attribute("href", pattern("enddt=2026-12-10T00%3A20%3A00"))
+        expect(row.get_by_role("link", name=pattern("Add one .* event to Outlook Calendar"))).to_have_attribute("href", pattern("enddt=2026-12-09T18%3A50%3A00"))
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth")
         assert row.evaluate("el => el.scrollWidth <= el.clientWidth")
         with page.expect_download() as download_info:
@@ -1357,6 +1386,7 @@ def check_calendar_export(browser, url):
         expect(cal_dialog).to_contain_text(pattern(r"Asia/(?:Kolkata|Calcutta)"))
         expect(cal_dialog.get_by_text("Drink a glass of water", exact=True)).to_be_visible()
         expect(cal_dialog.get_by_text("Stretch break", exact=True)).to_be_visible()
+        expect(cal_dialog.get_by_text("Scheduled in Habuilt (Every day).", exact=True)).to_have_count(0)
         expect(cal_dialog.get_by_text("Read pages", exact=True)).to_have_count(0)
         expect(cal_dialog.get_by_text("Old timed habit", exact=True)).to_have_count(0)
 
@@ -1535,6 +1565,7 @@ def check():
             check_reminder_delivery(browser, url)
             check_coach_sharing(browser, url)
             check_calendar_focus(browser, url)
+            check_internal_tab_links(browser, url)
             check_calendar_accuracy(browser, url)
             check_calendar_export(browser, url)
             browser.close()

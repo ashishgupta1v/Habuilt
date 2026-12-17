@@ -134,9 +134,14 @@ class HabuiltDueNowWidget : AppWidgetProvider() {
                 views.setTextViewText(R.id.tv_widget_guidance, selection.targetInstruction)
 
                 val owner = prefs.getString("user_id", "") ?: ""
+                val waiting = LaravelCheckInClient.hasPendingCheckIn(prefs, owner, selection.targetHabitId, LaravelCheckInClient.localDate())
                 val needsRefresh = snapshotDate.isBlank() || owner.isBlank() ||
                     (!LaravelCheckInClient.isRetryableAccountId(owner) && snapshotDate.take(7) != LaravelCheckInClient.localDate().take(7))
-                val canComplete = !needsRefresh && selection.hasHabits && !selection.allDone && selection.scheduledCount > 0 && selection.targetHabitId.isNotBlank()
+                val canComplete = !waiting && !needsRefresh && selection.hasHabits && !selection.allDone && selection.scheduledCount > 0 && selection.targetHabitId.isNotBlank()
+                if (waiting) {
+                    views.setTextViewText(R.id.tv_widget_status_pill, "Waiting to sync")
+                    views.setTextViewText(R.id.tv_widget_guidance, "Your check-in will sync automatically.")
+                }
                 if (needsRefresh && selection.hasHabits) views.setTextViewText(R.id.tv_widget_guidance, "Open Habuilt to refresh your list")
                 if (canComplete) {
                     views.setViewVisibility(R.id.tv_widget_points, View.VISIBLE)

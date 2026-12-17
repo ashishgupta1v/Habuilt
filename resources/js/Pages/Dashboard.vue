@@ -99,6 +99,7 @@ import { useConfetti } from '@/Composables/useConfetti';
 import { useDueNowNotifications } from '@/Composables/useDueNowNotifications';
 import { useNativeWidget } from '@/Composables/useNativeWidget';
 import { widgetConfirmedDays, mergeGuestWidgetDays } from '@/lib/widgetSnapshot';
+import { normalizeHabuiltTab } from '@/lib/habuiltDeepLink';
 import { useAppBadging } from '@/Composables/useAppBadging';
 import { useCircadianAtmosphere } from '@/Composables/useCircadianAtmosphere';
 import {
@@ -3865,28 +3866,17 @@ const goToNextMonth = () => {
 const syncTabWithUrl = () => {
   try {
     const params = new URLSearchParams(window.location.search);
-    const tab = params.get('tab');
-    const shellTabs = {
-      today: 'today',
-      habits: 'habits',
-      rewards: 'rewards',
-      review: 'review',
-      focus: 'focus',
-      insights: 'insights',
-      stats: 'review',
-    };
-    if (tab && shellTabs[tab]) {
-      shellTab.value = shellTabs[tab];
-      activeMobileTab.value = tab === 'stats' ? 'review' : tab;
-    } else if (!tab) {
-      activeMobileTab.value = 'today';
-    }
+    const tab = normalizeHabuiltTab(params.get('tab')) || 'today';
+    shellTab.value = tab;
+    activeMobileTab.value = tab;
   } catch { /* URL param fallback */ }
 };
 
 const handlePopState = (e) => {
-  if (e.state?.tab) {
-    activeMobileTab.value = e.state.tab;
+  const tab = normalizeHabuiltTab(e.state?.tab);
+  if (tab) {
+    shellTab.value = tab;
+    activeMobileTab.value = tab;
   } else {
     syncTabWithUrl();
   }

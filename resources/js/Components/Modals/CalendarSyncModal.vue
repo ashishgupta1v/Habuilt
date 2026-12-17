@@ -71,7 +71,7 @@ const downloadIcsFile = async () => {
 
 const copyEventDetails = async (evt) => {
   try {
-    const text = `${evt.title} (${evt.startTime} - ${evt.endTime}${evt.overnight ? ' next day' : ''}, ${evt.scheduleSummary})\nStarts ${evt.startDateKey}\n${evt.description}`;
+    const text = [`${evt.title} (${evt.startTime} - ${evt.endTime}${evt.overnight ? ' next day' : ''}, ${evt.scheduleSummary})`, `Starts ${evt.startDateKey}`, evt.description].filter(Boolean).join('\n');
     await navigator.clipboard.writeText(text);
     copySuccessId.value = evt.id;
     setTimeout(() => {
@@ -176,7 +176,7 @@ const copyEventDetails = async (evt) => {
                     Starts {{ evt.startDateKey }}
                   </span>
                 </div>
-                <p class="calm-cal-desc">{{ evt.description }}</p>
+                <p v-if="evt.description" class="calm-cal-desc">{{ evt.description }}</p>
                 <p v-if="evt.skippedDates.length" class="calm-cal-desc">{{ evt.skippedDates.length }} skipped date{{ evt.skippedDates.length === 1 ? '' : 's' }} included in .ics.</p>
               </div>
 
@@ -193,7 +193,7 @@ const copyEventDetails = async (evt) => {
                   <span>Google</span>
                 </a>
                 <a
-                  :href="buildOutlookCalendarUrl(evt)"
+                  :href="buildOutlookCalendarUrl(evt, resolvedTimeZone)"
                   target="_blank"
                   rel="noopener noreferrer"
                   class="btn btn--secondary btn--sm calm-cal-link"

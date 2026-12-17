@@ -80,6 +80,22 @@ jobs:
           apk=app/build/outputs/apk/release/habuilt-release.apk
           aab=app/build/outputs/bundle/release/app-release.aab
           expected=$(printf '%s' "$RELEASE_CERT_SHA256" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          python3 - "$expected" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          statements = json.loads(Path('../public/.well-known/assetlinks.json').read_text())
+          authorized = {
+              fingerprint.replace(':', '').lower()
+              for statement in statements
+              if statement['target']['package_name'] == 'com.habuilt.app'
+              and 'delegate_permission/common.handle_all_urls' in statement['relation']
+              for fingerprint in statement['target']['sha256_cert_fingerprints']
+          }
+          if sys.argv[1] not in authorized:
+              raise SystemExit('Approved Android signing certificate does not match Asset Links.')
+          PY
           apk_report=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk")
           apk_cert=$(printf '%s\n' "$apk_report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
           test "$apk_cert" = "$expected"

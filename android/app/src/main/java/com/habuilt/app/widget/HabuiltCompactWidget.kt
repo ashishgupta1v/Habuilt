@@ -93,9 +93,11 @@ class HabuiltCompactWidget : AppWidgetProvider() {
                 }
 
                 val owner = prefs.getString("user_id", "") ?: ""
+                val waiting = LaravelCheckInClient.hasPendingCheckIn(prefs, owner, selection.targetHabitId, LaravelCheckInClient.localDate())
                 val needsRefresh = snapshotDate.isBlank() || owner.isBlank() ||
                     (!LaravelCheckInClient.isRetryableAccountId(owner) && snapshotDate.take(7) != LaravelCheckInClient.localDate().take(7))
-                val canComplete = !needsRefresh && selection.hasHabits && !selection.allDone && selection.scheduledCount > 0 && selection.targetHabitId.isNotBlank()
+                val canComplete = !waiting && !needsRefresh && selection.hasHabits && !selection.allDone && selection.scheduledCount > 0 && selection.targetHabitId.isNotBlank()
+                if (waiting && !needsSessionNotice) views.setTextViewText(R.id.tv_compact_time, "Waiting to sync")
                 if (needsRefresh && selection.hasHabits) views.setTextViewText(R.id.tv_compact_time, "Open Habuilt to refresh your list")
                 if (canComplete) {
                     views.setViewVisibility(R.id.btn_compact_keep, View.VISIBLE)

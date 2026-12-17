@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, computed, defineAsyncComponent } from 'vue
 import { callLocalApi } from '@/lib/apiClient';
 import { describeOAuthExchangeError, exchangeOAuthCode, updateAccountProfile } from '@/lib/authFlow';
 import { clearNativeWidgetSession, refreshNativeWidgetToken } from '@/Composables/useNativeWidget';
+import { parseHabuiltDeepLink, applyHabuiltTabLink } from '@/lib/habuiltDeepLink';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
 import { settingsColumns, unmarkedEmptyList } from '@/lib/savedHabitList';
 import { telemetry } from '@/lib/telemetry';
@@ -455,36 +456,14 @@ onMounted(async () => {
     const { Browser } = await import('@capacitor/browser');
 
     const handleDeepLinkUrl = async (url) => {
-      if (!url) return;
+      const link = parseHabuiltDeepLink(url);
+      if (!link) return;
+      if (link.tab) {
+        applyHabuiltTabLink(link.tab, activeUser.value ? APP_HISTORY_KEY : null);
+        return;
+      }
+      const { code, error: errorDesc } = link;
       try { await Browser.close(); } catch { /* ignore */ }
-
-      let searchStr = '';
-      try {
-        const rawUrl = url
-          .replace('habuilt://', 'https://www.habuilt.com/')
-          .replace('com.habuilt.app://', 'https://www.habuilt.com/');
-        const parsed = new URL(rawUrl);
-        searchStr = parsed.search.replace(/^\?/, '');
-      } catch {}
-
-      if (!searchStr) {
-        const queryIdx = url.indexOf('?');
-        if (queryIdx !== -1) searchStr = url.substring(queryIdx + 1).split('#')[0];
-      }
-
-      const searchParams = new URLSearchParams(searchStr);
-      const code = searchParams.get('code');
-      const errorDesc = searchParams.get('error_description') || searchParams.get('error');
-      const targetTab = searchParams.get('tab');
-
-      if (targetTab && /^[a-z]+$/i.test(targetTab) && typeof window !== 'undefined') {
-        try {
-          const nextUrl = new URL(window.location.href);
-          nextUrl.searchParams.set('tab', targetTab.toLowerCase());
-          window.history.replaceState({}, '', `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
-          window.dispatchEvent(new PopStateEvent('popstate'));
-        } catch { /* ignore invalid deep-link tab */ }
-      }
 
       if (code) {
         try {

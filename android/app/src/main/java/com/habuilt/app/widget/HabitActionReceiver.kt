@@ -19,7 +19,6 @@ class HabitActionReceiver : BroadcastReceiver() {
             val habitName = intent.getStringExtra("habit_name") ?: "Habit"
             val date = intent.getStringExtra("completed_on")
             val owner = intent.getStringExtra("user_id")
-            val points = intent.getIntExtra("points", 1)
 
             val prefs = context.getSharedPreferences(LaravelCheckInClient.PREFS, Context.MODE_PRIVATE)
             if (owner == null || date == null || owner != prefs.getString("user_id", "") || date != LaravelCheckInClient.localDate()) {
@@ -57,13 +56,13 @@ class HabitActionReceiver : BroadcastReceiver() {
             }
 
             if (!LaravelCheckInClient.isRetryableAccountId(owner)) {
-                markDisplayedDay(context, owner, date, habitId, points)
+                markDisplayedDay(context, owner, date, habitId, habit.optInt("points", 1))
                 HabuiltDueNowWidget.updateAllWidgets(context)
                 return
             }
 
             val pendingResult = goAsync()
-            LaravelCheckInClient.syncCompletion(context, owner, habitId, habitName, date, points) {
+            LaravelCheckInClient.syncCompletion(context, owner, habitId, habit.optString("name", habitName), date, habit.optInt("points", 1)) {
                 try {
                     pendingResult.finish()
                 } catch (e: Exception) {
@@ -76,49 +75,49 @@ class HabitActionReceiver : BroadcastReceiver() {
         fun markDisplayedDay(context: Context, owner: String, date: String, habitId: String, points: Int) {
             val prefs = context.getSharedPreferences(LaravelCheckInClient.PREFS, Context.MODE_PRIVATE)
             synchronized(prefs) {
-            if (owner != prefs.getString("user_id", "") || date != LaravelCheckInClient.localDate()) return
-            val day = date.takeLast(2).toInt()
-            val rawHabits = prefs.getString("habits_json", null)
-            val snapshotDate = prefs.getString("snapshot_date", "") ?: ""
-            var currentPoints = if (snapshotDate == date) prefs.getInt("today_points", 0) else 0
+                if (owner != prefs.getString("user_id", "") || date != LaravelCheckInClient.localDate()) return
+                val day = date.takeLast(2).toInt()
+                val rawHabits = prefs.getString("habits_json", null)
+                val snapshotDate = prefs.getString("snapshot_date", "") ?: ""
+                var currentPoints = if (snapshotDate == date) prefs.getInt("today_points", 0) else 0
 
-            if (!rawHabits.isNullOrEmpty()) {
-                try {
-                    val habitsArr = JSONArray(rawHabits)
-                    var habitUpdated = false
+                if (!rawHabits.isNullOrEmpty()) {
+                    try {
+                        val habitsArr = JSONArray(rawHabits)
+                        var habitUpdated = false
 
-                    for (i in 0 until habitsArr.length()) {
-                        val h = habitsArr.getJSONObject(i)
-                        if (snapshotDate.take(7) != date.take(7)) h.put("completed_days", JSONArray())
-                        if (h.optString("id") == habitId) {
-                            val cd = h.optJSONArray("completed_days") ?: JSONArray()
-                            var alreadyDone = false
-                            for (j in 0 until cd.length()) {
-                                if (cd.getInt(j) == day) {
-                                    alreadyDone = true
-                                    break
+                        for (i in 0 until habitsArr.length()) {
+                            val h = habitsArr.getJSONObject(i)
+                            if (snapshotDate.take(7) != date.take(7)) h.put("completed_days", JSONArray())
+                            if (h.optString("id") == habitId) {
+                                val cd = h.optJSONArray("completed_days") ?: JSONArray()
+                                var alreadyDone = false
+                                for (j in 0 until cd.length()) {
+                                    if (cd.getInt(j) == day) {
+                                        alreadyDone = true
+                                        break
+                                    }
+                                }
+                                if (!alreadyDone) {
+                                    cd.put(day)
+                                    h.put("completed_days", cd)
+                                    habitUpdated = true
                                 }
                             }
-                            if (!alreadyDone) {
-                                cd.put(day)
-                                h.put("completed_days", cd)
-                                habitUpdated = true
-                            }
                         }
-                    }
 
-                    if (habitUpdated) {
-                        currentPoints += points
-                        prefs.edit()
-                            .putString("habits_json", habitsArr.toString())
-                            .putInt("today_points", currentPoints)
-                            .putString("snapshot_date", date)
-                            .apply()
+                        if (habitUpdated) {
+                            currentPoints += points
+                            prefs.edit()
+                                .putString("habits_json", habitsArr.toString())
+                                .putInt("today_points", currentPoints)
+                                .putString("snapshot_date", date)
+                                .apply()
+                        }
+                    } catch (e: Exception) {
+                        Log.e("HabuiltWidget", "Failed to update local widget prefs: ${e.message}")
                     }
-                } catch (e: Exception) {
-                    Log.e("HabuiltWidget", "Failed to update local widget prefs: ${e.message}")
                 }
-            }
             }
         }
     }

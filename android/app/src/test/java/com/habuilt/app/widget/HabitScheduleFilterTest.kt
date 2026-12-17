@@ -146,4 +146,12 @@ class HabitScheduleFilterTest {
         val next = HabitScheduleFilter.nextStart(habits, JSONObject(), now, "2026-11-07")
         assertEquals(cal(2026, Calendar.DECEMBER, 15, 8).timeInMillis, next?.atMillis)
     }
+
+    @Test
+    fun pendingCheckInStatusMatchesOnlyCurrentOwnerHabitAndDate() {
+        val pending = JSONArray().put(JSONObject().put("user_id", "owner").put("habit_id", "WALK").put("completed_on", "2026-12-07"))
+        assertTrue(HabitScheduleFilter.hasPendingCheckIn(pending, "owner", "walk", "2026-12-07"))
+        assertFalse(HabitScheduleFilter.hasPendingCheckIn(pending, "other", "walk", "2026-12-07"))
+        assertFalse(HabitScheduleFilter.hasPendingCheckIn(pending, "owner", "walk", "2026-12-08"))
+    }
 }

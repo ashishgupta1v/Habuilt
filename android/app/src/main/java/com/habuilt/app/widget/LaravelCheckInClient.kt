@@ -54,6 +54,7 @@ object LaravelCheckInClient {
                     put("source", "android_widget")
                 }
                 enqueue(prefs, item)
+                refreshWidgets(context)
                 flushAfterWidgetUpdate(context)
             } catch (e: Exception) {
                 Log.w(TAG, "Widget completion stayed on device: ${e.message}")
@@ -205,6 +206,9 @@ object LaravelCheckInClient {
     }
 
     private fun readQueue(prefs: SharedPreferences): JSONArray = readArray(prefs, QUEUE_KEY)
+
+    fun hasPendingCheckIn(prefs: SharedPreferences, owner: String, habitId: String, date: String): Boolean =
+        HabitScheduleFilter.hasPendingCheckIn(readQueue(prefs), owner, habitId, date)
 
     private fun readArray(prefs: SharedPreferences, key: String): JSONArray {
         val raw = prefs.getString(key, "[]") ?: "[]"
