@@ -10,6 +10,11 @@ const props = defineProps({
 const emit = defineEmits(['complete']);
 const heading = ref(null);
 const habitName = ref('');
+const starterExamples = [
+  'Drink a glass of water',
+  'Walk for 10 minutes',
+  'Read 5 pages',
+];
 
 onMounted(() => heading.value?.focus());
 
@@ -42,6 +47,27 @@ function saveHabit() {
           required
         />
       </div>
+
+      <div class="onb-starters" role="group" aria-label="Starter habit examples">
+        <span class="onb-starters__label">Quick examples</span>
+        <div class="onb-starters__chips">
+          <button
+            v-for="example in starterExamples"
+            :key="example"
+            type="button"
+            class="onb-starter-chip"
+            :class="{ 'is-selected': habitName.trim() === example }"
+            :disabled="saving"
+            @click="habitName = example"
+          >
+            {{ example }}
+          </button>
+        </div>
+      </div>
+
+      <p v-if="habitName.trim()" class="onb-preview">
+        Saves "{{ habitName.trim() }}" as 1 daily habit (+1 pt). Edit details anytime in Habits.
+      </p>
 
       <p v-if="saveError" class="onb-error" role="alert">{{ saveError }}</p>
 
@@ -112,6 +138,50 @@ function saveHabit() {
   font: inherit;
 }
 
+.onb-starters {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.onb-starters__label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.onb-starters__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.onb-starter-chip {
+  min-height: 44px;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--surface-border);
+  border-radius: 999px;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.onb-starter-chip:hover:not(:disabled),
+.onb-starter-chip.is-selected {
+  background: color-mix(in srgb, var(--accent) 48%, var(--surface-card));
+  border-color: var(--semantic-success);
+}
+
+.onb-preview {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
 .onb-actions button {
   min-height: 44px;
   white-space: normal;
@@ -128,6 +198,7 @@ function saveHabit() {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .onb-starter-chip,
   .onb-actions button {
     transition: none;
   }

@@ -119,6 +119,7 @@ const emit = defineEmits([
   'test-notification',
   'recheck-notifications',
   'request-exact-alarm',
+  'open-data-backup',
 ]);
 
 const activeSection = ref('reminders');
@@ -1970,6 +1971,9 @@ watch(
                 <button id="proto-export-data-btn" type="button" class="pset-btn pset-btn--secondary" @click="handleExportAllUserData">
                   <Download :size="16" aria-hidden="true" />
                   <span>Export account (JSON)</span>
+                </button>
+                <button id="proto-open-portability-btn" type="button" class="pset-btn pset-btn--secondary" @click="emit('close'); emit('open-data-backup')">
+                  <span>CSV exports &amp; import preview</span>
                 </button>
               </div>
             </div>

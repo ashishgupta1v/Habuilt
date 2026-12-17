@@ -38,7 +38,7 @@ import {
   unmarkedEmptyList,
 } from '@/lib/savedHabitList';
 import { isHabitScheduledForDayNumber } from '@/lib/habitSchedule';
-import { checkInDayCounts, checkInsFromHabits, scheduleDefinitionsOnDate, summarizeSundayReview } from '@/lib/sundayReview';
+import { checkInDayCounts, checkInsFromHabits, scheduleDefinitionsOnDate, summarizeSundayReview, summarizeWeekByHabit } from '@/lib/sundayReview';
 import { buildTodayChecklist, todayMutationIds } from '@/lib/todaySummary';
 import { CHECKLIST_REPLACE_COPY, starterListReplacesChecklist } from '@/lib/protocolChecklist';
 import { accountMenuAction, guestBlobIsWaiting } from '@/lib/followUpGates';
@@ -628,6 +628,8 @@ onBeforeUnmount(() => {
 
 // Data Portability & Backup Modal State
 const isDataBackupModalOpen = ref(false);
+const importFeedback = ref('');
+watch(isDataBackupModalOpen, () => { importFeedback.value = ''; });
 
 // Biometrics & Metabolic Daily Tracking State
 const biomarkersState = ref({
@@ -1681,17 +1683,26 @@ const monthReviewCheckIns = computed(() => storedPointsReady.value
   }))
   : checkInsFromHabits(localHabits.value, props.year, props.month));
 
+const sundayReviewCheckIns = computed(() => [
+  ...monthReviewCheckIns.value,
+  ...lifetimeLedgerRows.value.filter((row) => row.month_key !== monthScope.value).map((row) => ({
+    habit_id: row.habit_id,
+    completed_on: `${row.month_key}-${String(row.day).padStart(2, '0')}`,
+  })),
+]);
+
 const localSundaySummary = computed(() => summarizeSundayReview({
   today: reviewDate.value,
   habits: visibleHabits.value,
   history: habitScheduleHistory.value,
-  checkIns: [
-    ...monthReviewCheckIns.value,
-    ...lifetimeLedgerRows.value.filter((row) => row.month_key !== monthScope.value).map((row) => ({
-      habit_id: row.habit_id,
-      completed_on: `${row.month_key}-${String(row.day).padStart(2, '0')}`,
-    })),
-  ],
+  checkIns: sundayReviewCheckIns.value,
+}));
+
+const sundayWeekHabits = computed(() => summarizeWeekByHabit({
+  today: reviewDate.value,
+  habits: visibleHabits.value,
+  history: habitScheduleHistory.value,
+  checkIns: sundayReviewCheckIns.value,
 }));
 
 const sundaySummary = computed(() => (
@@ -2301,34 +2312,32 @@ const handleUpdateHydration = (amountMl) => {
 };
 
 // ── Milestone 3: Data Portability & Backup Restore Handler ──
-const handleRestoreData = (restoredData) => {
-  if (!restoredData) return;
+const handleRestoreData = async ({ base, habits }) => {
+  if (habitEditSaving.value) return;
+  importFeedback.value = '';
+  if (habitEditRecord.value) {
+    importFeedback.value = 'Finish your pending habit edit before importing this file.';
+    return;
+  }
+  const saved = editDefinitions(habitsReadyToSave());
+  if (!sameEditDefinitions(base, saved)) {
+    importFeedback.value = 'Your habit list changed. Choose the file again to refresh the preview.';
+    return;
+  }
   try {
-    if (restoredData.habits && Array.isArray(restoredData.habits)) {
-      localHabits.value = restoredData.habits;
+    const next = editDefinitions(habits);
+    const submitted = await submitHabitEdit({ base: saved, next, recovering: false });
+    if (!submitted) {
+      importFeedback.value = 'Couldn’t start the import. Check for a pending habit edit and try again.';
+      return;
     }
-    if (restoredData.historicalHabits && Array.isArray(restoredData.historicalHabits)) {
-      allHistoricalHabits.value = restoredData.historicalHabits;
-    }
-    if (restoredData.biometrics) {
-      biomarkersState.value = {
-        stiffnessMin: restoredData.biometrics.stiffnessMin || 0,
-        energyRating: restoredData.biometrics.energyRating || 8,
-        note: restoredData.biometrics.note || '',
-      };
-      if (restoredData.biometrics.hydrationMl !== undefined) {
-        hydrationMlState.value = restoredData.biometrics.hydrationMl;
-      }
-    }
-    if (restoredData.weeklyReview) {
-      weeklyReview.value = { ...weeklyReview.value, ...restoredData.weeklyReview };
-    }
-    saveState();
-    calculateHistoricalTotals();
-    showToast('Backup restored.');
+    isDataBackupModalOpen.value = false;
+    if (habitEditRecord.value) showHabitEditNotice();
+    else if (sameEditDefinitions(saved, next)) showToast('Your habit list already matches this file.');
+    else showToast('Habits imported.');
   } catch (err) {
     console.error('Failed to apply restored data:', err);
-    showToast('The backup could not be applied.');
+    importFeedback.value = 'Couldn’t import habits. Try again.';
   }
 };
 
@@ -3648,12 +3657,30 @@ async function submitSingleHabit(habitId, next) {
   }
 }
 
+function cleanUpdatedHabit(existing, patch) {
+  const merged = existing ? { ...existing, ...patch } : { ...patch };
+  if (patch.pausedUntil === null) delete merged.pausedUntil;
+  if (patch.skippedDates === null) delete merged.skippedDates;
+  return merged;
+}
+
 function handleSaveHabitForm(habitData) {
   const next = editDefinitions(recoveredHabitList.value || editBase.value);
   const index = next.findIndex(habit => String(habit.id) === String(habitData.id));
-  if (index < 0) next.push(habitData);
-  else next[index] = { ...next[index], ...habitData };
+  if (index < 0) next.push(cleanUpdatedHabit(null, habitData));
+  else next[index] = cleanUpdatedHabit(next[index], habitData);
   return submitSingleHabit(habitData.id, next);
+}
+
+function handleDuplicateHabitFromForm(duplicateData) {
+  const next = editDefinitions(recoveredHabitList.value || editBase.value);
+  next.push(cleanUpdatedHabit(null, duplicateData));
+  return submitSingleHabit(duplicateData.id, next);
+}
+
+function handleEditHabitById(habitId) {
+  const target = (localHabits.value || []).find(habit => String(habit.id) === String(habitId));
+  if (target) openEditHabitModal(target);
 }
 
 function handleDeleteHabitFromForm(habitId) {
@@ -4028,7 +4055,7 @@ onMounted(() => {
           return;
         }
         if (isDataBackupModalOpen.value) {
-          isDataBackupModalOpen.value = false;
+          if (!habitEditSaving.value) isDataBackupModalOpen.value = false;
           return;
         }
         if (isCalendarSyncModalOpen.value) {
@@ -4657,7 +4684,9 @@ onBeforeUnmount(() => {
           :missed-slots="sundaySummary.missed_slots"
           :streak-days="sundaySummary.streak"
           :week-days="sundayWeekDays"
+          :week-habits="sundayWeekHabits"
           @save-review="saveReviewDraft"
+          @edit-habit="handleEditHabitById"
           @toast="msg => showToast(msg)"
         />
       </section>
@@ -4775,6 +4804,7 @@ onBeforeUnmount(() => {
         :is-open="isHabitFormModalOpen"
         :habit="editingHabitTarget"
         :habit-timing="getScheduleForHabit(editingHabitTarget)"
+        :today-date="reviewDate"
         :saving="habitEditSaving"
         :recovering="recoveringHabitEdit"
         :default-slot="defaultSlotForNewHabit"
@@ -4782,6 +4812,7 @@ onBeforeUnmount(() => {
         :user-id="effectiveUserId"
         @close="closeHabitFormModal"
         @save="handleSaveHabitForm"
+        @duplicate="handleDuplicateHabitFromForm"
         @archive="handleSaveHabitForm"
         @delete="handleDeleteHabitFromForm"
       />
@@ -4838,6 +4869,7 @@ onBeforeUnmount(() => {
         :is-open="isDataBackupModalOpen"
         :local-habits="localHabits"
         :all-historical-habits="allHistoricalHabits"
+        :check-ins="storedCheckInRows"
         :month-scope="monthScope"
         :year="props.year"
         :month="props.month"
@@ -4846,8 +4878,13 @@ onBeforeUnmount(() => {
         :weekly-review="weeklyReview"
         :biomarkers="biomarkersState"
         :hydration-ml="hydrationMlState"
+        :user-id="effectiveUserId"
+        :saving="habitEditSaving"
+        :focus-return-target="calmAccountBtnRef"
+        :import-feedback="importFeedback"
         @close="isDataBackupModalOpen = false"
         @toast="msg => showToast(msg)"
+        @clear-import-feedback="importFeedback = ''"
         @restore-data="handleRestoreData"
       />
 
@@ -4923,6 +4960,7 @@ onBeforeUnmount(() => {
         @test-notification="handleSendTestNotification"
         @recheck-notifications="handleRecheckNotificationPermission"
         @request-exact-alarm="openExactAlarmSettings"
+        @open-data-backup="isDataBackupModalOpen = true"
         @toast="msg => showToast(msg)"
       />
 

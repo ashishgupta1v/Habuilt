@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeSundayReview } from '../../resources/js/lib/sundayReview.js';
+import { summarizeSundayReview, summarizeWeekByHabit } from '../../resources/js/lib/sundayReview.js';
 
 test('sunday summary counts real check-ins and leaves future days out', () => {
   const summary = summarizeSundayReview({
@@ -136,4 +136,27 @@ test('sunday summary builds seven Mon-Sun day buckets with future flags', () => 
     isToday: false,
     isFuture: true,
   });
+});
+
+test('pausedUntil and skippedDates suppress scheduled slots until auto-resume without rewriting earlier days', () => {
+  const history = [
+    { from: '2026-11-02', habits: [{ id: 'walk', schedule: 'all' }] },
+    { from: '2026-11-04', habits: [{ id: 'walk', schedule: 'all', pausedUntil: '2026-11-06', skippedDates: ['2026-11-03'] }] },
+  ];
+  const habits = [{ id: 'walk', name: 'Walk', schedule: 'all', pausedUntil: '2026-11-06', skippedDates: ['2026-11-03'] }];
+  const checkIns = [{ habit_id: 'walk', completed_on: '2026-11-02' }];
+
+  const friday = summarizeSundayReview({ today: '2026-11-06', habits, history, checkIns });
+  assert.equal(friday.days[0].scheduled, 1);
+  assert.equal(friday.days[1].scheduled, 1);
+  assert.equal(friday.days[2].scheduled, 0);
+  assert.equal(friday.days[3].scheduled, 0);
+  assert.equal(friday.days[4].scheduled, 1);
+  assert.equal(friday.missed_slots, 1);
+  assert.equal(friday.open_slots, 1);
+
+  const byHabit = summarizeWeekByHabit({ today: '2026-11-06', habits, history, checkIns });
+  assert.deepEqual(byHabit.map(({ id, kept, scheduled }) => ({ id, kept, scheduled })), [
+    { id: 'walk', kept: 1, scheduled: 3 },
+  ]);
 });

@@ -735,6 +735,152 @@ def check_account_rewards(browser, url):
         print(f"PASS {width}px account Rewards remaining balance and empty-catalog action", flush=True)
 
 
+def check_backup_import(browser, url):
+    def open_import(page):
+        open_account_view(page, "Settings")
+        settings = page.get_by_role("dialog", name="Settings", exact=True)
+        settings.get_by_role("button", name="Account", exact=True).click()
+        settings.get_by_role("button", name="CSV exports & import preview", exact=True).click()
+        return page.get_by_role("dialog", name="Exports & import preview", exact=True)
+
+    def choose_file(dialog, contents):
+        dialog.get_by_label("Choose JSON or CSV export file").set_input_files({
+            "name": "habuilt-import.json", "mimeType": "application/json", "buffer": contents,
+        })
+        return dialog.get_by_role("region", name="Import preview")
+
+    incoming = b'{"habits":[{"id":"journal","name":"Write one line"}],"weeklyReview":{"reflections":{"wins":"Imported note"}}}'
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, HABITS)
+        page.goto(url, wait_until="domcontentloaded")
+        dialog = open_import(page)
+        preview = choose_file(dialog, b'{"habits":[{"id":"water","name":"Drink a glass of water"}]}')
+        expect(preview.get_by_role("button", name="Add 0 new only")).to_have_attribute("aria-pressed", "true")
+        expect(preview.get_by_role("button", name="Confirm import")).to_be_disabled()
+        preview.get_by_role("button", name="Replace list (1)").click()
+        expect(preview.get_by_text("Your current list of 6 habits will be replaced", exact=False)).to_be_visible()
+        preview.get_by_role("button", name="Cancel", exact=True).click()
+        assert modes["settings"]["custom_habits"] == HABITS
+
+        preview = choose_file(dialog, incoming)
+        modes["hold_settings"] = True
+        preview.get_by_role("button", name="Confirm import").click()
+        expect(preview.get_by_role("button", name="Saving…")).to_be_disabled()
+        expect(dialog.get_by_label("Choose JSON or CSV export file")).to_be_disabled()
+        expect(page.get_by_text("Habits imported.", exact=True)).to_have_count(0)
+        for _ in range(50):
+            if "held_settings" in modes:
+                break
+            page.wait_for_timeout(100)
+        modes.pop("held_settings").fulfill(status=422, json={"error": "Save rejected"})
+        expect(page.get_by_text("Couldn’t save your habit changes.", exact=False)).to_be_visible()
+        expect(page.get_by_text("Habits imported.", exact=True)).to_have_count(0)
+        assert modes["settings"]["custom_habits"] == HABITS
+        context.close()
+
+        context, page, modes = account_context(browser, width, 900, HABITS)
+        page.goto(url, wait_until="domcontentloaded")
+        dialog = open_import(page)
+        choose_file(dialog, incoming).get_by_role("button", name="Confirm import").click()
+        expect(dialog).to_have_count(0)
+        expect(page.get_by_text("Habits imported.", exact=True)).to_be_visible()
+        assert [h["id"] for h in modes["settings"]["custom_habits"]] == [h["id"] for h in HABITS] + ["journal"]
+        assert not modes["settings"]["weekly_reviews"].get("reflections")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px import defaults, explicit replacement, rejected save, and confirmed additive save", flush=True)
+
+
+def check_phase3_features(browser, url):
+    # 1. Onboarding starter example populates and saves one habit cleanly
+    context, page, modes = account_context(browser, 390, 844, [], first_run=True)
+    page.goto(url, wait_until="domcontentloaded")
+    page.get_by_role("button", name="Walk for 10 minutes", exact=True).click()
+    expect(page.get_by_role("textbox", name="Habit name")).to_have_value("Walk for 10 minutes")
+    expect(page.get_by_text('Saves "Walk for 10 minutes" as 1 daily habit (+1 pt).')).to_be_visible()
+    page.get_by_role("button", name="Save and open Today").click()
+    expect(today(page).get_by_role("button", name="Walk for 10 minutes", exact=False)).to_be_visible()
+    context.close()
+
+    # 2. Habits search, duplicate, pause with auto-resume, Review drilldown, and CSV/JSON import preview
+    context, page, modes = account_context(browser, 390, 844, HABITS, [
+        {"habit_id": "water", "month_key": MONTH, "day": DAY, "points": 1},
+    ])
+    page.goto(url, wait_until="domcontentloaded")
+    nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+    nav.get_by_role("button", name="Habits", exact=True).press("Enter")
+    habits_panel = page.locator("#habits")
+
+    search = habits_panel.get_by_role("searchbox", name="Search habits")
+    expect(search).to_be_visible()
+    search.fill("Stretch")
+    expect(habits_panel.get_by_text("Stretch for five minutes", exact=True)).to_be_visible()
+    expect(habits_panel.get_by_text("Clear the desk", exact=True)).to_have_count(0)
+    habits_panel.get_by_role("button", name="Clear habit search", exact=True).click()
+    expect(habits_panel.get_by_text("Clear the desk", exact=True)).to_be_visible()
+
+    # Edit Clear the desk -> More options -> Pause 3 days -> disappears from Today
+    habits_panel.get_by_role("button", name="Edit habit: Clear the desk", exact=True).click()
+    form = page.get_by_role("dialog", name="Edit habit")
+    form.locator("details.habit-form-options summary").click()
+    form.get_by_role("button", name="Pause 3 days", exact=True).click()
+    expect(form.get_by_text("Paused before 2026-12-10.", exact=False)).to_be_visible()
+    form.get_by_role("button", name="Save changes", exact=True).click()
+    expect(form).to_have_count(0)
+    nav.get_by_role("button", name="Today", exact=True).press("Enter")
+    expect(today(page).get_by_role("button", name="Clear the desk", exact=False)).to_have_count(0)
+
+    # Review week by habit + lowest-kept experiment draft
+    nav.get_by_role("button", name="Review", exact=True).press("Enter")
+    review_panel = page.locator("#weekly-review")
+    review_panel.locator("details.week-habits-disclosure summary").click()
+    expect(review_panel.locator(".week-habit-list")).to_be_visible()
+    review_panel.get_by_role("button", name="Use as draft", exact=True).click()
+    expect(review_panel.get_by_label("What will you try next week?")).to_have_value(pattern("easier next week"))
+
+    # Import preview validates file counts before applying
+    open_account_view(page, "Settings")
+    settings = page.get_by_role("dialog", name="Settings", exact=True)
+    settings.get_by_role("button", name="Account", exact=True).click()
+    settings.get_by_role("button", name="CSV exports & import preview", exact=True).click()
+    backup_dialog = page.get_by_role("dialog", name="Exports & import preview", exact=True)
+    expect(backup_dialog).to_be_visible()
+    csv_payload = 'Date,HabitID,HabitName,Points,Status\n"2026-12-01","water","Drink a glass of water","1","kept"\n"2026-12-02","meditate","Meditate 10m","2","kept"\n'
+    backup_dialog.locator('input[type="file"]').set_input_files({
+        "name": "habuilt-history.csv",
+        "mimeType": "text/csv",
+        "buffer": csv_payload.encode("utf-8"),
+    })
+    preview_box = backup_dialog.get_by_role("region", name="Import preview")
+    expect(preview_box).to_contain_text("2 habits found (1 new, 1 already on your list) and 2 historical entries in file.")
+
+    import_payload = '{"habits":[{"id":"water","name":"Drink a glass of water","points":1},{"id":"journal-eve","name":"Evening reflection","points":2}]}'
+    backup_dialog.locator('input[type="file"]').set_input_files({
+        "name": "habuilt-import.json",
+        "mimeType": "application/json",
+        "buffer": import_payload.encode("utf-8"),
+    })
+    expect(preview_box).to_contain_text("2 habits found (1 new, 1 already on your list).")
+    backup_dialog.get_by_role("button", name="Confirm import", exact=True).click()
+    expect(backup_dialog).to_have_count(0)
+    assert any(h.get("id") == "journal-eve" for h in modes["settings"]["custom_habits"])
+
+    # Toggle to all habits so paused item is shown with its resume badge, then duplicate it
+    nav.get_by_role("button", name="Habits", exact=True).press("Enter")
+    habits_panel = page.locator("#habits")
+    habits_panel.get_by_role("button", name="Show all habits", exact=True).click()
+    expect(habits_panel.get_by_text("Paused until 2026-12-10", exact=True)).to_be_visible()
+    habits_panel.get_by_role("button", name="Edit habit: Clear the desk", exact=True).click()
+    dup_form = page.get_by_role("dialog", name="Edit habit")
+    dup_form.locator("details.habit-form-options summary").click()
+    dup_form.get_by_role("button", name="Duplicate habit", exact=True).click()
+    expect(dup_form).to_have_count(0)
+    assert any(h.get("name") == "Clear the desk (copy)" and not h.get("pausedUntil") for h in modes["settings"]["custom_habits"])
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    context.close()
+    print("PASS Phase 3 onboarding starter, search, pause/auto-resume, duplicate, Review drilldown, and CSV/JSON import preview", flush=True)
+
+
 def check_reminder_delivery(browser, url):
     for width in (390, 800, 1440):
         context, page, _ = account_context(browser, width, 900, HABITS)
@@ -949,6 +1095,8 @@ def check():
             check_insights_flow(browser, url)
             check_export_formats(browser, url)
             check_account_rewards(browser, url)
+            check_phase3_features(browser, url)
+            check_backup_import(browser, url)
             check_reminder_delivery(browser, url)
             check_coach_sharing(browser, url)
             browser.close()

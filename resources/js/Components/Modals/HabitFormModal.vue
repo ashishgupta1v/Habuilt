@@ -7,10 +7,12 @@ import {
   ChevronDown,
   Trash2,
   Clock,
+  Copy,
   Calendar,
 } from 'lucide-vue-next';
 import { useCategoryTaxonomy } from '@/Composables/useCategoryTaxonomy';
 import { readHabitSchedule } from '@/lib/habitEditing';
+import { scheduleDateKey } from '@/lib/habitSchedule';
 import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 
 const props = defineProps({
@@ -22,9 +24,10 @@ const props = defineProps({
   saving: Boolean,
   recovering: Boolean,
   habitTiming: { type: Object, default: null },
+  todayDate: { type: String, default: '' },
 });
 
-const emit = defineEmits(['close', 'save', 'archive', 'delete']);
+const emit = defineEmits(['close', 'save', 'archive', 'delete', 'duplicate']);
 
 // Form Reactive State
 const name = ref('');
@@ -37,7 +40,21 @@ const points = ref(1);
 const scheduleType = ref('all'); // 'all' | 'weekdays' | 'weekends' | 'custom'
 const customDays = ref([1, 2, 3, 4, 5, 6, 7]); // 1=Mon .. 7=Sun
 const hint = ref('');
+const pausedUntil = ref('');
+const skipToday = ref(false);
 const validationError = ref('');
+
+const effectiveTodayKey = computed(() => (
+  /^\d{4}-\d{2}-\d{2}$/.test(String(props.todayDate || '').trim())
+    ? String(props.todayDate).trim()
+    : scheduleDateKey(new Date())
+));
+
+const addIsoDays = (isoDate, offset) => {
+  const [y, m, d] = String(isoDate).split('-').map(Number);
+  if (!y || !m || !d) return scheduleDateKey(new Date());
+  return scheduleDateKey(new Date(y, m - 1, d + offset));
+};
 const invalidField = ref('');
 const confirmAction = ref('');
 const dialog = ref(null);
@@ -198,6 +215,11 @@ watch(() => props.isOpen, (newVal) => {
       points.value = Number(props.habit.points) || 1;
       category.value = props.habit.category || 'fitness';
       hint.value = props.habit.hint || '';
+      pausedUntil.value = typeof props.habit.pausedUntil === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(props.habit.pausedUntil)
+        ? props.habit.pausedUntil
+        : '';
+      skipToday.value = Array.isArray(props.habit.skippedDates)
+        && props.habit.skippedDates.includes(effectiveTodayKey.value);
       isTimed.value = Boolean(savedTiming);
       if (savedTiming) {
         startTime.value = savedTiming.start.padStart(5, '0');
@@ -212,6 +234,8 @@ watch(() => props.isOpen, (newVal) => {
       points.value = 1;
       category.value = 'fitness';
       hint.value = '';
+      pausedUntil.value = '';
+      skipToday.value = false;
       isTimed.value = true;
       scheduleType.value = 'all';
       customDays.value = [1, 2, 3, 4, 5, 6, 7];
@@ -238,9 +262,22 @@ watch(() => props.isOpen, (newVal) => {
   }
 }, { immediate: true });
 
+function buildSkippedDates() {
+  const today = effectiveTodayKey.value;
+  const cutoff = addIsoDays(today, -30);
+  const existing = Array.isArray(props.habit?.skippedDates)
+    ? props.habit.skippedDates.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= cutoff && d !== today)
+    : [];
+  if (skipToday.value) existing.push(today);
+  return existing.sort();
+}
+
 function formValues() {
+  const skipped = buildSkippedDates();
   return {
     name: name.value.trim(), points: Number(points.value), category: category.value, hint: hint.value.trim(),
+    pausedUntil: /^\d{4}-\d{2}-\d{2}$/.test(pausedUntil.value.trim()) ? pausedUntil.value.trim() : null,
+    skippedDates: skipped.length > 0 ? skipped : null,
     timing: isTimed.value ? [true, startTime.value, endTime.value] : [false, timeSlot.value],
     schedule: [scheduleType.value, ...(scheduleType.value === 'custom' ? customDays.value : [])],
   };
@@ -269,7 +306,7 @@ function handleSave() {
   }
 
   const payload = { id: props.habit?.id ?? `c-${crypto.randomUUID?.() || Date.now()}` };
-  for (const field of ['points', 'category', 'hint']) {
+  for (const field of ['points', 'category', 'hint', 'pausedUntil', 'skippedDates']) {
     if (changed(field)) payload[field] = values[field];
   }
   if (changed('name') || changed('timing')) {
@@ -300,6 +337,33 @@ function confirmHabitAction() {
   if (props.saving || !props.habit) return;
   if (confirmAction.value === 'delete') emit('delete', props.habit.id);
   else emit('archive', { id: props.habit.id, archived: !props.habit.archived });
+}
+
+function duplicateCurrentHabit() {
+  if (props.saving || !props.habit) return;
+  const values = formValues();
+  if (!values.name) return invalid('name', 'Enter a habit name.');
+  const type = scheduleType.value;
+  const selected = type === 'custom' ? customDays.value : type === 'weekdays' ? [1, 2, 3, 4, 5] : type === 'weekends' ? [6, 7] : [1, 2, 3, 4, 5, 6, 7];
+  const days = selected.map(day => day % 7).sort((a, b) => a - b);
+  emit('duplicate', {
+    id: `c-${crypto.randomUUID?.() || Date.now()}`,
+    name: `${values.name} (copy)`.slice(0, 120),
+    points: Number.isInteger(values.points) && values.points >= 1 ? values.points : 1,
+    category: values.category,
+    hint: values.hint,
+    isTimed: isTimed.value,
+    startTime: isTimed.value ? startTime.value : null,
+    endTime: isTimed.value ? endTime.value : null,
+    timeSlot: isTimed.value ? computedSlot.value : timeSlot.value,
+    time: isTimed.value ? startTime.value : timeSlot.value,
+    schedule: type,
+    scheduleType: type,
+    days,
+    daysOfWeek: days,
+    customDays: type === 'custom' ? [...selected] : null,
+    archived: false,
+  });
 }
 </script>
 
@@ -384,7 +448,7 @@ function confirmHabitAction() {
               <Clock class="icon-xs" aria-hidden="true" />
               <span>Timing</span>
               <span v-if="isTimed && durationMinutes > 0" class="habit-timing-duration mono-num">
-                {{ activePhaseMeta.label }} · {{ formattedDuration }}
+                {{ activePhaseMeta.label }}, {{ formattedDuration }}
               </span>
             </label>
             <div class="timing-segmented-toggle" role="group" aria-label="Timing mode">
@@ -543,7 +607,7 @@ function confirmHabitAction() {
 
         <details class="habit-form-options">
           <summary>
-            <span>More options</span>
+            <span>{{ pausedUntil ? `More options (paused until ${pausedUntil})` : 'More options' }}</span>
             <ChevronDown class="habit-form-options__chevron icon-xs" aria-hidden="true" />
           </summary>
           <div class="habit-form-options__body">
@@ -558,7 +622,63 @@ function confirmHabitAction() {
                 placeholder="Add a short cue or preparation note"
               ></textarea>
             </div>
+            <div class="habit-form-group">
+              <label class="habit-form-label" for="habit-pause-until">Pause with auto-resume</label>
+              <div class="schedule-type-row">
+                <button
+                  type="button"
+                  class="schedule-pill"
+                  :class="{ 'schedule-pill--active': !pausedUntil }"
+                  @click="pausedUntil = ''"
+                >
+                  Active
+                </button>
+                <button
+                  type="button"
+                  class="schedule-pill"
+                  :class="{ 'schedule-pill--active': pausedUntil === addIsoDays(effectiveTodayKey, 3) }"
+                  @click="pausedUntil = addIsoDays(effectiveTodayKey, 3)"
+                >
+                  Pause 3 days
+                </button>
+                <button
+                  type="button"
+                  class="schedule-pill"
+                  :class="{ 'schedule-pill--active': pausedUntil === addIsoDays(effectiveTodayKey, 7) }"
+                  @click="pausedUntil = addIsoDays(effectiveTodayKey, 7)"
+                >
+                  Pause 1 week
+                </button>
+              </div>
+              <div class="habit-pause-row">
+                <input
+                  id="habit-pause-until"
+                  v-model="pausedUntil"
+                  type="date"
+                  :min="effectiveTodayKey"
+                  class="habit-form-input"
+                  aria-label="Resume date"
+                />
+              </div>
+              <p v-if="pausedUntil" class="habit-pause-hint">
+                Paused before {{ pausedUntil }}. Past check-ins stay intact and it resumes automatically on {{ pausedUntil }}.
+              </p>
+            </div>
+            <div v-if="habit" class="habit-form-group">
+              <button
+                type="button"
+                class="schedule-pill"
+                :class="{ 'schedule-pill--active': skipToday }"
+                :aria-pressed="skipToday"
+                @click="skipToday = !skipToday"
+              >
+                {{ skipToday ? `Skipped on ${effectiveTodayKey} (click to include)` : `Skip today only (${effectiveTodayKey})` }}
+              </button>
+            </div>
             <div v-if="habit && !confirmAction" class="habit-form-options__actions">
+              <button type="button" class="btn btn--secondary" @click="duplicateCurrentHabit">
+                <Copy class="icon-sm" aria-hidden="true" /> Duplicate habit
+              </button>
               <button type="button" class="btn btn--secondary" @click="confirmAction = 'archive'">
                 <Archive class="icon-sm" aria-hidden="true" /> {{ habit.archived ? 'Restore habit' : 'Archive habit' }}
               </button>
@@ -1198,6 +1318,18 @@ function confirmHabitAction() {
   color: var(--hf-muted);
 }
 
+.habit-pause-row {
+  display: flex;
+  gap: 8px;
+}
+
+.habit-pause-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--hf-muted);
+  line-height: 1.45;
+}
+
 .btn-habit-delete {
   background: transparent;
   border: 1px solid var(--hf-danger-border);
@@ -1298,7 +1430,19 @@ function confirmHabitAction() {
   .custom-day-btn,
   .habit-form-options__chevron,
   .habit-cat-chip,
-  .btn-habit-delete {
+  .habit-pause-row {
+  display: flex;
+  gap: 8px;
+}
+
+.habit-pause-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--hf-muted);
+  line-height: 1.45;
+}
+
+.btn-habit-delete {
     animation: none;
     transition: none;
     transform: none;

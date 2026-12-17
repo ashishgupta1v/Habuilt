@@ -109,6 +109,15 @@ final class SundayWeekSummary
      */
     public function scheduledOn(array $habit, DateTimeImmutable $date): bool
     {
+        $dateKey = $date->format('Y-m-d');
+        $pausedUntil = trim((string) ($habit['pausedUntil'] ?? ''));
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $pausedUntil) === 1 && $dateKey < $pausedUntil) {
+            return false;
+        }
+        $skipped = $habit['skippedDates'] ?? null;
+        if (is_array($skipped) && in_array($dateKey, $skipped, true)) {
+            return false;
+        }
         $dow = (int) $date->format('w');
         $scheduleType = $habit['scheduleType'] ?? $habit['schedule'] ?? null;
         $daysOfWeek = $this->numberList($habit['daysOfWeek'] ?? null);

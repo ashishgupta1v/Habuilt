@@ -6,9 +6,11 @@ import {
   ChevronRight,
   Moon,
   RotateCcw,
+  Search,
   Sliders,
   Sparkles,
   Sunrise,
+  X,
 } from 'lucide-vue-next';
 import TimeSlotAccordion from './TimeSlotAccordion.vue';
 import HabitCard from './HabitCard.vue';
@@ -76,6 +78,22 @@ import { gsap } from 'gsap';
 import { prefersReducedMotion } from '@/lib/calmMotion';
 
 const checklistRoot = ref(null);
+const habitSearchQuery = ref('');
+
+const filteredTimelineGroups = computed(() => {
+  const q = habitSearchQuery.value.trim().toLowerCase();
+  if (!q) return props.timelineGroupedHabits;
+  return props.timelineGroupedHabits
+    .map((group) => ({
+      ...group,
+      habits: group.habits.filter((habit) => {
+        const name = String(habit?.name || '').toLowerCase();
+        const cat = String(props.getHabitCategory(habit) || '').toLowerCase();
+        return name.includes(q) || cat.includes(q);
+      }),
+    }))
+    .filter((group) => group.habits.length > 0);
+});
 
 // ── Apple/Fitflow 7-Day Horizontal Week Strip ──
 const weekStripDays = computed(() => {
@@ -284,6 +302,27 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
       </button>
     </div>
 
+    <!-- Habit Search (when list has 4+ habits) -->
+    <div v-if="totalMasterHabitsCount >= 4" class="habits-search-row">
+      <Search class="habits-search-icon icon-xs" aria-hidden="true" />
+      <input
+        v-model="habitSearchQuery"
+        type="search"
+        class="habits-search-input"
+        placeholder="Search habits..."
+        aria-label="Search habits"
+      />
+      <button
+        v-if="habitSearchQuery"
+        type="button"
+        class="habits-search-clear"
+        aria-label="Clear habit search"
+        @click="habitSearchQuery = ''"
+      >
+        <X class="icon-xs" aria-hidden="true" />
+      </button>
+    </div>
+
     <!-- Timeline-Grouped Habit Cards -->
     <div class="mobile-daily__list">
       <!-- Empty state -->
@@ -299,10 +338,14 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
           </button>
         </div>
       </div>
-      <p v-else-if="!timelineGroupedHabits.length" class="checklist-empty__body">No habits scheduled for this day.</p>
+      <div v-else-if="habitSearchQuery.trim() && !filteredTimelineGroups.length" class="habits-search-empty">
+        <p class="checklist-empty__body">No habits matching "{{ habitSearchQuery.trim() }}".</p>
+        <button type="button" class="btn btn--secondary btn--sm" @click="habitSearchQuery = ''">Clear search</button>
+      </div>
+      <p v-else-if="!filteredTimelineGroups.length" class="checklist-empty__body">No habits scheduled for this day.</p>
 
       <!-- Accordion Slot Groups -->
-      <template v-for="group in timelineGroupedHabits" :key="'tg-' + group.slot">
+      <template v-for="group in filteredTimelineGroups" :key="'tg-' + group.slot">
         <TimeSlotAccordion
           :group="group"
           :disabled="mobileDayIsFuture"
@@ -652,6 +695,58 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
 .mobile-daily__slot {
   display: grid;
   gap: 8px;
+}
+
+.habits-search-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.habits-search-icon {
+  position: absolute;
+  left: 14px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.habits-search-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 44px 8px 38px;
+  border: 1px solid var(--surface-line);
+  border-radius: 14px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.92rem;
+}
+
+.habits-search-input:focus-visible {
+  outline: 2px solid var(--semantic-success);
+  outline-offset: 2px;
+}
+
+.habits-search-clear {
+  position: absolute;
+  right: 4px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.habits-search-empty {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 12px 0;
 }
 
 .mobile-daily button:focus-visible,

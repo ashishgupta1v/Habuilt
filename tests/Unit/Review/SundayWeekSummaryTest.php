@@ -96,4 +96,26 @@ final class SundayWeekSummaryTest extends TestCase
         self::assertSame(true, $summary['days'][5]['isFuture']);
         self::assertSame(1, $summary['days'][5]['scheduled']);
     }
+
+    public function test_paused_until_and_skipped_dates_auto_resume_without_changing_prior_days(): void
+    {
+        $habits = [
+            ['id' => 'walk', 'name' => 'Walk', 'schedule' => 'daily', 'pausedUntil' => '2026-11-06'],
+        ];
+        $history = [
+            ['from' => '2026-11-02', 'habits' => [['id' => 'walk', 'schedule' => 'daily']]],
+            ['from' => '2026-11-04', 'habits' => [['id' => 'walk', 'schedule' => 'daily', 'pausedUntil' => '2026-11-06', 'skippedDates' => ['2026-11-03']]]],
+        ];
+        $summary = (new SundayWeekSummary())->summarize([
+            ['habit_id' => 'walk', 'completed_on' => '2026-11-02'],
+        ], $habits, '2026-11-06', $history, '2026-11-06');
+
+        self::assertSame(1, $summary['days'][0]['scheduled']);
+        self::assertSame(1, $summary['days'][1]['scheduled']);
+        self::assertSame(0, $summary['days'][2]['scheduled']);
+        self::assertSame(0, $summary['days'][3]['scheduled']);
+        self::assertSame(1, $summary['days'][4]['scheduled']);
+        self::assertSame(1, $summary['missed_slots']);
+        self::assertSame(1, $summary['open_slots']);
+    }
 }

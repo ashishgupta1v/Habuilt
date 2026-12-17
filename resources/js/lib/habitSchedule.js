@@ -4,8 +4,22 @@
  * Sunday is 0. A custom list may use 7 for Sunday.
  */
 
+export function scheduleDateKey(date) {
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${m}-${d}`;
+}
+
 export function isHabitScheduledOnDate(habit, date) {
   if (!habit || !(date instanceof Date) || Number.isNaN(date.getTime())) return true;
+  const dateKey = scheduleDateKey(date);
+  const pausedUntil = typeof habit.pausedUntil === 'string' ? habit.pausedUntil.trim() : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(pausedUntil) && dateKey < pausedUntil) {
+    return false;
+  }
+  if (Array.isArray(habit.skippedDates) && habit.skippedDates.includes(dateKey)) {
+    return false;
+  }
   const dow = date.getDay();
   const scheduleType = habit.scheduleType || habit.schedule || null;
   const daysOfWeek = Array.isArray(habit.daysOfWeek) && habit.daysOfWeek.length > 0

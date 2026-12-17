@@ -251,6 +251,9 @@ const cardDynamicStyle = computed(() => ({
           <span v-if="habit.scheduleLabel && scheduleFilterMode === 'all'" class="habit-schedule-badge">
             {{ habit.scheduleLabel }}
           </span>
+          <span v-if="habit.pausedUntil && scheduleFilterMode === 'all'" class="habit-schedule-badge">
+            Paused until {{ habit.pausedUntil }}
+          </span>
         </span>
 
         <!-- Tier Detail Expandable Selector -->

@@ -1,25 +1,26 @@
 <script setup>
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { callLocalApi } from '@/lib/apiClient';
 import { biomarkerRowsToCsv, downloadCsv } from '@/lib/biomarkerExport';
+import { applyBackupImport, buildHabitHistoryCsv, parseBackupPreview } from '@/lib/dataPortability';
+import { editDefinitions } from '@/lib/habitEditing';
+import { useDialogFocus } from '@/Composables/useDialogFocus';
 import {
-  Download,
-  Upload,
-  FileText,
-  FileSpreadsheet,
   Activity,
-  X,
-  Check,
   AlertTriangle,
-  Database,
-  Sparkles,
-  ShieldCheck,
+  Check,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Upload,
+  X,
 } from 'lucide-vue-next';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
   localHabits: { type: Array, default: () => [] },
   allHistoricalHabits: { type: Array, default: () => [] },
+  checkIns: { type: Array, default: () => [] },
   monthScope: { type: String, default: '' },
   year: { type: Number, default: 2026 },
   month: { type: Number, default: 9 },
@@ -28,20 +29,78 @@ const props = defineProps({
   weeklyReview: { type: Object, default: () => ({}) },
   biomarkers: { type: Object, default: () => ({}) },
   hydrationMl: { type: Number, default: 0 },
+  userId: { type: String, default: 'guest' },
+  saving: { type: Boolean, default: false },
+  importFeedback: { type: String, default: '' },
+  focusReturnTarget: { type: Object, default: null },
 });
 
-const emit = defineEmits(['close', 'toast', 'restore-data']);
+const emit = defineEmits(['close', 'toast', 'restore-data', 'clear-import-feedback']);
 
-const isImporting = ref(false);
-const importError = ref('');
-const importSuccess = ref(false);
+const dialogRef = ref(null);
+const closeBtnRef = ref(null);
 const fileInputRef = ref(null);
 
-// 1. Export JSON Full Backup
-const exportJSON = () => {
+const importError = ref('');
+const importPreview = ref(null);
+const importMode = ref('merge');
+const previewBase = ref([]);
+let fileSequence = 0;
+
+useDialogFocus({
+  isOpen: () => props.isOpen,
+  dialogRef,
+  initialFocusRef: closeBtnRef,
+  returnFocusTarget: () => props.focusReturnTarget,
+  onEscape: closeDialog,
+});
+
+function closeDialog() {
+  if (!props.saving) emit('close');
+}
+
+watch(() => props.isOpen, (open) => {
+  if (!open) {
+    fileSequence += 1;
+    importError.value = '';
+    importPreview.value = null;
+    importMode.value = 'merge';
+    previewBase.value = [];
+  }
+});
+
+const isGuestUser = () => (
+  !props.userId
+  || props.userId === 'guest'
+  || (typeof localStorage !== 'undefined' && localStorage.getItem('habuilt_guest_mode') === 'true')
+);
+
+const triggerJsonDownload = (data, filename) => {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+};
+
+const exportJSON = async () => {
   try {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (!isGuestUser()) {
+      const accountArchive = await callLocalApi('/api/account-export', 'GET', null, { returnError: true });
+      if (accountArchive && accountArchive.user_id && !accountArchive.error) {
+        triggerJsonDownload(accountArchive, `habuilt-data-export-${accountArchive.user_id}-${todayIso}.json`);
+        emit('toast', 'Account JSON export downloaded.');
+        return;
+      }
+    }
+
     const backupData = {
-      version: '2.0-habuilt-enterprise',
+      version: '2.0-habuilt',
       exportedAt: new Date().toISOString(),
       monthScope: props.monthScope,
       year: props.year,
@@ -59,71 +118,36 @@ const exportJSON = () => {
       historicalHabits: props.allHistoricalHabits,
     };
 
-    const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    const filename = `habuilt_backup_${props.monthScope || new Date().toISOString().slice(0, 7)}_${new Date().toISOString().slice(0, 10)}.json`;
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-
-    emit('toast', `✓ JSON Backup exported (${filename})`);
+    const filename = `habuilt_backup_${props.monthScope || todayIso.slice(0, 7)}_${todayIso}.json`;
+    triggerJsonDownload(backupData, filename);
+    emit('toast', 'JSON snapshot downloaded.');
   } catch (err) {
     console.error('JSON export error:', err);
-    emit('toast', '⚠️ Failed to generate JSON export');
+    emit('toast', 'Could not generate JSON export.');
   }
 };
 
-// 2. Export CSV Check-in Matrix
-const exportCSV = () => {
+const exportCSV = async () => {
   try {
-    const headers = ['MonthKey', 'HabitID', 'HabitName', 'Points', 'CompletedDay', 'Status'];
-    const rows = [headers.join(',')];
-
-    (props.localHabits || []).forEach(habit => {
-      const days = Array.isArray(habit.completed_days) ? habit.completed_days : [];
-      if (days.length === 0) {
-        rows.push([
-          `"${props.monthScope}"`,
-          `"${habit.id}"`,
-          `"${(habit.name || '').replace(/"/g, '""')}"`,
-          habit.points || 1,
-          'none',
-          'pending',
-        ].join(','));
-      } else {
-        days.forEach(day => {
-          rows.push([
-            `"${props.monthScope}"`,
-            `"${habit.id}"`,
-            `"${(habit.name || '').replace(/"/g, '""')}"`,
-            habit.points || 1,
-            day,
-            'completed',
-          ].join(','));
-        });
+    let rows = Array.isArray(props.checkIns) ? props.checkIns : [];
+    if (!isGuestUser()) {
+      const serverRows = await callLocalApi('/api/habits/check-ins', 'GET', null, { returnError: true });
+      if (Array.isArray(serverRows)) {
+        rows = serverRows;
       }
+    }
+
+    const csv = buildHabitHistoryCsv({
+      checkIns: rows,
+      habits: props.localHabits,
+      fallbackMonthScope: props.monthScope,
     });
-
-    const csvContent = rows.join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    const filename = `habuilt_checkins_${props.monthScope || 'matrix'}.csv`;
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-
-    emit('toast', `✓ CSV Ledger exported (${filename})`);
+    const filename = `habuilt_checkins_${new Date().toISOString().slice(0, 10)}.csv`;
+    downloadCsv(filename, csv);
+    emit('toast', 'Habit history CSV exported.');
   } catch (err) {
     console.error('CSV export error:', err);
-    emit('toast', '⚠️ Failed to generate CSV export');
+    emit('toast', 'Could not generate CSV export.');
   }
 };
 
@@ -138,156 +162,466 @@ const exportSavedBiomarkers = async () => {
     const filename = `habuilt_biomarkers_${new Date().toISOString().slice(0, 10)}.csv`;
     downloadCsv(filename, biomarkerRowsToCsv(data));
     emit('toast', data.length
-      ? `Saved biomarkers exported (${data.length} rows)`
-      : 'No saved biomarker rows to export');
+      ? `Saved biomarkers exported (${data.length} rows).`
+      : 'No saved biomarker rows to export.');
   } catch (err) {
     console.error('Biomarker export error:', err);
     emit('toast', 'Could not download saved biomarkers.');
   }
 };
 
-// 4. Handle File Upload / JSON Import
-const handleFileUpload = (event) => {
+const resetFileInput = () => {
+  if (fileInputRef.value) fileInputRef.value.value = '';
+};
+
+const handleFileSelected = async (event) => {
   const file = event.target.files?.[0];
-  if (!file) return;
+  if (!file || props.saving) return;
 
+  const sequence = ++fileSequence;
   importError.value = '';
-  importSuccess.value = false;
-  isImporting.value = true;
+  importPreview.value = null;
+  importMode.value = 'merge';
+  emit('clear-import-feedback');
 
-  const reader = new FileReader();
-  reader.onload = (e) => {
-    try {
-      const parsed = JSON.parse(e.target?.result);
-      if (!parsed || (!parsed.habits && !parsed.state_data)) {
-        throw new Error('Invalid Habuilt backup file structure. Missing habits array.');
-      }
+  try {
+    const text = await file.text();
+    if (sequence !== fileSequence || !props.isOpen) return;
+    const base = editDefinitions(props.localHabits);
+    importPreview.value = parseBackupPreview(text, base, file.name);
+    previewBase.value = base;
+  } catch (err) {
+    if (sequence !== fileSequence || !props.isOpen) return;
+    importError.value = err?.message || 'Could not read that backup file.';
+    resetFileInput();
+  }
+};
 
-      const restoredHabits = parsed.habits || parsed.state_data?.habits || [];
-      emit('restore-data', {
-        habits: restoredHabits,
-        historicalHabits: parsed.historicalHabits || [],
-        wallet: parsed.economy?.availableWallet,
-        weeklyReview: parsed.weeklyReview,
-      });
+const confirmImport = () => {
+  if (!importPreview.value || props.saving || (importMode.value === 'merge' && !importPreview.value.newCount)) return;
+  const nextHabits = applyBackupImport({
+    existingHabits: previewBase.value,
+    preview: importPreview.value,
+    mode: importMode.value,
+  });
 
-      importSuccess.value = true;
-      isImporting.value = false;
-      emit('toast', '✓ Backup successfully restored and synced!');
-      setTimeout(() => {
-        emit('close');
-      }, 1500);
-    } catch (err) {
-      console.error('Import error:', err);
-      importError.value = `Import failed: ${err.message}`;
-      isImporting.value = false;
-    }
-  };
-  reader.onerror = () => {
-    importError.value = 'Failed to read file from disk.';
-    isImporting.value = false;
-  };
-  reader.readAsText(file);
+  emit('restore-data', { base: previewBase.value, habits: nextHabits });
+};
+
+const cancelPreview = () => {
+  fileSequence += 1;
+  importPreview.value = null;
+  importError.value = '';
+  emit('clear-import-feedback');
+  resetFileInput();
 };
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition name="backup-modal-fade">
-      <div v-if="isOpen" class="backup-modal-overlay" @click.self="emit('close')">
-        <div class="backup-modal" role="dialog" aria-modal="true" aria-labelledby="backup-modal-title">
-          <!-- Header -->
-          <div class="backup-modal-head">
-            <div class="backup-modal-title-row">
-              <Database class="icon-sm icon-focus-gold" />
-              <h2 id="backup-modal-title" class="backup-modal-title">Data Backup &amp; Portability Hub</h2>
+    <div v-if="isOpen" class="backup-modal-overlay" @click.self="closeDialog">
+      <div
+        ref="dialogRef"
+        class="backup-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="backup-modal-title"
+        tabindex="-1"
+      >
+        <div class="backup-modal-head">
+          <div class="backup-modal-title-row">
+            <FileText :size="18" class="backup-head-icon" aria-hidden="true" />
+            <h2 id="backup-modal-title" class="backup-modal-title">Exports &amp; import preview</h2>
+          </div>
+          <button
+            ref="closeBtnRef"
+            type="button"
+            class="backup-modal-close"
+            aria-label="Close exports dialog"
+            :disabled="saving"
+            @click="closeDialog"
+          >
+            <X :size="18" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div class="backup-modal-body">
+          <p class="backup-modal-desc">
+            Download your full account archive, export recorded habit history as CSV, or inspect a file before adding habits to your list.
+          </p>
+
+          <div class="backup-export-grid">
+            <div class="backup-action-card">
+              <div class="backup-action-icon backup-action-icon--json" aria-hidden="true">
+                <FileText :size="18" />
+              </div>
+              <div class="backup-action-text">
+                <span class="backup-action-title">Export account (JSON)</span>
+                <span class="backup-action-sub">Full habits, check-in records, settings, and review notes.</span>
+              </div>
+              <button type="button" class="btn btn--secondary btn--sm backup-btn" @click="exportJSON">
+                <Download :size="14" aria-hidden="true" />
+                <span>Download JSON</span>
+              </button>
             </div>
-            <button type="button" class="backup-modal-close" @click="emit('close')" aria-label="Close modal">
-              <X class="icon-xs" />
-            </button>
+
+            <div class="backup-action-card">
+              <div class="backup-action-icon backup-action-icon--csv" aria-hidden="true">
+                <FileSpreadsheet :size="18" />
+              </div>
+              <div class="backup-action-text">
+                <span class="backup-action-title">Habit history (CSV)</span>
+                <span class="backup-action-sub">Recorded kept dates across months for Sheets or Excel.</span>
+              </div>
+              <button type="button" class="btn btn--secondary btn--sm backup-btn" @click="exportCSV">
+                <Download :size="14" aria-hidden="true" />
+                <span>Download CSV</span>
+              </button>
+            </div>
+
+            <div class="backup-action-card">
+              <div class="backup-action-icon backup-action-icon--clinical" aria-hidden="true">
+                <Activity :size="18" />
+              </div>
+              <div class="backup-action-text">
+                <span class="backup-action-title">Saved observations (CSV)</span>
+                <span class="backup-action-sub">Dates where you logged hydration or stiffness. Empty days omitted.</span>
+              </div>
+              <button type="button" class="btn btn--secondary btn--sm backup-btn" @click="exportSavedBiomarkers">
+                <Download :size="14" aria-hidden="true" />
+                <span>Export observations (CSV)</span>
+              </button>
+            </div>
           </div>
 
-          <!-- Body -->
-          <div class="backup-modal-body">
-            <p class="backup-modal-desc">
-              Your habits, completion matrices, and biometrics belong entirely to you. Export your complete data ledger or restore from a past snapshot at any time.
+          <section class="backup-import-section" aria-labelledby="backup-import-heading">
+            <div class="backup-import-head">
+              <Upload :size="16" aria-hidden="true" />
+              <h3 id="backup-import-heading" class="backup-import-title">Import with preview</h3>
+            </div>
+            <p class="backup-import-sub">
+              Choose a Habuilt <code>.json</code> or <code>.csv</code> export. Nothing changes until you confirm the preview.
             </p>
 
-            <!-- Export Cards Grid -->
-            <div class="backup-export-grid">
-              <!-- JSON Export Card -->
-              <div class="backup-action-card" @click="exportJSON">
-                <div class="backup-action-icon backup-action-icon--json">
-                  <FileText class="icon-md" />
-                </div>
-                <div class="backup-action-text">
-                  <span class="backup-action-title">Complete JSON Snapshot</span>
-                  <span class="backup-action-sub">Includes all custom habits, completion arrays, reviews &amp; biometrics</span>
-                </div>
-                <button type="button" class="btn btn--secondary btn--sm backup-btn">
-                  <Download class="icon-xs" /> Export JSON
-                </button>
-              </div>
+            <input
+              ref="fileInputRef"
+              type="file"
+              accept=".json,.csv,application/json,text/csv"
+              class="backup-file-input"
+              aria-label="Choose JSON or CSV export file"
+              :disabled="saving"
+              @change="handleFileSelected"
+            />
 
-              <!-- CSV Export Card -->
-              <div class="backup-action-card" @click="exportCSV">
-                <div class="backup-action-icon backup-action-icon--csv">
-                  <FileSpreadsheet class="icon-md" />
-                </div>
-                <div class="backup-action-text">
-                  <span class="backup-action-title">Spreadsheet CSV Ledger</span>
-                  <span class="backup-action-sub">Day-by-day check-in records formatted for Excel &amp; Google Sheets</span>
-                </div>
-                <button type="button" class="btn btn--secondary btn--sm backup-btn">
-                  <Download class="icon-xs" /> Export CSV
-                </button>
-              </div>
-
-              <!-- Clinical Biomarkers EHR CSV Card -->
-              <div class="backup-action-card" @click="exportSavedBiomarkers">
-                <div class="backup-action-icon backup-action-icon--clinical">
-                  <Activity class="icon-md" />
-                </div>
-                <div class="backup-action-text">
-                  <span class="backup-action-title">Saved biomarkers</span>
-                  <span class="backup-action-sub">Rows you saved for this account. Empty days are left out.</span>
-                </div>
-                <button type="button" class="btn btn--secondary btn--sm backup-btn">
-                  <Download class="icon-xs" /> Export biomarkers
-                </button>
-              </div>
-            </div>
-
-            <!-- Import Section -->
-            <div class="backup-import-section">
-              <div class="backup-import-head">
-                <Upload class="icon-xs icon-focus-gold" />
-                <span class="backup-import-title">Restore from JSON Backup</span>
-              </div>
-              <p class="backup-import-sub">
-                Select a previously exported <code>.json</code> snapshot file to restore habits and completions.
+            <div v-if="importPreview" class="backup-preview-card" role="region" aria-label="Import preview">
+              <p class="backup-preview-summary">
+                <strong>{{ importPreview.totalHabits }}</strong> habit{{ importPreview.totalHabits === 1 ? '' : 's' }} found
+                (<span class="mono-num">{{ importPreview.newCount }}</span> new,
+                <span class="mono-num">{{ importPreview.duplicateCount }}</span> already on your list)<template v-if="importPreview.checkInCount"> and {{ importPreview.checkInCount }} historical entries in file</template>.
+              </p>
+              <p class="backup-preview-note">
+                This imports habit definitions. Check-ins, earned points, and review notes stay in your account.
               </p>
 
-              <input
-                ref="fileInputRef"
-                type="file"
-                accept=".json,application/json"
-                class="backup-file-input"
-                @change="handleFileUpload"
-              />
-
-              <div v-if="importError" class="backup-status-msg backup-status-msg--error">
-                <AlertTriangle class="icon-xs" />
-                <span>{{ importError }}</span>
+              <div class="backup-preview-modes" role="group" aria-label="Import merge mode">
+                <button
+                  type="button"
+                  class="backup-mode-btn"
+                  :class="{ 'is-active': importMode === 'merge' }"
+                  :aria-pressed="importMode === 'merge'"
+                  :disabled="saving"
+                  @click="importMode = 'merge'"
+                >
+                  Add {{ importPreview.newCount }} new only
+                </button>
+                <button
+                  type="button"
+                  class="backup-mode-btn"
+                  :class="{ 'is-active': importMode === 'replace' }"
+                  :aria-pressed="importMode === 'replace'"
+                  :disabled="saving"
+                  @click="importMode = 'replace'"
+                >
+                  Replace list ({{ importPreview.totalHabits }})
+                </button>
               </div>
-              <div v-else-if="importSuccess" class="backup-status-msg backup-status-msg--success">
-                <ShieldCheck class="icon-xs" />
-                <span>Backup verified and successfully restored!</span>
+              <p v-if="importMode === 'replace'" class="backup-preview-note">
+                Your current list of {{ previewBase.length }} habits will be replaced by the {{ importPreview.totalHabits }} habits in this file.
+              </p>
+
+              <div class="backup-preview-actions">
+                <button
+                  type="button"
+                  class="btn btn--primary-action btn--sm"
+                  :disabled="saving || (importMode === 'merge' && importPreview.newCount === 0)"
+                  @click="confirmImport"
+                >
+                  <Check :size="15" aria-hidden="true" />
+                  <span>{{ saving ? 'Saving…' : importMode === 'replace' ? 'Replace habit list' : 'Confirm import' }}</span>
+                </button>
+                <button type="button" class="btn btn--secondary btn--sm" :disabled="saving" @click="cancelPreview">
+                  Cancel
+                </button>
               </div>
             </div>
-          </div>
+
+            <div v-if="importError || importFeedback" class="backup-status-msg backup-status-msg--error" role="alert">
+              <AlertTriangle :size="16" aria-hidden="true" />
+              <span>{{ importError || importFeedback }}</span>
+            </div>
+          </section>
         </div>
       </div>
-    </Transition>
+    </div>
   </Teleport>
 </template>
+
+<style scoped>
+.backup-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--text-primary) 54%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.backup-modal {
+  width: min(100%, 660px);
+  max-height: 90dvh;
+  overflow-y: auto;
+  border: 1px solid var(--surface-border);
+  border-radius: 22px;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  box-shadow: var(--card-elev-2);
+}
+
+.backup-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--surface-line);
+  background: var(--surface-card);
+}
+
+.backup-modal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.backup-head-icon {
+  color: var(--cat-ops-ink);
+}
+
+.backup-modal-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.backup-modal-close {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--surface-line);
+  border-radius: 12px;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.backup-modal-body {
+  padding: 20px;
+}
+
+.backup-modal-desc {
+  margin: 0 0 16px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.backup-export-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.backup-action-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--surface-line);
+  border-radius: 16px;
+  background: var(--surface-card);
+}
+
+.backup-action-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+
+.backup-action-icon--json {
+  background: color-mix(in srgb, var(--phase-morning) 18%, var(--surface-card));
+  color: var(--phase-morning-ink);
+}
+
+.backup-action-icon--csv {
+  background: color-mix(in srgb, var(--tier-full) 18%, var(--surface-card));
+  color: var(--tier-full-ink);
+}
+
+.backup-action-icon--clinical {
+  background: color-mix(in srgb, var(--cat-rest) 18%, var(--surface-card));
+  color: var(--cat-rest-ink);
+}
+
+.backup-action-text {
+  display: grid;
+  gap: 4px;
+}
+
+.backup-action-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.backup-action-sub {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.backup-btn {
+  margin-top: auto;
+  width: 100%;
+  justify-content: center;
+  min-height: 44px;
+}
+
+.backup-import-section {
+  display: grid;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--surface-line);
+}
+
+.backup-import-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.backup-import-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.backup-import-sub {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.backup-file-input {
+  width: 100%;
+  min-height: 44px;
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.backup-preview-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--semantic-success) 38%, var(--surface-border));
+  border-radius: 14px;
+  background: var(--surface-card);
+}
+
+.backup-preview-summary,
+.backup-preview-note {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.backup-preview-note {
+  color: var(--text-secondary);
+}
+
+.backup-preview-modes,
+.backup-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.backup-mode-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--surface-border);
+  border-radius: 999px;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.backup-mode-btn.is-active {
+  background: var(--accent);
+  border-color: var(--semantic-success);
+  font-weight: 700;
+}
+
+.backup-preview-actions .btn {
+  min-height: 44px;
+}
+
+.backup-status-msg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.backup-status-msg--error {
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface-card));
+  color: color-mix(in srgb, var(--danger) 85%, var(--text-primary));
+}
+
+.backup-modal :is(button, input):focus-visible {
+  outline: 2px solid var(--semantic-success);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backup-modal,
+  .backup-mode-btn {
+    transition: none;
+    animation: none;
+  }
+}
+</style>

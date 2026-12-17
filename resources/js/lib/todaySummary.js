@@ -1,3 +1,5 @@
+import { isHabitScheduledOnDate } from './habitSchedule.js';
+
 export function buildTodaySummary(input) {
   const due = Number(input.habitsDue) || 0;
   const kept = Number(input.habitsKept) || 0;
@@ -176,13 +178,7 @@ function dayNumber(value) {
 
 export function habitDueOnDate(habit, date) {
   if (!habit || habit.archived) return false;
-  const dow = date.getDay();
-  const listed = (values) => Array.isArray(values) && values.some((value) => Number(value) === dow || (dow === 0 && Number(value) === 7));
-  if (Array.isArray(habit.daysOfWeek) && habit.daysOfWeek.length > 0) return listed(habit.daysOfWeek);
-  if (habit.scheduleType === 'weekdays') return dow >= 1 && dow <= 5;
-  if (habit.scheduleType === 'weekends') return dow === 0 || dow === 6;
-  if (habit.scheduleType === 'custom' && Array.isArray(habit.customDays)) return listed(habit.customDays);
-  return true;
+  return isHabitScheduledOnDate(habit, date);
 }
 
 function completedOnDay(habit, day) {

@@ -384,3 +384,48 @@ test('Phase 2 unifies slot labels, promotes primary CTAs, and aligns copy across
   assert.match(insights, /Export observations \(CSV\)/);
   assert.match(tokens, /--calm-cookie-stack:\s*88px;/);
 });
+
+test('Phase 3 supports onboarding starter chips, pause/skip, duplicate, search, review drilldown, and backup preview', () => {
+  const onboarding = readFileSync(new URL('../../resources/js/Components/Onboarding/FirstRunOnboarding.vue', import.meta.url), 'utf8');
+  const scheduleLib = readFileSync(new URL('../../resources/js/lib/habitSchedule.js', import.meta.url), 'utf8');
+  const savedList = readFileSync(new URL('../../resources/js/lib/savedHabitList.js', import.meta.url), 'utf8');
+  const habitForm = readFileSync(new URL('../../resources/js/Components/Modals/HabitFormModal.vue', import.meta.url), 'utf8');
+  const todayChecklist = readFileSync(new URL('../../resources/js/Components/Checklist/TodayChecklist.vue', import.meta.url), 'utf8');
+  const review = readFileSync(new URL('../../resources/js/Components/Review/SundayReview.vue', import.meta.url), 'utf8');
+  const backup = readFileSync(new URL('../../resources/js/Components/Modals/DataBackupModal.vue', import.meta.url), 'utf8');
+  const appCss = readFileSync(new URL('../../resources/css/app.css', import.meta.url), 'utf8');
+
+  const forbidden = /#fff\b|#ffffff\b|#16161f\b|#0d9488|transition:\s*(?:all|width)\b/i;
+  for (const [label, src] of [
+    ['FirstRunOnboarding', onboarding],
+    ['HabitFormModal', habitForm],
+    ['TodayChecklist', todayChecklist],
+    ['SundayReview', review],
+    ['DataBackupModal', backup],
+  ]) {
+    assert.doesNotMatch(src, forbidden, label);
+    assert.match(src, /prefers-reduced-motion:\s*reduce/, label);
+  }
+
+  assert.match(onboarding, /starterExamples/);
+  assert.match(onboarding, /onb-starter-chip/);
+  assert.match(scheduleLib, /pausedUntil/);
+  assert.match(scheduleLib, /skippedDates/);
+  assert.match(savedList, /'pausedUntil'/);
+  assert.match(savedList, /'skippedDates'/);
+  assert.match(habitForm, /habit-pause-until/);
+  assert.match(habitForm, /Duplicate habit/);
+  assert.match(habitForm, /Skip today/);
+  assert.doesNotMatch(habitForm, /·/);
+  assert.match(todayChecklist, /aria-label="Search habits"/);
+  assert.match(review, /Week by habit/);
+  assert.match(review, /Use as draft/);
+  assert.match(review, /Adjust habit/);
+  assert.doesNotMatch(backup, /[✓⚠]/);
+  assert.match(backup, /Export account \(JSON\)/);
+  assert.match(backup, /Habit history \(CSV\)/);
+  assert.match(backup, /Export observations \(CSV\)/);
+  assert.match(backup, /Import with preview/);
+  assert.match(backup, /Confirm import/);
+  assert.doesNotMatch(appCss, /\.backup-modal-overlay\s*\{/);
+});

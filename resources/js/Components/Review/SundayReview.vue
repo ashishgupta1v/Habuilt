@@ -28,10 +28,12 @@ const props = defineProps({
   missedSlots: { type: Number, default: 0 },
   streakDays: { type: Number, default: 0 },
   weekDays: { type: Array, default: () => [] },
+  weekHabits: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits([
   'save-review',
+  'edit-habit',
   'toast',
 ]);
 
@@ -72,6 +74,14 @@ const extraNotesCount = computed(() => [
   props.weeklyReview?.reflections?.healthCheck,
 ].filter((value) => String(value || '').trim().length > 0).length);
 
+const suggestedExperiment = computed(() => (
+  (props.weekHabits || []).find((entry) => entry.scheduled > entry.kept) || null
+));
+
+const applySuggestedDraft = () => {
+  if (!suggestedExperiment.value || props.saveDisabled || !props.weeklyReview?.reflections) return;
+  props.weeklyReview.reflections.nextWeekFocus = `Make "${suggestedExperiment.value.name}" easier next week (${suggestedExperiment.value.kept}/${suggestedExperiment.value.scheduled} kept)`;
+};
 
 const normalizedDays = computed(() => (Array.isArray(props.weekDays) ? props.weekDays : []));
 
@@ -251,6 +261,31 @@ const copyWhatsAppDebrief = async () => {
         {{ dayAriaLabel(selectedDay) }}
       </p>
 
+      <details v-if="weekHabits.length" class="week-checklist-disclosure week-habits-disclosure">
+        <summary class="week-checklist-disclosure__trigger">
+          <span class="week-checklist-disclosure__title">Week by habit</span>
+          <span class="week-checklist-disclosure__meta">
+            <span class="week-checklist-disclosure__count mono-num">{{ weekHabits.length }} active</span>
+            <ChevronDown :size="18" class="week-checklist-disclosure__chevron" aria-hidden="true" />
+          </span>
+        </summary>
+        <ul class="week-habit-list">
+          <li v-for="entry in weekHabits" :key="entry.id" class="week-habit-row">
+            <div class="week-habit-row__meta">
+              <span class="week-habit-row__name">{{ entry.name }}</span>
+              <span class="week-habit-row__count mono-num">{{ entry.kept }}/{{ entry.scheduled }} kept</span>
+            </div>
+            <button
+              type="button"
+              class="week-habit-row__btn"
+              :disabled="saveDisabled"
+              @click="emit('edit-habit', entry.id)"
+            >
+              Adjust
+            </button>
+          </li>
+        </ul>
+      </details>
     </section>
 
     <section class="week-card" aria-labelledby="week-notes-title">
@@ -272,6 +307,19 @@ const copyWhatsAppDebrief = async () => {
             :readonly="saveDisabled"
           ></textarea>
         </label>
+        <div v-if="suggestedExperiment && !saveDisabled" class="week-experiment">
+          <p class="week-experiment__copy">
+            Lowest kept this week: <strong>{{ suggestedExperiment.name }}</strong> ({{ suggestedExperiment.kept }}/{{ suggestedExperiment.scheduled }}).
+          </p>
+          <div class="week-experiment__actions">
+            <button type="button" class="week-habit-row__btn" @click="applySuggestedDraft">
+              Use as draft
+            </button>
+            <button type="button" class="week-habit-row__btn" @click="emit('edit-habit', suggestedExperiment.id)">
+              Adjust habit
+            </button>
+          </div>
+        </div>
       </div>
 
       <details class="week-checklist-disclosure week-notes-disclosure">
@@ -1174,6 +1222,89 @@ const copyWhatsAppDebrief = async () => {
   border-color: var(--wr-line);
   color: var(--wr-muted);
   cursor: not-allowed;
+}
+
+.week-habit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0.5rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.week-habit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--wr-line);
+  border-radius: 10px;
+  background: var(--wr-surface);
+}
+
+.week-habit-row__meta {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.week-habit-row__name {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--wr-ink);
+  overflow-wrap: anywhere;
+}
+
+.week-habit-row__count {
+  font-size: 0.78rem;
+  color: var(--wr-muted);
+}
+
+.week-habit-row__btn {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 0.85rem;
+  border: 1px solid var(--wr-line-strong);
+  border-radius: 999px;
+  background: var(--surface-card);
+  color: var(--wr-ink);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.week-habit-row__btn:hover:not(:disabled) {
+  background: var(--accent);
+}
+
+.week-experiment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--wr-line);
+  border-radius: 12px;
+  background: var(--wr-surface);
+}
+
+.week-experiment__copy {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--wr-muted);
+}
+
+.week-experiment__copy strong {
+  color: var(--wr-ink);
+}
+
+.week-experiment__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
 }
 
 .week-review :is(button, textarea, summary, input):focus-visible {

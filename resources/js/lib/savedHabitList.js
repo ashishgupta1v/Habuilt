@@ -20,6 +20,8 @@ const HABIT_FIELDS = [
   'daysOfWeek',
   'customDays',
   'archived',
+  'pausedUntil',
+  'skippedDates',
 ];
 
 export function habitDefinition(habit) {

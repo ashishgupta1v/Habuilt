@@ -8,7 +8,7 @@ use DateTimeZone;
 
 final class HabitScheduleHistory
 {
-    private const SCHEDULE_FIELDS = ['scheduleType', 'schedule', 'daysOfWeek', 'customDays', 'days'];
+    private const SCHEDULE_FIELDS = ['scheduleType', 'schedule', 'daysOfWeek', 'customDays', 'days', 'pausedUntil', 'skippedDates'];
 
     public static function read(?object $settings): array
     {
@@ -44,9 +44,30 @@ final class HabitScheduleHistory
             }
             $schedule = ['id' => $id];
             foreach (self::SCHEDULE_FIELDS as $field) {
-                if (isset($habit[$field])) {
-                    $schedule[$field] = $habit[$field];
+                if (!isset($habit[$field])) {
+                    continue;
                 }
+                if ($field === 'pausedUntil') {
+                    $paused = trim((string) $habit[$field]);
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $paused) === 1) {
+                        $schedule[$field] = $paused;
+                    }
+                    continue;
+                }
+                if ($field === 'skippedDates') {
+                    if (is_array($habit[$field])) {
+                        $skipped = array_values(array_unique(array_filter(
+                            array_map(static fn (mixed $v): string => trim((string) $v), $habit[$field]),
+                            static fn (string $v): bool => preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) === 1,
+                        )));
+                        sort($skipped, SORT_STRING);
+                        if ($skipped !== []) {
+                            $schedule[$field] = $skipped;
+                        }
+                    }
+                    continue;
+                }
+                $schedule[$field] = $habit[$field];
             }
             $scheduled[$id] = $schedule;
         }

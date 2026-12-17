@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, useId, watch } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import { Bell, Check, Copy, Download, Monitor, QrCode, Share2, Smartphone, X } from 'lucide-vue-next';
 import { APK_DOWNLOAD_URL, APP_CONFIG } from '@/config/appConfig';
 import { useDialogFocus } from '@/Composables/useDialogFocus';
@@ -68,13 +68,13 @@ const reminderStatus = computed(() => {
   return 'Enable reminders and allow notifications when your device asks.';
 });
 
-watch(() => props.isOpen, (open) => {
+watch(() => [props.isOpen, props.initialPlatform], ([open]) => {
   if (!open) return;
   activePlatform.value = props.initialPlatform || detectDefaultPlatform();
   if (activePlatform.value === 'android') {
     void ensureQrCode();
   }
-});
+}, { immediate: true });
 
 watch(activePlatform, (platform) => {
   if (props.isOpen && platform === 'android') {
@@ -91,12 +91,6 @@ watch(() => props.canInstallPwa, (available) => {
 watch(canChangeReminders, (available) => {
   if (!available && reminderActions.value?.contains(document.activeElement)) {
     initialFocus.value?.focus({ preventScroll: true });
-  }
-});
-
-onMounted(() => {
-  if (props.isOpen && activePlatform.value === 'android') {
-    void ensureQrCode();
   }
 });
 

@@ -156,3 +156,49 @@ export function checkInsFromHabits(habits, year, month) {
   }
   return rows;
 }
+
+export function summarizeWeekByHabit({ checkIns = [], habits = [], today, history = [], currentDate = today }) {
+  const todayDate = parseDay(today) || new Date();
+  const todayText = dayKey(todayDate);
+  const weekStart = mondayOf(todayDate);
+  const doneByHabit = new Map();
+  const cutoffDate = dayKey(weekStart);
+
+  for (const row of checkIns) {
+    const date = String(row?.completed_on || row?.completedOn || '').slice(0, 10);
+    const habitId = String(row?.habit_id || row?.habitId || '').trim();
+    if (!date || !habitId || date < cutoffDate || date > todayText) continue;
+    if (!doneByHabit.has(habitId)) doneByHabit.set(habitId, new Set());
+    doneByHabit.get(habitId).add(date);
+  }
+
+  const byHabit = new Map();
+  for (const habit of habits || []) {
+    const id = String(habit?.id ?? '').trim();
+    if (!id || habit?.archived === true) continue;
+    byHabit.set(id, { id, name: String(habit.name || id), kept: 0, scheduled: 0 });
+  }
+
+  for (let offset = 0; offset < 7; offset += 1) {
+    const dayDate = new Date(weekStart);
+    dayDate.setDate(dayDate.getDate() + offset);
+    const key = dayKey(dayDate);
+    if (key > todayText) break;
+    const definitions = scheduleDefinitionsOnDate(key, currentDate || todayText, habits, history) || [];
+    for (const def of definitions) {
+      const id = String(typeof def === 'object' ? def?.id ?? def?.habit_id : def).trim();
+      const target = byHabit.get(id);
+      if (!target || def?.archived === true || !isHabitScheduledOnDate(def, dayDate)) continue;
+      target.scheduled += 1;
+      if (doneByHabit.get(id)?.has(key)) target.kept += 1;
+    }
+  }
+
+  return [...byHabit.values()]
+    .filter((entry) => entry.scheduled > 0)
+    .map((entry) => ({
+      ...entry,
+      ratio: entry.kept / entry.scheduled,
+    }))
+    .sort((a, b) => a.ratio - b.ratio || a.kept - b.kept || a.name.localeCompare(b.name));
+}
