@@ -9,8 +9,8 @@ test('buildHabitHistoryCsv outputs recorded dates chronologically without invent
       { id: 'walk', name: 'Walk outside', points: 2 },
     ],
     checkIns: [
-      { habit_id: 'walk', completed_on: '2026-12-08' },
-      { habit_id: 'water', completed_on: '2026-12-07' },
+      { habit_id: 'walk', completed_on: '2026-12-08', points: 2 },
+      { habit_id: 'water', completed_on: '2026-12-07', points: 1 },
     ],
   });
 
@@ -19,6 +19,21 @@ test('buildHabitHistoryCsv outputs recorded dates chronologically without invent
   assert.equal(lines[0], 'Date,HabitID,HabitName,Points,Status');
   assert.equal(lines[1], '"2026-12-07","water","Drink ""cold"" water","1","kept"');
   assert.equal(lines[2], '"2026-12-08","walk","Walk outside","2","kept"');
+});
+
+test('history exports stored names and points, leaves unknown points blank, and omits pending ticks', () => {
+  const habits = [{ id: 'walk', name: 'New name', points: 10, completed_days: [2, 7] }];
+  const csv = buildHabitHistoryCsv({ habits, checkIns: [
+    { habit_id: 'walk', habit_name: 'Old name', completed_on: '2026-12-07', points: 3 },
+    { habit_id: 'removed', habit_name: 'Archived habit', completed_on: '2026-12-08', points: 0 },
+    { habit_id: 'walk', completed_on: '2026-12-09' },
+    { habit_id: 'walk', completed_on: '2026-12-10', points: 2, pending: true },
+  ] });
+  assert.match(csv, /"walk","Old name","3"/);
+  assert.match(csv, /"removed","Archived habit","0"/);
+  assert.match(csv, /"walk","New name",,"kept"/);
+  assert.equal(csv.includes('2026-12-10'), false);
+  assert.equal(buildHabitHistoryCsv({ habits, checkIns: [], fallbackMonthScope: '2026-12' }).split('\r\n').length, 1);
 });
 
 test('parseBackupPreview parses JSON and CSV exports accurately without mutating existing habits', () => {
@@ -71,4 +86,25 @@ test('parseBackupPreview parses JSON and CSV exports accurately without mutating
   assert.equal(csvPreview.checkInCount, 2);
 
   assert.throws(() => parseBackupPreview('{"habits":[]}', existing, 'empty.json'), /No valid habit definitions/);
+});
+
+test('CSV import preserves quoted fields and allocates IDs without collisions', () => {
+  const existing = [{ id: 'csv-1', name: 'Already saved' }];
+  const preview = parseBackupPreview('HabitID,HabitName,Points\r\n,"Walk\nslowly",2\r\n"csv-2","Read",1', existing, 'habits.csv');
+  assert.equal(preview.newCount, 2);
+  assert.equal(preview.checkInCount, 0);
+  assert.equal(preview.habits[0].name, 'Walk\nslowly');
+  assert.deepEqual(preview.habits.map(h => h.id), ['csv-3', 'csv-2']);
+  assert.throws(() => parseBackupPreview('HabitName,Points\n"Unfinished,2', [], 'habits.csv'), /unfinished quoted field/);
+  assert.throws(() => parseBackupPreview('HabitName,Points\nRead', [], 'habits.csv'), /header columns/);
+  assert.throws(() => parseBackupPreview('{"habits":[{"id":"A","name":"Walk"},{"id":"a","name":"Read"}]}', []), /duplicate habit IDs/);
+});
+
+test('import rejects definitions with names or point values outside habit editor limits', () => {
+  const preview = habit => parseBackupPreview(JSON.stringify({ habits: [{ id: 'walk', name: 'Walk', ...habit }] }), [], 'backup.json');
+  assert.throws(() => preview({ name: 'X'.repeat(121) }), /names at most 120 characters/);
+  assert.throws(() => preview({ id: 'x'.repeat(256) }), /IDs must be at most 255 characters/);
+  assert.throws(() => preview({ points: 101 }), /whole numbers from 1 to 100/);
+  assert.throws(() => preview({ points: 2.5 }), /whole numbers from 1 to 100/);
+  assert.equal(preview({ points: '2' }).habits[0].points, 2);
 });

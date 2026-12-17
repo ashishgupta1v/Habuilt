@@ -33,7 +33,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="5dp"
             android:paddingBottom="2dp"
-            android:text="DUE NOW"
+            android:text="Due now"
             android:textColor="#0C110D"
             android:textSize="9sp"
             android:textStyle="bold" />
@@ -53,7 +53,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="6dp"
             android:paddingBottom="2dp"
-            android:text="⭐ 0 pts"
+            android:text="0 pts"
             android:textColor="#0C110D"
             android:textSize="9.5sp"
             android:textStyle="bold" />
@@ -69,7 +69,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="6dp"
             android:paddingBottom="2dp"
-            android:text="🔥 0d"
+            android:text="0d streak"
             android:textColor="#0C110D"
             android:textSize="9.5sp"
             android:textStyle="bold" />
@@ -85,7 +85,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="6dp"
             android:paddingBottom="2dp"
-            android:text="🎯 100%"
+            android:text="100%"
             android:textColor="#0C110D"
             android:textSize="9.5sp"
             android:textStyle="bold"
@@ -107,7 +107,7 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="2"
-        android:text="🎯 Morning Focus Block (90 min)"
+        android:text="Open Habuilt to load your list"
         android:textColor="#0C110D"
         android:textSize="13.5sp"
         android:textStyle="bold" />
@@ -124,7 +124,7 @@
             android:id="@+id/tv_widget_schedule"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="⏰ 08:30 AM – 10:00 AM"
+            android:text="Sync on next open"
             android:textColor="#3A4338"
             android:textSize="10.5sp" />
 
@@ -152,7 +152,7 @@
         android:layout_marginTop="3dp"
         android:ellipsize="end"
         android:maxLines="2"
-        android:text="💡 Silence all notifications &amp; execute your highest leverage task."
+        android:text="Your scheduled habits will appear here."
         android:textColor="#3A4338"
         android:textSize="10.5sp" />
 
@@ -178,7 +178,7 @@
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:text="✓ MARK DONE"
+            android:text="Keep"
             android:textColor="#0C110D"
             android:textSize="11.5sp"
             android:textStyle="bold" />
@@ -193,7 +193,7 @@
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:text="Open Dashboard"
+            android:text="Open"
             android:textColor="#0C110D"
             android:textSize="10.5sp" />
     </LinearLayout>

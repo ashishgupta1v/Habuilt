@@ -6,4 +6,6 @@
     <string name="custom_url_scheme">com.habuilt.app</string>
     <string name="widget_name">Habuilt Due Now</string>
     <string name="widget_description">Shows the habit that is due and completes it in one tap.</string>
+    <string name="compact_widget_name">Habuilt Today Bar</string>
+    <string name="compact_widget_description">Compact progress count and next scheduled habit with 1-tap Keep.</string>
 </resources>

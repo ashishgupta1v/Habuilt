@@ -49,6 +49,7 @@ const props = defineProps({
   onTouchStart: { type: Function, required: true },
   onTouchEnd: { type: Function, required: true },
   scheduleFilterMode: { type: String, default: 'scheduled' },
+  todayDate: { type: String, default: '' },
   scheduledHabitsCount: { type: Number, default: 0 },
   totalMasterHabitsCount: { type: Number, default: 0 },
   currentDay: { type: Number, default: null },
@@ -79,6 +80,10 @@ import { prefersReducedMotion } from '@/lib/calmMotion';
 
 const checklistRoot = ref(null);
 const habitSearchQuery = ref('');
+const habitSearchInput = ref(null);
+const searchCollapsedSlots = ref([]);
+const isSearching = computed(() => Boolean(habitSearchQuery.value.trim()));
+watch(habitSearchQuery, () => { searchCollapsedSlots.value = []; });
 
 const filteredTimelineGroups = computed(() => {
   const q = habitSearchQuery.value.trim().toLowerCase();
@@ -88,12 +93,37 @@ const filteredTimelineGroups = computed(() => {
       ...group,
       habits: group.habits.filter((habit) => {
         const name = String(habit?.name || '').toLowerCase();
-        const cat = String(props.getHabitCategory(habit) || '').toLowerCase();
-        return name.includes(q) || cat.includes(q);
+        const category = props.getHabitCategory(habit);
+        const cat = String(category || '').toLowerCase();
+        const categoryLabel = String(props.getCategoryMeta?.(category)?.label || '').toLowerCase();
+        return name.includes(q) || cat.includes(q) || categoryLabel.includes(q);
       }),
     }))
     .filter((group) => group.habits.length > 0);
 });
+const matchCount = computed(() => filteredTimelineGroups.value.reduce((count, group) => count + group.habits.length, 0));
+
+function groupCollapsed(group) {
+  return isSearching.value
+    ? searchCollapsedSlots.value.includes(group.slot)
+    : props.isSlotCollapsed(group.slot, group.habits, props.mobileDay);
+}
+
+function toggleGroup(group) {
+  if (!isSearching.value) {
+    emit('toggle-slot-collapse', group.slot, group.habits, props.mobileDay);
+    return;
+  }
+  const slots = searchCollapsedSlots.value;
+  searchCollapsedSlots.value = slots.includes(group.slot) ? slots.filter(slot => slot !== group.slot) : [...slots, group.slot];
+}
+
+async function clearHabitSearch() {
+  habitSearchQuery.value = '';
+  await nextTick();
+  const target = habitSearchInput.value || checklistRoot.value?.querySelector('[aria-label="Show all habits"]');
+  target?.focus();
+}
 
 // ── Apple/Fitflow 7-Day Horizontal Week Strip ──
 const weekStripDays = computed(() => {
@@ -303,25 +333,28 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
     </div>
 
     <!-- Habit Search (when list has 4+ habits) -->
-    <div v-if="totalMasterHabitsCount >= 4" class="habits-search-row">
+    <div v-if="totalMasterHabitsCount >= 4 || habitSearchQuery" class="habits-search-row">
       <Search class="habits-search-icon icon-xs" aria-hidden="true" />
       <input
         v-model="habitSearchQuery"
+        ref="habitSearchInput"
         type="search"
         class="habits-search-input"
         placeholder="Search habits..."
         aria-label="Search habits"
+        @keydown.esc.stop.prevent="clearHabitSearch"
       />
       <button
         v-if="habitSearchQuery"
         type="button"
         class="habits-search-clear"
         aria-label="Clear habit search"
-        @click="habitSearchQuery = ''"
+        @click="clearHabitSearch"
       >
         <X class="icon-xs" aria-hidden="true" />
       </button>
     </div>
+    <p v-if="isSearching && matchCount" role="status" class="habits-search-count">{{ matchCount }} {{ matchCount === 1 ? 'match' : 'matches' }}</p>
 
     <!-- Timeline-Grouped Habit Cards -->
     <div class="mobile-daily__list">
@@ -339,8 +372,8 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
         </div>
       </div>
       <div v-else-if="habitSearchQuery.trim() && !filteredTimelineGroups.length" class="habits-search-empty">
-        <p class="checklist-empty__body">No habits matching "{{ habitSearchQuery.trim() }}".</p>
-        <button type="button" class="btn btn--secondary btn--sm" @click="habitSearchQuery = ''">Clear search</button>
+        <p class="checklist-empty__body" role="status">No habits matching "{{ habitSearchQuery.trim() }}" in this view.</p>
+        <button type="button" class="btn btn--secondary btn--sm" @click="clearHabitSearch">Clear search</button>
       </div>
       <p v-else-if="!filteredTimelineGroups.length" class="checklist-empty__body">No habits scheduled for this day.</p>
 
@@ -348,17 +381,18 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
       <template v-for="group in filteredTimelineGroups" :key="'tg-' + group.slot">
         <TimeSlotAccordion
           :group="group"
-          :disabled="mobileDayIsFuture"
-          :is-collapsed="isSlotCollapsed(group.slot, group.habits, mobileDay)"
+          :disabled="mobileDayIsFuture || scheduleFilterMode === 'all'"
+          :filtered="isSearching"
+          :is-collapsed="groupCollapsed(group)"
           :completed-count="group.habits.filter(h => hasCompletedDay(h, mobileDay)).length"
-          @toggle-collapse="emit('toggle-slot-collapse', group.slot, group.habits, mobileDay)"
+          @toggle-collapse="toggleGroup(group)"
           @batch-complete-slot="g => emit('batch-complete-slot', g)"
         />
 
         <!-- Render habits in slot when not collapsed -->
-        <div :id="'habit-slot-' + group.slot" v-show="!isSlotCollapsed(group.slot, group.habits, mobileDay)" class="mobile-daily__slot">
+        <div :id="'habit-slot-' + group.slot" v-show="!groupCollapsed(group)" class="mobile-daily__slot">
           <HabitCard
-            v-if="!isSlotCollapsed(group.slot, group.habits, mobileDay)"
+            v-if="!groupCollapsed(group)"
             v-for="habit in group.habits"
             :key="'m-' + habit.id"
             :habit="habit"
@@ -378,6 +412,7 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
             :note-open="habitNotesOpen === habit.id + ':' + mobileDay"
             :note-value="getHabitNote(habit.id, mobileDay)"
             :schedule-filter-mode="scheduleFilterMode"
+            :today-date="todayDate"
             @toggle-check="emit('toggle-habit', habit, mobileDay)"
             @toggle-tier-detail="emit('toggle-tier-detail', habit.id)"
             @set-tier="(t) => emit('set-tier', habit.id, t)"
@@ -727,6 +762,15 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
   outline: 2px solid var(--semantic-success);
   outline-offset: 2px;
 }
+.habits-search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.habits-search-count {
+  margin: 0 0 0.5rem;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
 
 .habits-search-clear {
   position: absolute;
@@ -747,6 +791,11 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
   justify-items: start;
   gap: 8px;
   padding: 12px 0;
+}
+.habits-search-empty p {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .mobile-daily button:focus-visible,

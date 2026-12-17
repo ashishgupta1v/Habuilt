@@ -156,7 +156,17 @@ test('pausedUntil and skippedDates suppress scheduled slots until auto-resume wi
   assert.equal(friday.open_slots, 1);
 
   const byHabit = summarizeWeekByHabit({ today: '2026-11-06', habits, history, checkIns });
-  assert.deepEqual(byHabit.map(({ id, kept, scheduled }) => ({ id, kept, scheduled })), [
-    { id: 'walk', kept: 1, scheduled: 3 },
+  assert.deepEqual(byHabit.map(({ id, kept, scheduled, missed, openToday }) => ({ id, kept, scheduled, missed, openToday })), [
+    { id: 'walk', kept: 1, scheduled: 3, missed: 1, openToday: 1 },
+  ]);
+});
+
+test('week by habit ranks known missed slots ahead of habits that are simply open today', () => {
+  const habits = [{ id: 'daily', name: 'Daily' }, { id: 'new', name: 'New habit' }];
+  const history = [{ from: '2026-11-02', habits: [habits[0]] }];
+  const byHabit = summarizeWeekByHabit({ today: '2026-11-03', habits, history });
+  assert.deepEqual(byHabit.map(({ id, missed, openToday, ratio }) => ({ id, missed, openToday, ratio })), [
+    { id: 'daily', missed: 1, openToday: 1, ratio: 0 },
+    { id: 'new', missed: 0, openToday: 1, ratio: 1 },
   ]);
 });

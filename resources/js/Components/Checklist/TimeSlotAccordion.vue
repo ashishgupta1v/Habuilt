@@ -6,6 +6,7 @@ const props = defineProps({
   isCollapsed: Boolean,
   completedCount: { type: Number, default: 0 },
   disabled: Boolean,
+  filtered: Boolean,
 });
 
 const emit = defineEmits(['toggle-collapse', 'batch-complete-slot']);
@@ -45,10 +46,10 @@ function slotIcon(slot) {
       v-if="!disabled && completedCount < group.habits.length"
       type="button"
       class="habit-slot__keep"
-      :aria-label="'Mark remaining habits kept in ' + group.meta.label"
+      :aria-label="filtered ? 'Mark matching habits kept in ' + group.meta.label : 'Mark remaining habits kept in ' + group.meta.label"
       @click="emit('batch-complete-slot', group)"
     >
-      Keep remaining
+      {{ filtered ? 'Keep matches' : 'Keep remaining' }}
     </button>
   </div>
 </template>

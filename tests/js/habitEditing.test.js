@@ -7,6 +7,19 @@ test('reads old schedule aliases using the same dates as the checklist', () => {
   assert.deepEqual(readHabitSchedule({ scheduleType: 'all', daysOfWeek: [0, 2] }), { type: 'custom', days: [2, 7] });
 });
 
+test('editing a paused or skipped habit preserves its recurring days', () => {
+  assert.deepEqual(readHabitSchedule({
+    scheduleType: 'weekdays', pausedUntil: '2026-12-25', skippedDates: ['2026-12-07'],
+  }), { type: 'weekdays', days: [1, 2, 3, 4, 5] });
+});
+
+test('reviewing a resume draft clears temporary fields while retaining remote changes', () => {
+  const old = { id: 'walk', name: 'Walk', points: 2, pausedUntil: '2026-12-10', skippedDates: ['2026-12-07'] };
+  const next = { id: 'walk', name: 'Walk', points: 2 };
+  assert.deepEqual(rebaseHabitEdits([old], [next], [{ ...old, points: 5 }]),
+    [{ id: 'walk', name: 'Walk', points: 5 }]);
+});
+
 test('edit drafts are independent and exclude ledger data', () => {
   const source = [{ id: 'walk', name: 'Walk', customDays: [2, 7], completed_days: [3] }];
   const draft = editDefinitions(source);

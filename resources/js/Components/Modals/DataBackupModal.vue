@@ -1,9 +1,11 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { callLocalApi } from '@/lib/apiClient';
 import { biomarkerRowsToCsv, downloadCsv } from '@/lib/biomarkerExport';
 import { applyBackupImport, buildHabitHistoryCsv, parseBackupPreview } from '@/lib/dataPortability';
 import { editDefinitions } from '@/lib/habitEditing';
+import { getMemoryUser } from '@/lib/browserSession';
+import { scheduleDateKey } from '@/lib/habitSchedule';
 import { useDialogFocus } from '@/Composables/useDialogFocus';
 import {
   Activity,
@@ -44,6 +46,8 @@ const fileInputRef = ref(null);
 const importError = ref('');
 const importPreview = ref(null);
 const importMode = ref('merge');
+const exporting = ref(false);
+const exportError = ref('');
 const previewBase = ref([]);
 let fileSequence = 0;
 
@@ -65,6 +69,7 @@ watch(() => props.isOpen, (open) => {
     importError.value = '';
     importPreview.value = null;
     importMode.value = 'merge';
+    exportError.value = '';
     previewBase.value = [];
   }
 });
@@ -74,6 +79,26 @@ const isGuestUser = () => (
   || props.userId === 'guest'
   || (typeof localStorage !== 'undefined' && localStorage.getItem('habuilt_guest_mode') === 'true')
 );
+const guest = computed(isGuestUser);
+
+async function exportAccountData(endpoint, validate, save) {
+  if (exporting.value || props.saving) return;
+  const owner = props.userId;
+  exporting.value = true;
+  exportError.value = '';
+  try {
+    const data = await callLocalApi(endpoint, 'GET', null, { returnError: true, expectedUserId: owner });
+    if (getMemoryUser()?.id !== owner || props.userId !== owner || !validate(data)) {
+      exportError.value = 'Couldn’t download saved account data. Sign in and try again.';
+      return;
+    }
+    save(data);
+  } catch {
+    exportError.value = 'Couldn’t download saved account data. Try again.';
+  } finally {
+    exporting.value = false;
+  }
+}
 
 const triggerJsonDownload = (data, filename) => {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -88,16 +113,17 @@ const triggerJsonDownload = (data, filename) => {
 };
 
 const exportJSON = async () => {
-  try {
-    const todayIso = new Date().toISOString().slice(0, 10);
-    if (!isGuestUser()) {
-      const accountArchive = await callLocalApi('/api/account-export', 'GET', null, { returnError: true });
-      if (accountArchive && accountArchive.user_id && !accountArchive.error) {
-        triggerJsonDownload(accountArchive, `habuilt-data-export-${accountArchive.user_id}-${todayIso}.json`);
+  if (exporting.value || props.saving) return;
+  if (!isGuestUser()) {
+    return exportAccountData('/api/account-export',
+      data => data?.user_id === props.userId && data?.app && !data.error,
+      data => {
+        triggerJsonDownload(data, `habuilt-data-export-${props.userId}-${scheduleDateKey(new Date())}.json`);
         emit('toast', 'Account JSON export downloaded.');
-        return;
-      }
-    }
+      });
+  }
+  try {
+    const todayIso = scheduleDateKey(new Date());
 
     const backupData = {
       version: '2.0-habuilt',
@@ -128,46 +154,25 @@ const exportJSON = async () => {
 };
 
 const exportCSV = async () => {
-  try {
-    let rows = Array.isArray(props.checkIns) ? props.checkIns : [];
-    if (!isGuestUser()) {
-      const serverRows = await callLocalApi('/api/habits/check-ins', 'GET', null, { returnError: true });
-      if (Array.isArray(serverRows)) {
-        rows = serverRows;
-      }
-    }
-
-    const csv = buildHabitHistoryCsv({
-      checkIns: rows,
-      habits: props.localHabits,
-      fallbackMonthScope: props.monthScope,
-    });
-    const filename = `habuilt_checkins_${new Date().toISOString().slice(0, 10)}.csv`;
-    downloadCsv(filename, csv);
+  if (isGuestUser()) return;
+  return exportAccountData('/api/habits/check-ins', Array.isArray, rows => {
+    downloadCsv(`habuilt_checkins_${scheduleDateKey(new Date())}.csv`,
+      buildHabitHistoryCsv({ checkIns: rows, habits: props.localHabits }));
     emit('toast', 'Habit history CSV exported.');
-  } catch (err) {
-    console.error('CSV export error:', err);
-    emit('toast', 'Could not generate CSV export.');
-  }
+  });
 };
 
 const exportSavedBiomarkers = async () => {
-  try {
-    const data = await callLocalApi('/api/user-biomarkers', 'GET', null, { returnError: true });
-    if (!Array.isArray(data)) {
-      emit('toast', 'Could not download saved biomarkers. Sign in and try again.');
+  if (isGuestUser()) return;
+  return exportAccountData('/api/user-biomarkers', Array.isArray, data => {
+    if (!data.length) {
+      emit('toast', 'No saved observations to export.');
       return;
     }
-
-    const filename = `habuilt_biomarkers_${new Date().toISOString().slice(0, 10)}.csv`;
+    const filename = `habuilt_observations_${scheduleDateKey(new Date())}.csv`;
     downloadCsv(filename, biomarkerRowsToCsv(data));
-    emit('toast', data.length
-      ? `Saved biomarkers exported (${data.length} rows).`
-      : 'No saved biomarker rows to export.');
-  } catch (err) {
-    console.error('Biomarker export error:', err);
-    emit('toast', 'Could not download saved biomarkers.');
-  }
+    emit('toast', 'Observations exported as CSV.');
+  });
 };
 
 const resetFileInput = () => {
@@ -256,10 +261,10 @@ const cancelPreview = () => {
                 <FileText :size="18" />
               </div>
               <div class="backup-action-text">
-                <span class="backup-action-title">Export account (JSON)</span>
-                <span class="backup-action-sub">Full habits, check-in records, settings, and review notes.</span>
+                <span class="backup-action-title">{{ guest ? 'Device snapshot (JSON)' : 'Export account (JSON)' }}</span>
+                <span class="backup-action-sub">{{ guest ? 'Habit list and saved preferences on this device.' : 'Full habits, check-in records, settings, and review notes.' }}</span>
               </div>
-              <button type="button" class="btn btn--secondary btn--sm backup-btn" @click="exportJSON">
+              <button type="button" class="btn btn--secondary btn--sm backup-btn" :disabled="exporting || saving" @click="exportJSON">
                 <Download :size="14" aria-hidden="true" />
                 <span>Download JSON</span>
               </button>
@@ -273,7 +278,7 @@ const cancelPreview = () => {
                 <span class="backup-action-title">Habit history (CSV)</span>
                 <span class="backup-action-sub">Recorded kept dates across months for Sheets or Excel.</span>
               </div>
-              <button type="button" class="btn btn--secondary btn--sm backup-btn" @click="exportCSV">
+              <button type="button" class="btn btn--secondary btn--sm backup-btn" :disabled="guest || exporting || saving" @click="exportCSV">
                 <Download :size="14" aria-hidden="true" />
                 <span>Download CSV</span>
               </button>
@@ -287,12 +292,15 @@ const cancelPreview = () => {
                 <span class="backup-action-title">Saved observations (CSV)</span>
                 <span class="backup-action-sub">Dates where you logged hydration or stiffness. Empty days omitted.</span>
               </div>
-              <button type="button" class="btn btn--secondary btn--sm backup-btn" @click="exportSavedBiomarkers">
+              <button type="button" class="btn btn--secondary btn--sm backup-btn" :disabled="guest || exporting || saving" @click="exportSavedBiomarkers">
                 <Download :size="14" aria-hidden="true" />
                 <span>Export observations (CSV)</span>
               </button>
             </div>
           </div>
+          <p v-if="guest" class="backup-preview-note">Sign in to download your account's saved history and observations.</p>
+          <p v-if="exporting" role="status" class="backup-preview-note">Preparing download…</p>
+          <div v-if="exportError" role="alert" class="backup-status-msg backup-status-msg--error">{{ exportError }}</div>
 
           <section class="backup-import-section" aria-labelledby="backup-import-heading">
             <div class="backup-import-head">

@@ -1,0 +1,309 @@
+package com.habuilt.app.widget
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+
+/**
+ * Mirrors resources/js/lib/habitSchedule.js so the Android home-screen widgets and
+ * local reminder alarms respect archived habits, recurring weekdays, pausedUntil,
+ * and skippedDates consistently with the web app.
+ */
+object HabitScheduleFilter {
+
+    data class HabitSchedule(val startMins: Int, val endMins: Int, val label: String)
+
+    data class TodaySelection(
+        val hasHabits: Boolean,
+        val scheduledCount: Int,
+        val keptCount: Int,
+        val allDone: Boolean,
+        val isDueNow: Boolean,
+        val targetHabitId: String,
+        val targetHabitName: String,
+        val targetTimeLabel: String,
+        val targetPoints: Int,
+        val targetInstruction: String,
+        val nextTransitionMinutes: Int,
+    )
+
+    fun dateKey(cal: Calendar): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+
+    fun isIsoDate(value: String): Boolean =
+        Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(value)
+
+    fun isScheduledOnDate(habit: JSONObject, cal: Calendar): Boolean {
+        if (habit.optBoolean("archived", false)) return false
+
+        val todayKey = dateKey(cal)
+        val pausedUntil = habit.optString("pausedUntil", "").trim()
+        if (isIsoDate(pausedUntil) && todayKey < pausedUntil) {
+            return false
+        }
+
+        val skipped = habit.optJSONArray("skippedDates")
+        if (skipped != null) {
+            for (i in 0 until skipped.length()) {
+                if (skipped.optString(i, "").trim() == todayKey) {
+                    return false
+                }
+            }
+        }
+
+        val jsDow = cal.get(Calendar.DAY_OF_WEEK) - 1 // Sunday=0..Saturday=6
+        return isScheduledForDow(habit, jsDow)
+    }
+
+    fun isScheduledForDow(habit: JSONObject, dow: Int): Boolean {
+        val daysOfWeek = habit.optJSONArray("daysOfWeek")
+        if (daysOfWeek != null && daysOfWeek.length() > 0) {
+            return listContainsDow(daysOfWeek, dow)
+        }
+        return when (habit.optString("scheduleType", "daily")) {
+            "weekdays" -> dow in 1..5
+            "weekends" -> dow == 0 || dow == 6
+            "custom" -> {
+                val customDays = habit.optJSONArray("customDays") ?: return true
+                listContainsDow(customDays, dow)
+            }
+            else -> true
+        }
+    }
+
+    private fun listContainsDow(values: JSONArray, dow: Int): Boolean {
+        for (i in 0 until values.length()) {
+            val n = values.optInt(i, -1)
+            if (n == dow || (dow == 0 && n == 7)) return true
+        }
+        return false
+    }
+
+    fun isCompletedOnDay(habit: JSONObject, day: Int): Boolean {
+        val completed = habit.optJSONArray("completed_days") ?: return false
+        for (i in 0 until completed.length()) {
+            if (completed.optInt(i, -1) == day) return true
+        }
+        return false
+    }
+
+    fun cleanHabitName(rawName: String): String {
+        val stripped = rawName.replace(Regex("^\\d{1,2}:\\d{2}\\s*"), "").trim()
+        return stripped.ifBlank { rawName.trim().ifBlank { "Habit" } }
+    }
+
+    fun parseMinutes(timeStr: String?): Int? {
+        if (timeStr.isNullOrBlank()) return null
+        try {
+            val clean = timeStr.trim()
+            val parts = clean.split(":")
+            if (parts.size >= 2) {
+                val h = parts[0].trim().toIntOrNull() ?: return null
+                val mClean = parts[1].trim().take(2).toIntOrNull() ?: return null
+                val upper = clean.uppercase(Locale.US)
+                val isPm = upper.contains("PM") && h < 12
+                val isAm = upper.contains("AM") && h == 12
+                val finalH = if (isPm) h + 12 else if (isAm) 0 else h
+                return (finalH * 60 + mClean) % 1440
+            }
+        } catch (_: Exception) {
+            return null
+        }
+        return null
+    }
+
+    fun formatTimeRange(startMins: Int, endMins: Int): String =
+        String.format(Locale.US, "%02d:%02d - %02d:%02d", startMins / 60, startMins % 60, endMins / 60, endMins % 60)
+
+    fun getScheduleForHabit(habit: JSONObject, scheduleObj: JSONObject): HabitSchedule? {
+        val id = habit.optString("id")
+
+        if (id.isNotEmpty() && scheduleObj.has(id)) {
+            val sched = scheduleObj.optJSONObject(id)
+            if (sched != null) {
+                val sStr = sched.optString("start")
+                val eStr = sched.optString("end")
+                val sM = parseMinutes(sStr)
+                val eM = parseMinutes(eStr)
+                if (sM != null && eM != null) {
+                    return HabitSchedule(sM, eM, "$sStr - $eStr")
+                }
+            }
+        }
+
+        val directStart = habit.optString("startTime", "")
+        val directEnd = habit.optString("endTime", "")
+        val dsM = parseMinutes(directStart)
+        val deM = parseMinutes(directEnd)
+        if (dsM != null) {
+            val endMins = deM ?: ((dsM + 30) % 1440)
+            val endLabel = if (directEnd.isNotBlank()) directEnd else String.format(Locale.US, "%02d:%02d", endMins / 60, endMins % 60)
+            return HabitSchedule(dsM, endMins, "$directStart - $endLabel")
+        }
+
+        val name = habit.optString("name", "")
+        val rangeMatch = Regex("(\\d{1,2}:\\d{2})\\s*(?:to|–|-)\\s*(\\d{1,2}:\\d{2})", RegexOption.IGNORE_CASE).find(name)
+        if (rangeMatch != null) {
+            val sStr = rangeMatch.groupValues[1]
+            val eStr = rangeMatch.groupValues[2]
+            val sM = parseMinutes(sStr)
+            val eM = parseMinutes(eStr)
+            if (sM != null && eM != null) {
+                return HabitSchedule(sM, eM, "$sStr - $eStr")
+            }
+        }
+
+        val timeMatch = Regex("^(\\d{1,2}:\\d{2})").find(name.trim())
+        if (timeMatch != null) {
+            val startStr = timeMatch.groupValues[1]
+            val sM = parseMinutes(startStr)
+            if (sM != null) {
+                var durationMins = 30
+                val minMatch = Regex("\\((\\d+)\\s*(?:min|m\\b)", RegexOption.IGNORE_CASE).find(name)
+                val hrMatch = Regex("\\((\\d+(?:\\.\\d+)?)\\s*h", RegexOption.IGNORE_CASE).find(name)
+                if (minMatch != null) {
+                    durationMins = minMatch.groupValues[1].toIntOrNull() ?: 30
+                } else if (hrMatch != null) {
+                    val hours = hrMatch.groupValues[1].toDoubleOrNull() ?: 0.5
+                    durationMins = (hours * 60.0).toInt()
+                }
+                val eM = (sM + durationMins) % 1440
+                return HabitSchedule(sM, eM, formatTimeRange(sM, eM))
+            }
+        }
+
+        return null
+    }
+
+    fun selectToday(habitsArr: JSONArray, scheduleObj: JSONObject, cal: Calendar): TodaySelection {
+        if (habitsArr.length() == 0) {
+            return TodaySelection(
+                hasHabits = false,
+                scheduledCount = 0,
+                keptCount = 0,
+                allDone = false,
+                isDueNow = false,
+                targetHabitId = "",
+                targetHabitName = "Open Habuilt to load your list",
+                targetTimeLabel = "Sync on next open",
+                targetPoints = 0,
+                targetInstruction = "Your scheduled habits will appear here.",
+                nextTransitionMinutes = 15,
+            )
+        }
+
+        val currentDay = cal.get(Calendar.DAY_OF_MONTH)
+        val currentMinutes = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+
+        var scheduledCount = 0
+        var keptCount = 0
+        var foundDue: JSONObject? = null
+        var foundDueSchedule: HabitSchedule? = null
+        var foundUpcoming: JSONObject? = null
+        var foundUpcomingSchedule: HabitSchedule? = null
+        var minUpcomingDiff = Int.MAX_VALUE
+        var earliestUncompleted: JSONObject? = null
+        var earliestUncompletedSchedule: HabitSchedule? = null
+        var minStartMins = Int.MAX_VALUE
+
+        for (i in 0 until habitsArr.length()) {
+            val h = habitsArr.optJSONObject(i) ?: continue
+            if (!isScheduledOnDate(h, cal)) continue
+
+            scheduledCount++
+            if (isCompletedOnDay(h, currentDay)) {
+                keptCount++
+                continue
+            }
+
+            val sched = getScheduleForHabit(h, scheduleObj)
+            if (sched != null) {
+                if (sched.startMins < minStartMins) {
+                    minStartMins = sched.startMins
+                    earliestUncompleted = h
+                    earliestUncompletedSchedule = sched
+                }
+
+                val isDue = if (sched.startMins <= sched.endMins) {
+                    currentMinutes in sched.startMins..sched.endMins
+                } else {
+                    currentMinutes >= sched.startMins || currentMinutes <= sched.endMins
+                }
+
+                if (isDue && foundDue == null) {
+                    foundDue = h
+                    foundDueSchedule = sched
+                } else if (sched.startMins > currentMinutes) {
+                    val diff = sched.startMins - currentMinutes
+                    if (diff < minUpcomingDiff) {
+                        minUpcomingDiff = diff
+                        foundUpcoming = h
+                        foundUpcomingSchedule = sched
+                    }
+                }
+            } else if (earliestUncompleted == null) {
+                earliestUncompleted = h
+            }
+        }
+
+        if (scheduledCount == 0) {
+            return TodaySelection(
+                hasHabits = true,
+                scheduledCount = 0,
+                keptCount = 0,
+                allDone = false,
+                isDueNow = false,
+                targetHabitId = "",
+                targetHabitName = "Rest day",
+                targetTimeLabel = "Nothing scheduled today",
+                targetPoints = 0,
+                targetInstruction = "Enjoy your day off or edit your schedule in Habits.",
+                nextTransitionMinutes = 15,
+            )
+        }
+
+        if (keptCount == scheduledCount) {
+            return TodaySelection(
+                hasHabits = true,
+                scheduledCount = scheduledCount,
+                keptCount = keptCount,
+                allDone = true,
+                isDueNow = false,
+                targetHabitId = "",
+                targetHabitName = "All kept",
+                targetTimeLabel = "$keptCount of $scheduledCount kept today",
+                targetPoints = 0,
+                targetInstruction = "Today's scheduled list is complete.",
+                nextTransitionMinutes = 15,
+            )
+        }
+
+        val chosen = foundDue ?: foundUpcoming ?: earliestUncompleted
+        val chosenSchedule = foundDueSchedule ?: foundUpcomingSchedule ?: earliestUncompletedSchedule
+        val nextName = cleanHabitName(chosen?.optString("name", "Habit") ?: "Habit")
+        val hint = chosen?.optString("hint", "").orEmpty().trim()
+        val transition = when {
+            foundDue != null && foundDueSchedule != null && foundDueSchedule.endMins > currentMinutes ->
+                foundDueSchedule.endMins - currentMinutes
+            foundUpcoming != null && foundUpcomingSchedule != null && foundUpcomingSchedule.startMins > currentMinutes ->
+                foundUpcomingSchedule.startMins - currentMinutes
+            else -> 15
+        }
+
+        return TodaySelection(
+            hasHabits = true,
+            scheduledCount = scheduledCount,
+            keptCount = keptCount,
+            allDone = false,
+            isDueNow = foundDue != null,
+            targetHabitId = chosen?.optString("id", "").orEmpty(),
+            targetHabitName = nextName,
+            targetTimeLabel = chosenSchedule?.label ?: "Anytime today",
+            targetPoints = chosen?.optInt("points", 1) ?: 1,
+            targetInstruction = hint.ifBlank { "$keptCount of $scheduledCount kept today." },
+            nextTransitionMinutes = transition.coerceIn(1, 15),
+        )
+    }
+}

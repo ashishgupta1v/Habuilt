@@ -257,6 +257,7 @@ test('Android and PWA reminders rotate SW cache, honor pause state, and drop pic
   const sw = readFileSync(new URL('../../public/sw.js', import.meta.url), 'utf8');
   const hook = readFileSync(new URL('../../resources/js/Composables/useDueNowNotifications.js', import.meta.url), 'utf8');
   const scheduler = readFileSync(new URL('../../android/app/src/main/java/com/habuilt/app/widget/HabitReminderScheduler.kt', import.meta.url), 'utf8');
+  const scheduleFilter = readFileSync(new URL('../../android/app/src/main/java/com/habuilt/app/widget/HabitScheduleFilter.kt', import.meta.url), 'utf8');
   const receiver = readFileSync(new URL('../../android/app/src/main/java/com/habuilt/app/widget/HabitReminderReceiver.kt', import.meta.url), 'utf8');
   const drawable = readFileSync(new URL('../../android/app/src/main/res/drawable/ic_stat_habuilt.xml', import.meta.url), 'utf8');
 
@@ -273,7 +274,9 @@ test('Android and PWA reminders rotate SW cache, honor pause state, and drop pic
   assert.doesNotMatch(hook, /⚡|⏰|#10B981/);
 
   assert.match(scheduler, /reminders_enabled/);
-  assert.match(scheduler, /isScheduledForDow/);
+  assert.match(scheduler, /isScheduledOnDate\(habit, day\)/);
+  assert.match(scheduleFilter, /habit\.optString\("pausedUntil"/);
+  assert.match(scheduleFilter, /habit\.optJSONArray\("skippedDates"/);
   assert.match(receiver, /R\.drawable\.ic_stat_habuilt/);
   assert.match(drawable, /<vector/);
 });

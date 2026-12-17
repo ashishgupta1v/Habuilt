@@ -1,364 +1,511 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { computed, ref } from 'vue';
+import { Calendar, Check, Copy, Download, ExternalLink, X } from 'lucide-vue-next';
+import { useDialogFocus } from '@/Composables/useDialogFocus';
 import {
-  Calendar,
-  Clock,
-  Download,
-  ExternalLink,
-  Check,
-  Copy,
-  X,
-  Sparkles,
-  Zap,
-  Shield,
-  Coffee,
-  Sun,
-  Moon,
-  MapPin,
-  Laptop,
-} from 'lucide-vue-next';
+  buildCalendarBlocks,
+  buildGoogleCalendarUrl,
+  buildHabitsIcs,
+  buildOutlookCalendarUrl,
+  resolveCalendarTimeZone,
+} from '@/lib/calendarExport';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
-  dayType: { type: String, default: 'home' },
-  dayTypeLabel: { type: String, default: '🏠 Home' },
-  isAshish: { type: Boolean, default: false },
-  isJyoti: { type: Boolean, default: false },
-  year: { type: Number, default: 2026 },
-  month: { type: Number, default: 9 },
-  currentDay: { type: Number, default: 1 },
+  habits: { type: Array, default: () => [] },
+  timeScheduleMap: { type: Object, default: () => ({}) },
+  todayDate: { type: String, default: '' },
+  timeZone: { type: String, default: '' },
+  focusReturnTarget: { type: Object, default: null },
 });
 
-const emit = defineEmits(['close', 'toast']);
+const emit = defineEmits(['close', 'toast', 'open-habits']);
 
+const dialogRef = ref(null);
+const closeBtnRef = ref(null);
 const copySuccessId = ref(null);
 
-const calendarEvents = computed(() => {
-  return [
-    {
-      id: 'public-morning',
-      title: 'Morning Hydration & Movement',
-      category: 'Morning',
-      startTime: '05:30',
-      endTime: '07:00',
-      duration: '1h 30m',
-      description: 'Water, light movement, and a short outdoor light break before focused work.',
-      badge: 'Morning',
-      icon: Sun,
-    },
-    {
-      id: 'public-focus',
-      title: 'Deep Work Block',
-      category: 'Focus',
-      startTime: '08:30',
-      endTime: '10:00',
-      duration: '1h 30m',
-      description: 'Uninterrupted work on the highest-leverage task. Notifications off.',
-      badge: 'Focus',
-      icon: Zap,
-    },
-    {
-      id: 'public-lunch',
-      title: 'Midday Meal & Walk',
-      category: 'Midday',
-      startTime: '13:00',
-      endTime: '13:45',
-      duration: '45m',
-      description: 'A balanced meal followed by a short walk.',
-      badge: 'Midday',
-      icon: Coffee,
-    },
-    {
-      id: 'public-evening',
-      title: 'Evening Walk & Shutdown',
-      category: 'Evening',
-      startTime: '18:30',
-      endTime: '19:15',
-      duration: '45m',
-      description: 'Close the work day, take a walk, and reconnect with the people around you.',
-      badge: 'Evening',
-      icon: Sparkles,
-    },
-    {
-      id: 'public-sleep',
-      title: 'Lights Out',
-      category: 'Rest',
-      startTime: '22:00',
-      endTime: '22:30',
-      duration: '30m',
-      description: 'Screens off, room dark and cool, consistent bedtime.',
-      badge: 'Rest',
-      icon: Moon,
-    },
-  ];
+useDialogFocus({
+  isOpen: () => props.isOpen,
+  dialogRef,
+  initialFocusRef: closeBtnRef,
+  returnFocusTarget: () => props.focusReturnTarget,
+  onEscape: () => emit('close'),
 });
 
-// Helper to format ISO datetime for Google Calendar & iCal
-const formatCalendarDate = (dateStr, timeStr) => {
-  const [year, month, day] = dateStr.split('-');
-  const [hours, minutes] = timeStr.split(':');
-  return `${year}${month}${day}T${hours}${minutes}00`;
-};
+const resolvedTimeZone = computed(() => resolveCalendarTimeZone(props.timeZone));
 
-// Generate 1-Click Google Calendar Direct URL
-const getGoogleCalendarUrl = (evt) => {
-  const d = String(props.currentDay).padStart(2, '0');
-  const m = String(props.month).padStart(2, '0');
-  const y = props.year;
-  const dateStr = `${y}-${m}-${d}`;
+const calendarEvents = computed(() =>
+  buildCalendarBlocks({
+    habits: props.habits,
+    timeScheduleMap: props.timeScheduleMap,
+    todayKey: props.todayDate,
+  })
+);
 
-  const startUtc = formatCalendarDate(dateStr, evt.startTime);
-  const endUtc = formatCalendarDate(dateStr, evt.endTime);
-
-  const params = new URLSearchParams({
-    action: 'TEMPLATE',
-    text: evt.title,
-    details: `${evt.description}\n\n[Tracked via Habuilt Warrior Cockpit • Day Type: ${props.dayTypeLabel}]`,
-    dates: `${startUtc}/${endUtc}`,
-    ctz: 'Asia/Kolkata',
-  });
-
-  return `https://calendar.google.com/calendar/render?${params.toString()}`;
-};
-
-// Generate 1-Click Outlook Web Direct URL
-const getOutlookCalendarUrl = (evt) => {
-  const d = String(props.currentDay).padStart(2, '0');
-  const m = String(props.month).padStart(2, '0');
-  const y = props.year;
-  const dateStr = `${y}-${m}-${d}`;
-
-  const startIso = `${dateStr}T${evt.startTime}:00`;
-  const endIso = `${dateStr}T${evt.endTime}:00`;
-
-  const params = new URLSearchParams({
-    path: '/calendar/action/compose',
-    rru: 'addevent',
-    subject: evt.title,
-    body: `${evt.description}\n\n[Tracked via Habuilt Warrior Cockpit • Day Type: ${props.dayTypeLabel}]`,
-    startdt: startIso,
-    enddt: endIso,
-  });
-
-  return `https://outlook.live.com/calendar/0/deeplink/compose?${params.toString()}`;
-};
-
-// 1-Click Download RFC 5545 iCalendar (.ics) file
 const downloadIcsFile = () => {
+  if (!calendarEvents.value.length) return;
   try {
-    const d = String(props.currentDay).padStart(2, '0');
-    const m = String(props.month).padStart(2, '0');
-    const y = props.year;
-    const dateStr = `${y}${m}${d}`;
-
-    let icsContent = [
-      'BEGIN:VCALENDAR',
-      'VERSION:2.0',
-      'PRODID:-//Habuilt//Warrior Focus Protocol//EN',
-      'CALSCALE:GREGORIAN',
-      'METHOD:PUBLISH',
-      'X-WR-CALNAME:Habuilt Focus Blocks',
-      'X-WR-TIMEZONE:Asia/Kolkata',
-    ];
-
-    calendarEvents.value.forEach((evt) => {
-      const dtStart = `${dateStr}T${evt.startTime.replace(':', '')}00`;
-      const dtEnd = `${dateStr}T${evt.endTime.replace(':', '')}00`;
-
-      icsContent.push(
-        'BEGIN:VEVENT',
-        `UID:habuilt-${evt.id}-${dateStr}@habuilt.app`,
-        `DTSTAMP:${dateStr}T000000Z`,
-        `DTSTART;TZID=Asia/Kolkata:${dtStart}`,
-        `DTEND;TZID=Asia/Kolkata:${dtEnd}`,
-        `SUMMARY:${evt.title}`,
-        `DESCRIPTION:${evt.description}`,
-        'STATUS:CONFIRMED',
-        'BEGIN:VALARM',
-        'TRIGGER:-PT10M',
-        'ACTION:DISPLAY',
-        'DESCRIPTION:Habuilt Focus Block in 10 minutes',
-        'END:VALARM',
-        'END:VEVENT'
-      );
+    const icsContent = buildHabitsIcs({
+      blocks: calendarEvents.value,
+      timeZone: resolvedTimeZone.value,
+      dtStampDate: props.todayDate,
     });
-
-    icsContent.push('END:VCALENDAR');
-
-    const blob = new Blob([icsContent.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const stamp = props.todayDate || new Date().toISOString().slice(0, 10);
+    const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Habuilt_Focus_Blocks_${y}-${m}-${d}_${props.dayType}.ics`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `habuilt-schedule-${stamp}.ics`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
     URL.revokeObjectURL(url);
-
-    emit('toast', '📅 Downloaded .ics calendar schedule!');
-  } catch (err) {
-    console.error('Failed to export calendar file:', err);
-    emit('toast', '⚠️ Error generating calendar file');
+    emit('toast', 'Calendar schedule (.ics) downloaded.');
+  } catch {
+    emit('toast', 'Could not create calendar export. Try again.');
   }
 };
 
 const copyEventDetails = async (evt) => {
   try {
-    const text = `${evt.title} (${evt.startTime} - ${evt.endTime})\n${evt.description}`;
+    const text = `${evt.title} (${evt.startTime} - ${evt.endTime}, ${evt.scheduleSummary})\n${evt.description}`;
     await navigator.clipboard.writeText(text);
     copySuccessId.value = evt.id;
     setTimeout(() => {
       copySuccessId.value = null;
     }, 2000);
-    emit('toast', `📋 Copied "${evt.title}" details!`);
+    emit('toast', 'Block details copied.');
   } catch {
-    emit('toast', '⚠️ Could not copy text');
+    emit('toast', 'Could not copy block details.');
   }
 };
 </script>
 
 <template>
-  <div v-if="isOpen" class="modal-backdrop" @click.self="emit('close')">
-    <div
-      class="modal-card modal-card--calendar-sync"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="calendar-sync-title"
-    >
-      <!-- Modal Header -->
-      <div class="modal-header">
-        <div class="modal-header__title-wrap">
-          <div class="modal-header__icon-badge modal-icon-badge--indigo">
-            <Calendar class="icon-md" />
-          </div>
-          <div>
-            <div class="modal-title-row">
-              <h3 id="calendar-sync-title" class="modal-header__title">Calendar Focus Projection</h3>
-              <span class="highlight-day-type">{{ dayTypeLabel }}</span>
+  <Teleport to="body">
+    <div v-if="isOpen" class="calm-cal-overlay" @click.self="emit('close')">
+      <div
+        ref="dialogRef"
+        class="calm-cal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="calendar-sync-title"
+      >
+        <header class="calm-cal-head">
+          <div class="calm-cal-title-wrap">
+            <span class="calm-cal-icon" aria-hidden="true">
+              <Calendar :size="19" />
+            </span>
+            <div>
+              <h2 id="calendar-sync-title" class="calm-cal-title">Calendar export (.ics)</h2>
+              <p class="calm-cal-sub">
+                Add your timed habits to Google, Outlook, or Apple Calendar.
+              </p>
             </div>
-            <p class="modal-header__sub">
-              Lock your Deep Work & Sadhana blocks into Google, Outlook & Apple Calendar
+          </div>
+          <button
+            ref="closeBtnRef"
+            type="button"
+            class="calm-cal-close"
+            aria-label="Close Calendar export"
+            @click="emit('close')"
+          >
+            <X :size="18" aria-hidden="true" />
+          </button>
+        </header>
+
+        <div class="calm-cal-toolbar">
+          <div class="calm-cal-meta">
+            <span class="calm-cal-pill mono-num">
+              {{ calendarEvents.length }} timed habit{{ calendarEvents.length === 1 ? '' : 's' }}
+            </span>
+            <span class="calm-cal-tz">{{ resolvedTimeZone }}</span>
+          </div>
+          <button
+            id="btn-download-ics"
+            type="button"
+            class="btn btn--primary-action btn--sm calm-cal-download"
+            :disabled="!calendarEvents.length"
+            @click="downloadIcsFile"
+          >
+            <Download :size="15" aria-hidden="true" />
+            <span>Download .ics</span>
+          </button>
+        </div>
+
+        <div class="calm-cal-body">
+          <div v-if="!calendarEvents.length" class="calm-cal-empty">
+            <p class="calm-cal-empty-title">No timed habits on your list yet</p>
+            <p class="calm-cal-empty-sub">
+              Add a start time to any habit in Habits to export calendar events and 10-minute alerts.
             </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          class="modal-close-btn"
-          @click="emit('close')"
-          aria-label="Close Calendar Sync Modal"
-        >
-          <X class="icon-sm" />
-        </button>
-      </div>
-
-      <!-- Quick Action Toolbar -->
-      <div class="calendar-action-bar">
-        <div class="calendar-action-bar__info">
-          <span class="badge-blocks-count mono-num">{{ calendarEvents.length }} Strategic Blocks</span>
-          <span class="calendar-action-bar__hint">• 1-Tap to lock schedules & block meeting distractions</span>
-        </div>
-        <button
-          id="btn-download-ics"
-          type="button"
-          class="btn btn--primary-action btn-calendar-download"
-          @click="downloadIcsFile"
-          aria-label="Download All Focus Blocks as .ics"
-        >
-          <Download class="icon-xs" />
-          <span>Download All (.ics)</span>
-        </button>
-      </div>
-
-      <!-- Scheduled Blocks List (Inner Scroll Container) -->
-      <div class="calendar-events-list">
-        <div
-          v-for="evt in calendarEvents"
-          :key="evt.id"
-          class="calendar-event-card"
-          :id="`cal-card-${evt.id}`"
-        >
-          <div class="calendar-event-card__time mono-num">
-            <span class="calendar-event-card__start">{{ evt.startTime }}</span>
-            <span class="calendar-event-card__sep">↓</span>
-            <span class="calendar-event-card__end">{{ evt.endTime }}</span>
-            <span class="calendar-event-card__dur">{{ evt.duration }}</span>
-          </div>
-
-          <div class="calendar-event-card__body">
-            <div class="calendar-event-card__head">
-              <span class="calendar-event-card__title">{{ evt.title }}</span>
-              <span class="calendar-event-card__badge" :class="`badge--${evt.category.toLowerCase().replace(/[^a-z0-9]/g, '-')}`">
-                {{ evt.badge }}
-              </span>
-            </div>
-            <p class="calendar-event-card__desc">{{ evt.description }}</p>
-          </div>
-
-          <div class="calendar-event-card__actions">
-            <!-- 1-Click Google Calendar Link -->
-            <a
-              :href="getGoogleCalendarUrl(evt)"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn-cal-link btn-cal-link--google"
-              :title="`Add '${evt.title}' to Google Calendar`"
-              aria-label="Add to Google Calendar"
-            >
-              <ExternalLink class="icon-xs" />
-              <span>Google</span>
-            </a>
-
-            <!-- 1-Click Outlook Web Link -->
-            <a
-              :href="getOutlookCalendarUrl(evt)"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn-cal-link btn-cal-link--outlook"
-              :title="`Add '${evt.title}' to Outlook Calendar`"
-              aria-label="Add to Outlook Calendar"
-            >
-              <ExternalLink class="icon-xs" />
-              <span>Outlook</span>
-            </a>
-
-            <!-- Copy Snippet Button -->
             <button
               type="button"
-              class="btn-cal-copy"
-              @click="copyEventDetails(evt)"
-              :title="`Copy '${evt.title}' snippet`"
-              :aria-label="`Copy '${evt.title}' details`"
+              class="btn btn--secondary btn--sm calm-cal-empty-btn"
+              @click="emit('open-habits')"
             >
-              <Check v-if="copySuccessId === evt.id" class="icon-xs icon-emerald" />
-              <Copy v-else class="icon-xs" />
+              Open Habits
             </button>
           </div>
-        </div>
-      </div>
 
-      <!-- Modal Footer -->
-      <div class="modal-footer">
-        <div class="calendar-sync-tips">
-          <Sparkles class="icon-xs icon-amber" />
-          <span>
-            <strong>Pro Tip:</strong> Importing the <code>.ics</code> automatically sets 10-minute pre-focus alarms to get your hydration & notes ready.
-          </span>
+          <ul v-else class="calm-cal-list">
+            <li
+              v-for="evt in calendarEvents"
+              :key="evt.id"
+              :id="`cal-card-${evt.id}`"
+              class="calm-cal-card"
+            >
+              <div class="calm-cal-time mono-num">
+                <span class="calm-cal-clock">{{ evt.startTime }} to {{ evt.endTime }}</span>
+                <span class="calm-cal-dur">{{ evt.duration }}</span>
+              </div>
+
+              <div class="calm-cal-details">
+                <div class="calm-cal-card-head">
+                  <span class="calm-cal-card-title">{{ evt.title }}</span>
+                  <span class="calm-cal-badge">{{ evt.scheduleSummary }}</span>
+                  <span v-if="evt.pausedUntil" class="calm-cal-badge calm-cal-badge--paused">
+                    Resumes {{ evt.pausedUntil }}
+                  </span>
+                </div>
+                <p class="calm-cal-desc">{{ evt.description }}</p>
+              </div>
+
+              <div class="calm-cal-actions">
+                <a
+                  :href="buildGoogleCalendarUrl(evt, resolvedTimeZone)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn--secondary btn--sm calm-cal-link"
+                  :aria-label="`Add ${evt.title} to Google Calendar`"
+                >
+                  <ExternalLink :size="14" aria-hidden="true" />
+                  <span>Google</span>
+                </a>
+                <a
+                  :href="buildOutlookCalendarUrl(evt)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn--secondary btn--sm calm-cal-link"
+                  :aria-label="`Add ${evt.title} to Outlook Calendar`"
+                >
+                  <ExternalLink :size="14" aria-hidden="true" />
+                  <span>Outlook</span>
+                </a>
+                <button
+                  type="button"
+                  class="btn btn--secondary btn--sm calm-cal-copy"
+                  :aria-label="`Copy ${evt.title} details`"
+                  @click="copyEventDetails(evt)"
+                >
+                  <Check v-if="copySuccessId === evt.id" :size="15" aria-hidden="true" />
+                  <Copy v-else :size="15" aria-hidden="true" />
+                </button>
+              </div>
+            </li>
+          </ul>
         </div>
-        <button
-          id="btn-calendar-close"
-          type="button"
-          class="btn btn--secondary modal-close-action"
-          @click="emit('close')"
-        >
-          Close
-        </button>
+
+        <footer class="calm-cal-foot">
+          <p class="calm-cal-note">
+            Exported blocks follow your saved weekly recurrence with a 10-minute reminder.
+          </p>
+          <button
+            id="btn-calendar-close"
+            type="button"
+            class="btn btn--secondary btn--sm calm-cal-done"
+            @click="emit('close')"
+          >
+            Close
+          </button>
+        </footer>
       </div>
     </div>
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>
-.icon-amber {
-  color: #d97706;
+.calm-cal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--text-primary) 54%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.calm-cal-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 680px);
+  max-height: 90dvh;
+  overflow: hidden;
+  border: 1px solid var(--surface-border);
+  border-radius: 22px;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  box-shadow: var(--card-elev-2);
+}
+
+.calm-cal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--surface-line);
+  background: var(--surface-card);
+}
+
+.calm-cal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.calm-cal-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--phase-midday) 16%, var(--surface-card));
+  color: var(--phase-midday-ink);
+  flex-shrink: 0;
+}
+
+.calm-cal-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.calm-cal-sub {
+  margin: 2px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.calm-cal-close {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--surface-line);
+  border-radius: 12px;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.calm-cal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--surface-line);
+  background: var(--surface-card);
+}
+
+.calm-cal-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.calm-cal-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-line);
+  background: var(--page-bg);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.calm-cal-tz {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.calm-cal-download {
+  min-height: 44px;
+}
+
+.calm-cal-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 20px;
+}
+
+.calm-cal-empty {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 20px;
+  border: 1px solid var(--surface-line);
+  border-radius: 16px;
+  background: var(--surface-card);
+}
+
+.calm-cal-empty-title {
+  margin: 0;
+  font-weight: 700;
+}
+
+.calm-cal-empty-sub {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.calm-cal-empty-btn,
+.calm-cal-done {
+  min-height: 44px;
+}
+
+.calm-cal-list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.calm-cal-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--surface-line);
+  border-radius: 16px;
+  background: var(--surface-card);
+}
+
+.calm-cal-time {
+  display: grid;
+  gap: 3px;
+  min-width: 112px;
+}
+
+.calm-cal-clock {
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.calm-cal-dur {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.calm-cal-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.calm-cal-card-title {
+  font-size: 0.94rem;
+  font-weight: 700;
+}
+
+.calm-cal-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-line);
+  background: var(--page-bg);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.calm-cal-badge--paused {
+  background: color-mix(in srgb, var(--phase-morning) 16%, var(--surface-card));
+  color: var(--phase-morning-ink);
+}
+
+.calm-cal-desc {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.calm-cal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.calm-cal-link,
+.calm-cal-copy {
+  min-height: 44px;
+  text-decoration: none;
+}
+
+.calm-cal-copy {
+  min-width: 44px;
+  padding-inline: 0;
+  justify-content: center;
+}
+
+.calm-cal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--surface-line);
+  background: var(--surface-card);
+}
+
+.calm-cal-note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+  .calm-cal-card {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .calm-cal-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr 44px;
+  }
+
+  .calm-cal-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .calm-cal-download,
+  .calm-cal-done {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calm-cal-close,
+  .calm-cal-download,
+  .calm-cal-link,
+  .calm-cal-copy,
+  .calm-cal-done {
+    transition: none;
+  }
 }
 </style>

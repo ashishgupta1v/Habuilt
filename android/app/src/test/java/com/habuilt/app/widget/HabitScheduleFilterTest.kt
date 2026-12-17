@@ -1,0 +1,135 @@
+package com.habuilt.app.widget
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+
+class HabitScheduleFilterTest {
+
+    private fun cal(year: Int, monthZeroBased: Int, day: Int, hour: Int = 8, minute: Int = 0): Calendar =
+        Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+            set(Calendar.DAY_OF_MONTH, day)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
+    @Test
+    fun filtersArchivedPausedSkippedAndWeekdayRules() {
+        val monday = cal(2026, Calendar.DECEMBER, 7) // 2026-12-07 Monday
+        val thursday = cal(2026, Calendar.DECEMBER, 10) // 2026-12-10 Thursday
+        val saturday = cal(2026, Calendar.DECEMBER, 12) // 2026-12-12 Saturday
+
+        val archived = JSONObject().put("id", "a").put("archived", true)
+        val paused = JSONObject().put("id", "p").put("pausedUntil", "2026-12-10")
+        val skipped = JSONObject().put("id", "s").put("skippedDates", JSONArray().put("2026-12-07"))
+        val weekdaysOnly = JSONObject()
+            .put("id", "w")
+            .put("scheduleType", "weekdays")
+            .put("daysOfWeek", JSONArray(listOf(1, 2, 3, 4, 5)))
+
+        assertFalse(HabitScheduleFilter.isScheduledOnDate(archived, monday))
+        assertFalse(HabitScheduleFilter.isScheduledOnDate(paused, monday))
+        assertTrue(HabitScheduleFilter.isScheduledOnDate(paused, thursday)) // auto-resumes on 2026-12-10
+        assertFalse(HabitScheduleFilter.isScheduledOnDate(skipped, monday))
+        assertTrue(HabitScheduleFilter.isScheduledOnDate(skipped, thursday))
+        assertTrue(HabitScheduleFilter.isScheduledOnDate(weekdaysOnly, monday))
+        assertFalse(HabitScheduleFilter.isScheduledOnDate(weekdaysOnly, saturday))
+    }
+
+    @Test
+    fun selectTodayCountsOnlyScheduledHabitsAndHandlesAllKeptAndRestDay() {
+        val mondayMorning = cal(2026, Calendar.DECEMBER, 7, 8, 45)
+        val habits = JSONArray()
+            .put(
+                JSONObject()
+                    .put("id", "water")
+                    .put("name", "Drink water")
+                    .put("startTime", "07:30")
+                    .put("completed_days", JSONArray().put(7))
+            )
+            .put(
+                JSONObject()
+                    .put("id", "paused-tidy")
+                    .put("name", "Clear desk")
+                    .put("startTime", "08:30")
+                    .put("pausedUntil", "2026-12-10")
+            )
+            .put(
+                JSONObject()
+                    .put("id", "walk")
+                    .put("name", "Walk outside")
+                    .put("startTime", "09:30")
+                    .put("points", 2)
+            )
+
+        val selection = HabitScheduleFilter.selectToday(habits, JSONObject(), mondayMorning)
+        assertTrue(selection.hasHabits)
+        assertEquals(2, selection.scheduledCount)
+        assertEquals(1, selection.keptCount)
+        assertFalse(selection.allDone)
+        assertEquals("walk", selection.targetHabitId)
+        assertEquals("Walk outside", selection.targetHabitName)
+
+        // When remaining habit is kept, selection switches cleanly to All kept
+        habits.getJSONObject(2).put("completed_days", JSONArray().put(7))
+        val doneSelection = HabitScheduleFilter.selectToday(habits, JSONObject(), mondayMorning)
+        assertTrue(doneSelection.allDone)
+        assertEquals("All kept", doneSelection.targetHabitName)
+        assertEquals(2, doneSelection.keptCount)
+        assertEquals(2, doneSelection.scheduledCount)
+
+        // When all habits are paused/archived for today, selection reports Rest day
+        val restDayOnly = JSONArray().put(JSONObject().put("id", "paused").put("pausedUntil", "2026-12-10"))
+        val restSelection = HabitScheduleFilter.selectToday(restDayOnly, JSONObject(), mondayMorning)
+        assertEquals(0, restSelection.scheduledCount)
+        assertEquals("Rest day", restSelection.targetHabitName)
+    }
+
+    @Test
+    fun reminderSchedulerSkipsPausedAndSkippedDatesUntilAutoResume() {
+        val monday = cal(2026, Calendar.DECEMBER, 7, 7, 0)
+        val habits = JSONArray()
+            .put(
+                JSONObject()
+                    .put("id", "paused-soon")
+                    .put("name", "Early stretch")
+                    .put("startTime", "08:00")
+                    .put("pausedUntil", "2026-12-08")
+            )
+            .put(
+                JSONObject()
+                    .put("id", "skipped-soon")
+                    .put("name", "Journal")
+                    .put("startTime", "08:15")
+                    .put("skippedDates", JSONArray().put("2026-12-07"))
+            )
+            .put(
+                JSONObject()
+                    .put("id", "active-later")
+                    .put("name", "Deep work")
+                    .put("startTime", "09:00")
+            )
+
+        val next = HabitReminderScheduler.nextStart(habits, JSONObject(), monday)
+        assertNotNull(next)
+        assertEquals("Deep work", next?.name)
+        assertEquals("09:00", next?.time)
+
+        val empty = HabitReminderScheduler.nextStart(
+            JSONArray().put(JSONObject().put("id", "arch").put("name", "Old").put("startTime", "08:00").put("archived", true)),
+            JSONObject(),
+            monday,
+        )
+        assertNull(empty)
+    }
+}

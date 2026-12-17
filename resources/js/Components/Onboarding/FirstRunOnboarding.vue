@@ -57,6 +57,7 @@ function saveHabit() {
             type="button"
             class="onb-starter-chip"
             :class="{ 'is-selected': habitName.trim() === example }"
+            :aria-pressed="habitName.trim() === example"
             :disabled="saving"
             @click="habitName = example"
           >
@@ -95,6 +96,7 @@ function saveHabit() {
 
 .onb-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem;
   width: min(100%, 31rem);
   padding: clamp(1.25rem, 5vw, 2.25rem);
@@ -180,6 +182,7 @@ function saveHabit() {
   font-size: 0.9rem;
   color: var(--text-muted);
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .onb-actions button {

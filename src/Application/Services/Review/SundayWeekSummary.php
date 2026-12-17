@@ -110,7 +110,7 @@ final class SundayWeekSummary
     public function scheduledOn(array $habit, DateTimeImmutable $date): bool
     {
         $dateKey = $date->format('Y-m-d');
-        $pausedUntil = trim((string) ($habit['pausedUntil'] ?? ''));
+        $pausedUntil = is_string($habit['pausedUntil'] ?? null) ? trim($habit['pausedUntil']) : '';
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $pausedUntil) === 1 && $dateKey < $pausedUntil) {
             return false;
         }

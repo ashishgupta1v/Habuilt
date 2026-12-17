@@ -48,7 +48,7 @@ final class HabitScheduleHistory
                     continue;
                 }
                 if ($field === 'pausedUntil') {
-                    $paused = trim((string) $habit[$field]);
+                    $paused = is_string($habit[$field]) ? trim($habit[$field]) : '';
                     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $paused) === 1) {
                         $schedule[$field] = $paused;
                     }
@@ -57,8 +57,8 @@ final class HabitScheduleHistory
                 if ($field === 'skippedDates') {
                     if (is_array($habit[$field])) {
                         $skipped = array_values(array_unique(array_filter(
-                            array_map(static fn (mixed $v): string => trim((string) $v), $habit[$field]),
-                            static fn (string $v): bool => preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) === 1,
+                            $habit[$field],
+                            static fn (mixed $v): bool => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) === 1,
                         )));
                         sort($skipped, SORT_STRING);
                         if ($skipped !== []) {

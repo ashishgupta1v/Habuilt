@@ -754,6 +754,10 @@ def check_backup_import(browser, url):
         context, page, modes = account_context(browser, width, 900, HABITS)
         page.goto(url, wait_until="domcontentloaded")
         dialog = open_import(page)
+        choose_file(dialog, b'{"habits":[{"id":"invalid","name":"Invalid points","points":101}]}')
+        expect(dialog.get_by_text("Habit points must be whole numbers from 1 to 100.", exact=True)).to_be_visible()
+        expect(dialog.get_by_role("region", name="Import preview")).to_have_count(0)
+        assert modes["settings"]["custom_habits"] == HABITS
         preview = choose_file(dialog, b'{"habits":[{"id":"water","name":"Drink a glass of water"}]}')
         expect(preview.get_by_role("button", name="Add 0 new only")).to_have_attribute("aria-pressed", "true")
         expect(preview.get_by_role("button", name="Confirm import")).to_be_disabled()
@@ -789,6 +793,294 @@ def check_backup_import(browser, url):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         context.close()
         print(f"PASS {width}px import defaults, explicit replacement, rejected save, and confirmed additive save", flush=True)
+
+
+def check_backup_exports(browser, url):
+    for width in (390, 800, 1440):
+        rows = [
+            {"habit_id": "water", "habit_name": "Original water", "month_key": MONTH, "day": DAY, "points": 3},
+            {"habit_id": "removed", "habit_name": "Archived walk", "month_key": "2026-11", "day": 5, "points": 2},
+        ]
+        context, page, modes = account_context(browser, width, 900, HABITS, rows)
+        archive = {"user_id": USER["id"], "app": {"habit_check_ins": rows, "user_settings": {"custom_habits": HABITS}}}
+        modes["account_export"] = archive
+        page.goto(url, wait_until="domcontentloaded")
+        open_account_view(page, "Settings")
+        settings = page.get_by_role("dialog", name="Settings", exact=True)
+        settings.get_by_role("button", name="Account", exact=True).click()
+        settings.get_by_role("button", name="CSV exports & import preview", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Exports & import preview", exact=True)
+        with page.expect_download() as download:
+            dialog.get_by_role("button", name="Download JSON", exact=True).click()
+        assert loads(download.value.path().read_text(encoding="utf-8")) == archive
+        with page.expect_download() as download:
+            dialog.get_by_role("button", name="Download CSV", exact=True).click()
+        csv = download.value.path().read_text(encoding="utf-8")
+        assert '"2026-11-05","removed","Archived walk","2","kept"' in csv
+        assert '"2026-12-07","water","Original water","3","kept"' in csv
+        unexpected = []
+        page.on("download", lambda download: unexpected.append(download))
+        modes["account_export"] = {"user_id": "another-fixture", "app": {}}
+        dialog.get_by_role("button", name="Download JSON", exact=True).click()
+        expect(dialog.get_by_role("alert")).to_contain_text("Couldn’t download saved account data")
+        context.route("**/api/habits/check-ins", lambda route: route.fulfill(status=503, json={"error": "Unavailable"}))
+        dialog.get_by_role("button", name="Download CSV", exact=True).click()
+        expect(dialog.get_by_role("alert")).to_contain_text("Couldn’t download saved account data")
+        assert not unexpected
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px full account export, stored historical values, and failed export handling", flush=True)
+
+
+def check_pause_and_skip(browser, url):
+    for width in (390, 800, 1440):
+        habits = [{**h, "scheduleType": "weekdays"} if h["id"] == "water" else h for h in HABITS]
+        context, page, modes = account_context(browser, width, 900, habits, [
+            {"habit_id": "water", "month_key": MONTH, "day": 4, "points": 2},
+        ], schedule_history=[{"from": "2026-12-01", "habits": habits}])
+        page.goto(url, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Habits", exact=True).click()
+        panel = page.locator("#habits")
+        edit = panel.get_by_role("button", name="Edit habit: Drink a glass of water", exact=True)
+        edit.click()
+        form = page.get_by_role("dialog", name="Edit habit")
+        expect(form.get_by_role("button", name=pattern(r"^Weekdays"))).to_have_attribute("aria-pressed", "true")
+        form.locator("details.habit-form-options summary").click()
+        form.get_by_role("button", name="Pause 3 days", exact=True).click()
+        form.get_by_role("button", name="Save changes", exact=True).click()
+        expect(form).to_have_count(0)
+        assert modes["settings"]["custom_habits"][0]["pausedUntil"] == "2026-12-10"
+        expect(edit).to_have_count(0)
+        panel.get_by_role("button", name="Show all habits").click()
+        expect(panel.get_by_text("Paused until 2026-12-10")).to_be_visible()
+        edit.click()
+        expect(form.get_by_role("button", name=pattern(r"^Weekdays"))).to_have_attribute("aria-pressed", "true")
+        form.locator("details.habit-form-options summary").click()
+        form.get_by_role("button", name="Active", exact=True).click()
+        form.get_by_role("button", name=pattern(r"^Skip today only")).click()
+        form.get_by_role("button", name="Save changes", exact=True).click()
+        expect(form).to_have_count(0)
+        saved = modes["settings"]["custom_habits"][0]
+        assert "pausedUntil" not in saved and saved["skippedDates"] == ["2026-12-07"]
+        expect(panel.get_by_text("Skipped today", exact=True)).to_be_visible()
+        nav.get_by_role("button", name="Today", exact=True).click()
+        expect(today(page).get_by_role("button", name="Drink a glass of water")).to_have_count(0)
+        page.clock.set_fixed_time(FIXED_TIME + timedelta(days=1))
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(today(page).get_by_role("button", name="Drink a glass of water")).to_be_visible()
+        nav.get_by_role("button", name="Habits", exact=True).click()
+        expect(panel.get_by_text("Skipped today", exact=True)).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px pause, recurring schedule, manual resume, skip and next-day return", flush=True)
+
+
+def check_pause_auto_resume(browser, url):
+    for width in (390, 800, 1440):
+        habit = {"id": "water", "name": "Drink a glass of water", "points": 1, "scheduleType": "weekdays"}
+        habits = [{**habit, "pausedUntil": "2026-12-08"}]
+        history = [{"from": "2026-12-01", "habits": [habit]}, {"from": "2026-12-07", "habits": habits}]
+        context, page, _ = account_context(browser, width, 900, habits, [
+            {"habit_id": "water", "month_key": MONTH, "day": 4, "points": 1},
+        ], schedule_history=history)
+        page.goto(url, wait_until="domcontentloaded")
+        expect(today(page).get_by_text("Nothing scheduled today")).to_be_visible()
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Habits", exact=True).click()
+        panel = page.locator("#habits")
+        for _ in range(3):
+            panel.get_by_role("button", name="Previous Day").click()
+        expect(panel.get_by_role("progressbar", name="Daily habits kept")).to_have_attribute("value", "1")
+        nav.get_by_role("button", name="Today", exact=True).click()
+        page.clock.set_fixed_time(FIXED_TIME + timedelta(days=1))
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(today(page).get_by_role("button", name="Drink a glass of water")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px pause resumes automatically and prior kept day remains visible", flush=True)
+
+
+def check_duplicate_habit(browser, url):
+    for width in (390, 800, 1440):
+        original = {"id": "walk", "name": "Walk outside", "points": 2, "scheduleType": "weekdays", "pausedUntil": "2026-12-10", "skippedDates": ["2026-12-07"]}
+        context, page, modes = account_context(browser, width, 900, [original])
+        page.goto(url, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Habits", exact=True).click()
+        panel = page.locator("#habits")
+        panel.get_by_role("button", name="Show all habits").click()
+        panel.get_by_role("button", name="Edit habit: Walk outside", exact=True).click()
+        form = page.get_by_role("dialog", name="Edit habit")
+        form.locator("details.habit-form-options summary").click()
+        form.locator("#habit-points").fill("101")
+        duplicate = form.get_by_role("button", name="Duplicate habit", exact=True)
+        duplicate.click()
+        expect(form.get_by_role("alert")).to_contain_text("Enter a whole number from 1 to 100")
+        assert len(modes["settings"]["custom_habits"]) == 1
+        form.locator("#habit-points").fill("7")
+        form.locator("#habit-name").fill("Walk " + "a" * 115)
+        duplicate.click()
+        expect(form).to_have_count(0)
+        saved, copy = modes["settings"]["custom_habits"]
+        assert saved["name"] == original["name"] and saved["points"] == original["points"]
+        assert saved["pausedUntil"] == original["pausedUntil"]
+        assert copy["id"] != saved["id"] and copy["points"] == 7
+        assert copy["scheduleType"] == "weekdays"
+        assert copy["name"].endswith(" (copy)") and len(copy["name"]) <= 120
+        assert "pausedUntil" not in copy and "skippedDates" not in copy and "completed_days" not in copy
+        assert modes["post"] == []
+        nav.get_by_role("button", name="Today", exact=True).click()
+        expect(today(page).get_by_role("button", name=copy["name"])).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px duplicate validates input, preserves the original, and creates an active habit", flush=True)
+
+
+def check_habit_search(browser, url):
+    for width in (390, 800, 1440):
+        habits = [{**h, "timeSlot": "morning"} if h["id"] in ("water", "tidy") else h for h in HABITS]
+        context, page, modes = account_context(browser, width, 900, habits)
+        page.goto(url, wait_until="domcontentloaded")
+        page.get_by_role("navigation", name="Habuilt", exact=True).get_by_role("button", name="Habits", exact=True).click()
+        panel = page.locator("#habits")
+        morning = panel.locator('[aria-controls="habit-slot-morning"]')
+        expect(morning).to_have_attribute("aria-expanded", "true")
+        morning.click()
+        expect(morning).to_have_attribute("aria-expanded", "false")
+        search = panel.get_by_role("searchbox", name="Search habits")
+        search.fill("water")
+        expect(morning).to_have_attribute("aria-expanded", "true")
+        expect(panel.get_by_text("1 match", exact=True)).to_be_visible()
+        expect(panel.get_by_text("Drink a glass of water", exact=True)).to_be_visible()
+        expect(panel.get_by_text("Clear the desk", exact=True)).to_have_count(0)
+        panel.get_by_role("button", name="Mark matching habits kept in Morning", exact=True).click()
+        expect(panel.get_by_text("1/1 kept", exact=True)).to_be_visible()
+        assert modes["post"] == ["water"]
+        panel.get_by_role("button", name="Clear habit search").click()
+        expect(search).to_be_focused()
+        expect(morning).to_have_attribute("aria-expanded", "false")
+        search.fill("missing" * 20)
+        expect(panel.get_by_text("No habits matching", exact=False)).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        panel.get_by_role("button", name="Clear search", exact=True).click()
+        expect(search).to_be_focused()
+        panel.get_by_role("button", name="Show all habits").click()
+        expect(panel.get_by_role("button", name=pattern(r"^Mark remaining habits kept"))).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px search reveals collapsed matches, bulk-keeps matches only, and restores focus", flush=True)
+
+
+def check_review_habit_suggestions(browser, url):
+    for width in (390, 800, 1440):
+        habits = [HABITS[0], {"id": "private", "name": "Private" + "habit" * 22, "points": 1}]
+        context, page, _ = account_context(browser, width, 900, habits, [
+            {"habit_id": "water", "month_key": MONTH, "day": DAY, "points": 1},
+        ])
+        context.add_init_script("""
+            Object.defineProperty(navigator, 'clipboard', {
+                value: { writeText: async (text) => { window.copiedSummary = text; } }
+            });
+        """)
+        page.goto(url, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Review", exact=True).press("Enter")
+        review = page.locator("#weekly-review")
+        field = review.get_by_label("What will you try next week?")
+        draft = review.get_by_role("button", name="Use as draft", exact=True)
+        disclosure = review.locator("details.week-habits-disclosure")
+        disclosure.locator("summary").click()
+        expect(disclosure.get_by_text("0/1 kept · 1 open today", exact=True)).to_be_visible()
+        expect(draft).to_have_count(0)
+
+        page.clock.set_fixed_time(FIXED_TIME + timedelta(days=1))
+        page.reload(wait_until="domcontentloaded")
+        nav.get_by_role("button", name="Review", exact=True).press("Enter")
+        expect(draft).to_be_visible()
+        if disclosure.get_attribute("open") is None:
+            disclosure.locator("summary").click()
+        expect(disclosure.get_by_text("0/2 kept · 1 missed · 1 open today", exact=True)).to_be_visible()
+        expect(disclosure.get_by_text("1/2 kept · 1 open today", exact=True)).to_be_visible()
+        field.fill("My own private plan")
+        expect(draft).to_have_count(0)
+        expect(field).to_have_value("My own private plan")
+        field.fill("")
+        draft.press("Enter")
+        expect(field).to_have_value(pattern("easier next week"))
+        expect(field).to_be_focused()
+        expect(draft).to_have_count(0)
+        plan = field.input_value()
+        disclosure.get_by_role("button", name="Adjust " + habits[1]["name"], exact=True).click()
+        form = page.get_by_role("dialog", name="Edit habit", exact=True)
+        expect(form.get_by_role("textbox", name="Habit name")).to_have_value(habits[1]["name"])
+        form.get_by_role("button", name="Cancel", exact=True).click()
+        expect(field).to_have_value(plan)
+        review.get_by_role("button", name="Copy summary").click()
+        page.wait_for_function("window.copiedSummary?.includes('Missed:')")
+        assert "Privatehabit" not in page.evaluate("window.copiedSummary")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Review keeps today's slots open, offers a missed-habit draft, and preserves private notes", flush=True)
+
+
+def check_starter_selection(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, [], first_run=True)
+        page.goto(url, wait_until="domcontentloaded")
+        starter = page.get_by_role("button", name="Walk for 10 minutes", exact=True)
+        field = page.get_by_role("textbox", name="Habit name")
+        expect(starter).to_have_attribute("aria-pressed", "false")
+        starter.press("Enter")
+        expect(starter).to_have_attribute("aria-pressed", "true")
+        expect(field).to_have_value("Walk for 10 minutes")
+        expect(page.get_by_text('Saves "Walk for 10 minutes" as 1 daily habit (+1 pt).')).to_be_visible()
+        field.fill("X" * 120)
+        expect(starter).to_have_attribute("aria-pressed", "false")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert modes["settings"]["custom_habits"] == [] and not modes["post"]
+        starter.press("Enter")
+        page.get_by_role("button", name="Save and open Today").press("Enter")
+        expect(today(page).get_by_role("button", name="Walk for 10 minutes", exact=False)).to_be_visible()
+        saved = modes["settings"]["custom_habits"]
+        assert len(saved) == 1 and saved[0]["name"] == "Walk for 10 minutes"
+        assert saved[0]["points"] == 1 and saved[0]["scheduleType"] == "daily" and saved[0]["timeSlot"] == "anytime"
+        assert not modes["post"]
+        context.close()
+        print(f"PASS {width}px starter selection, manual editing, long preview, and single saved daily habit", flush=True)
+
+
+def check_install_entry(browser, url):
+    for width in (390, 800, 1440):
+        context = browser.new_context(viewport={"width": width, "height": 900}, service_workers="block", reduced_motion="reduce")
+        context.route("**/*", route_public)
+        page = context.new_page()
+        page.goto(url, wait_until="domcontentloaded")
+        trigger = page.get_by_role("button", name="Download Android app", exact=True)
+        dialog = page.get_by_role("dialog", name="Install Habuilt")
+        close = dialog.get_by_role("button", name="Close modal")
+        android = dialog.get_by_role("button", name="Android (App / PWA)")
+        desktop = dialog.get_by_role("button", name="Windows / Mac Desktop")
+        qr = dialog.get_by_role("img", name="Scan to download the Habuilt Android APK")
+        trigger.press("Enter")
+        expect(close).to_be_focused()
+        expect(android).to_have_attribute("aria-pressed", "true")
+        expect(qr).to_have_attribute("src", pattern("^data:image/png;base64,"))
+        expect(dialog.get_by_role("link", name="Download APK")).to_have_attribute("download", "Habuilt.apk")
+        close.press("Escape")
+        expect(dialog).to_have_count(0)
+        expect(trigger).to_be_focused()
+        all_devices = page.get_by_role("button", name="All devices", exact=True)
+        all_devices.press("Enter")
+        expect(desktop).to_have_attribute("aria-pressed", "true")
+        android.press("Enter")
+        expect(android).to_have_attribute("aria-pressed", "true")
+        expect(qr).to_have_attribute("src", pattern("^data:image/png;base64,"))
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        close.click()
+        expect(all_devices).to_be_focused()
+        context.close()
+        print(f"PASS {width}px installation entry, platform switching, offline QR and keyboard focus", flush=True)
 
 
 def check_phase3_features(browser, url):
@@ -830,13 +1122,12 @@ def check_phase3_features(browser, url):
     nav.get_by_role("button", name="Today", exact=True).press("Enter")
     expect(today(page).get_by_role("button", name="Clear the desk", exact=False)).to_have_count(0)
 
-    # Review week by habit + lowest-kept experiment draft
+    # Today's open habits do not trigger a missed-habit recommendation.
     nav.get_by_role("button", name="Review", exact=True).press("Enter")
     review_panel = page.locator("#weekly-review")
     review_panel.locator("details.week-habits-disclosure summary").click()
     expect(review_panel.locator(".week-habit-list")).to_be_visible()
-    review_panel.get_by_role("button", name="Use as draft", exact=True).click()
-    expect(review_panel.get_by_label("What will you try next week?")).to_have_value(pattern("easier next week"))
+    expect(review_panel.get_by_role("button", name="Use as draft", exact=True)).to_have_count(0)
 
     # Import preview validates file counts before applying
     open_account_view(page, "Settings")
@@ -978,6 +1269,67 @@ def check_coach_sharing(browser, url):
         print(f"PASS {width}px coach sharing disclosure, opt-in, and disconnect", flush=True)
 
 
+def check_calendar_export(browser, url):
+    for width in (390, 800, 1440):
+        habits = [
+            {"id": "water", "name": "Drink a glass of water", "startTime": "07:30", "endTime": "07:45", "scheduleType": "daily", "points": 1},
+            {"id": "stretch", "name": "Stretch break", "startTime": "14:00", "endTime": "14:20", "scheduleType": "weekdays", "daysOfWeek": [1, 2, 3, 4, 5], "points": 2},
+            {"id": "anytime", "name": "Read pages", "timeSlot": "anytime", "points": 1},
+            {"id": "old", "name": "Old timed habit", "startTime": "06:00", "endTime": "06:15", "archived": True, "points": 1},
+        ]
+        context, page, _ = account_context(browser, width, 900, habits)
+        page.goto(url, wait_until="domcontentloaded")
+        open_account_view(page, "Settings")
+        settings = page.get_by_role("dialog", name="Settings", exact=True)
+        settings.get_by_role("button", name="Account", exact=True).click()
+        settings.get_by_role("button", name="Calendar export (.ics)", exact=True).click()
+
+        cal_dialog = page.get_by_role("dialog", name="Calendar export (.ics)", exact=True)
+        expect(cal_dialog).to_be_visible()
+        expect(cal_dialog).to_contain_text("2 timed habits")
+        expect(cal_dialog).to_contain_text(pattern(r"Asia/(?:Kolkata|Calcutta)"))
+        expect(cal_dialog.get_by_text("Drink a glass of water", exact=True)).to_be_visible()
+        expect(cal_dialog.get_by_text("Stretch break", exact=True)).to_be_visible()
+        expect(cal_dialog.get_by_text("Read pages", exact=True)).to_have_count(0)
+        expect(cal_dialog.get_by_text("Old timed habit", exact=True)).to_have_count(0)
+
+        google_link = cal_dialog.get_by_role("link", name="Add Drink a glass of water to Google Calendar", exact=True)
+        expect(google_link).to_have_attribute("href", pattern(r"ctz=Asia%2F(?:Kolkata|Calcutta)"))
+        expect(google_link).to_have_attribute("href", pattern(r"recur=RRULE%3AFREQ%3DDAILY"))
+
+        with page.expect_download() as download_info:
+            cal_dialog.get_by_role("button", name="Download .ics", exact=True).click()
+        download = download_info.value
+        assert download.suggested_filename.endswith(".ics")
+        ics_text = download.path().read_text(encoding="utf-8")
+        assert "BEGIN:VCALENDAR" in ics_text
+        assert "X-WR-TIMEZONE:Asia/Kolkata" in ics_text or "X-WR-TIMEZONE:Asia/Calcutta" in ics_text
+        assert "SUMMARY:Drink a glass of water" in ics_text
+        assert "SUMMARY:Stretch break" in ics_text
+        assert "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" in ics_text
+        assert "Warrior Cockpit" not in ics_text
+        cal_dialog.get_by_role("button", name="Close Calendar export", exact=True).click()
+        expect(cal_dialog).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+
+        if width == 390:
+            empty_ctx, empty_page, _ = account_context(browser, 390, 900, [
+                {"id": "anytime-only", "name": "Read pages", "timeSlot": "anytime", "points": 1},
+            ])
+            empty_page.goto(url, wait_until="domcontentloaded")
+            empty_page.get_by_role("navigation", name="Habuilt", exact=True).get_by_role("button", name="Habits", exact=True).click()
+            empty_page.locator("#habits").get_by_role("button", name="Manage list", exact=True).click()
+            empty_page.get_by_role("button", name="Calendar (.ics)", exact=True).click()
+            empty_dialog = empty_page.get_by_role("dialog", name="Calendar export (.ics)", exact=True)
+            expect(empty_dialog.get_by_text("No timed habits on your list yet", exact=True)).to_be_visible()
+            expect(empty_dialog.get_by_role("button", name="Download .ics", exact=True)).to_be_disabled()
+            empty_dialog.get_by_role("button", name="Open Habits", exact=True).click()
+            expect(empty_dialog).to_have_count(0)
+            empty_ctx.close()
+        print(f"PASS {width}px Calm Calendar export (.ics) uses real timed habits and timezone", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -1097,8 +1449,17 @@ def check():
             check_account_rewards(browser, url)
             check_phase3_features(browser, url)
             check_backup_import(browser, url)
+            check_backup_exports(browser, url)
+            check_pause_and_skip(browser, url)
+            check_pause_auto_resume(browser, url)
+            check_duplicate_habit(browser, url)
+            check_habit_search(browser, url)
+            check_review_habit_suggestions(browser, url)
+            check_starter_selection(browser, url)
+            check_install_entry(browser, url)
             check_reminder_delivery(browser, url)
             check_coach_sharing(browser, url)
+            check_calendar_export(browser, url)
             browser.close()
     finally:
         server.shutdown()

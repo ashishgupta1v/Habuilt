@@ -19,7 +19,7 @@ import {
   callLocalApi,
 } from '@/lib/apiClient';
 import { getMemoryUser } from '@/lib/browserSession';
-import { editDefinitions, rebaseHabitEdits, sameEditDefinitions } from '@/lib/habitEditing';
+import { editDefinitions, readHabitSchedule, rebaseHabitEdits, sameEditDefinitions } from '@/lib/habitEditing';
 import { useAccountEditSave } from '@/Composables/useAccountEditSave';
 import {
   applyPersonalReview,
@@ -37,7 +37,7 @@ import {
   settingsColumns,
   unmarkedEmptyList,
 } from '@/lib/savedHabitList';
-import { isHabitScheduledForDayNumber } from '@/lib/habitSchedule';
+import { isHabitScheduledOnDate, scheduleDateKey } from '@/lib/habitSchedule';
 import { checkInDayCounts, checkInsFromHabits, scheduleDefinitionsOnDate, summarizeSundayReview, summarizeWeekByHabit } from '@/lib/sundayReview';
 import { buildTodayChecklist, todayMutationIds } from '@/lib/todaySummary';
 import { CHECKLIST_REPLACE_COPY, starterListReplacesChecklist } from '@/lib/protocolChecklist';
@@ -251,6 +251,7 @@ const dayType = ref('home');
 // Backward-compatible alias for components that use travelMode
 const travelMode = computed(() => isOfficeDay(dayType.value));
 const localHabits = ref([]);
+const habitScheduleHistory = ref([]);
 const allHistoricalHabits = ref([]);
 const pendingCells = ref({});
 
@@ -1172,9 +1173,16 @@ const visibleHabits = computed(() => (localHabits.value || []).filter(h => !isHa
 const totalHabits = computed(() => visibleHabits.value.length); // MASTER count — every habit the user has, used for the "Master Checklist" toggle only
 
 // Schedule Filtering Engine
-const isHabitScheduledForDay = (habit, dayNum) => (
-  isHabitScheduledForDayNumber(habit, dayNum, props.year, props.month)
-);
+const isHabitScheduledForDay = (habit, dayNum) => {
+  const date = new Date(props.year, props.month - 1, dayNum);
+  const key = scheduleDateKey(date);
+  const today = props.today || scheduleDateKey(new Date());
+  if (key >= today) return isHabitScheduledOnDate(habit, date);
+  const historical = scheduleDefinitionsOnDate(key, today, [], habitScheduleHistory.value);
+  const definition = historical?.find(entry => String(typeof entry === 'object' ? entry?.id : entry) === String(habit.id));
+  return Boolean(definition && isHabitScheduledOnDate(definition, date))
+    || Boolean(habit.completed_days?.some(day => Number(day) === Number(dayNum)));
+};
 
 // Habits actually scheduled for TODAY (props.currentDay) — independent of the mobile checklist's
 // navigated day and independent of the all/scheduled view toggle. This is what "today's" stat
@@ -1668,7 +1676,6 @@ const monthlyTotalEarned = computed(() => {
 
 const rewardBalanceFromServer = ref(null);
 const serverSundaySummary = ref(null);
-const habitScheduleHistory = ref([]);
 
 const reviewDate = computed(() => {
   if (props.today) return props.today;
@@ -2255,10 +2262,11 @@ const markHabitCompletedDirectly = async (habitId, day) => {
 const handleBatchCompleteSlot = async (group) => {
   if (!group || !group.habits || group.habits.length === 0) return;
   const targetDay = Number(mobileDay.value || props.currentDay || new Date().getDate());
+  const label = group.meta?.label || group.label || 'this group';
   const pendingInSlot = group.habits.filter(h => !hasCompletedDay(h, targetDay));
 
   if (pendingInSlot.length === 0) {
-    showToast(`All habits in ${group.label} are already done.`);
+    showToast(`All habits in ${label} are already kept.`);
     return;
   }
 
@@ -2269,8 +2277,8 @@ const handleBatchCompleteSlot = async (group) => {
     navigator.vibrate([40, 80, 40, 80]);
   }
   showToast(kept === 1
-    ? `Marked 1 habit in ${group.label} done.`
-    : `Marked ${kept} habits in ${group.label} done.`);
+    ? `Marked 1 habit in ${label} kept.`
+    : `Marked ${kept} habits in ${label} kept.`);
 };
 
 // ── Milestone 3: Biometric & Metabolic Journaling Handlers ──
@@ -2512,6 +2520,7 @@ const pushToNativeWidget = () => {
     const scheduleMap = buildHabitScheduleMap();
     const enrichedHabits = (localHabits.value || []).map(h => {
       const s = scheduleMap[String(h.id)] || getScheduleForHabit(h);
+      const recurring = readHabitSchedule(h);
       return {
         id: String(h.id),
         name: h.name,
@@ -2520,9 +2529,11 @@ const pushToNativeWidget = () => {
         startTime: h.startTime || s?.start || null,
         endTime: h.endTime || s?.end || null,
         archived: isHabitArchived(h),
-        scheduleType: h.scheduleType || 'daily',
-        daysOfWeek: Array.isArray(h.daysOfWeek) ? h.daysOfWeek : null,
-        customDays: Array.isArray(h.customDays) ? h.customDays : null,
+        scheduleType: recurring.type,
+        daysOfWeek: recurring.days.map(day => day % 7),
+        customDays: recurring.type === 'custom' ? recurring.days : null,
+        pausedUntil: h.pausedUntil || null,
+        skippedDates: Array.isArray(h.skippedDates) ? h.skippedDates : [],
         hint: h.hint || h.instruction || h.description || '',
       };
     });
@@ -4453,6 +4464,7 @@ onBeforeUnmount(() => {
           @toggle-archive="toggleDraftArchive"
           @add-starters="addStarterHabits"
           @replace-with-starters="replaceDraftWithStarters"
+          @open-calendar-sync="isCalendarSyncModalOpen = true"
           @cancel="cancelEditingHabits"
           @save="saveHabits"
         />
@@ -4489,6 +4501,7 @@ onBeforeUnmount(() => {
             :missing-default-habits="missingDefaultHabits"
             :timeline-grouped-habits="timelineGroupedHabits"
             :schedule-filter-mode="scheduleFilterMode"
+            :today-date="reviewDate"
             :scheduled-habits-count="scheduledHabitsCount"
             :total-master-habits-count="totalHabits"
             :is-slot-collapsed="isSlotCollapsed"
@@ -4888,17 +4901,15 @@ onBeforeUnmount(() => {
         @restore-data="handleRestoreData"
       />
 
-      <!-- Calendar Focus Projection Modal (Google & Outlook / Apple .ics sync) -->
+      <!-- Calendar schedule export (.ics, Google, Outlook) -->
       <CalendarSyncModal
         :is-open="isCalendarSyncModalOpen"
-        :day-type="dayType"
-        :day-type-label="getDayTypeLabel(dayType)"
-        :is-ashish="isAshish"
-        :is-jyoti="isJyoti"
-        :year="props.year"
-        :month="props.month"
-        :current-day="props.currentDay"
+        :habits="localHabits"
+        :time-schedule-map="habitTimeSchedule"
+        :today-date="reviewDate"
+        :focus-return-target="calmAccountBtnRef"
         @close="isCalendarSyncModalOpen = false"
+        @open-habits="shellTab = 'habits'; isCalendarSyncModalOpen = false"
         @toast="msg => showToast(msg)"
       />
 
@@ -4961,6 +4972,7 @@ onBeforeUnmount(() => {
         @recheck-notifications="handleRecheckNotificationPermission"
         @request-exact-alarm="openExactAlarmSettings"
         @open-data-backup="isDataBackupModalOpen = true"
+        @open-calendar-sync="isCalendarSyncModalOpen = true"
         @toast="msg => showToast(msg)"
       />
 

@@ -475,6 +475,16 @@ onMounted(async () => {
       const searchParams = new URLSearchParams(searchStr);
       const code = searchParams.get('code');
       const errorDesc = searchParams.get('error_description') || searchParams.get('error');
+      const targetTab = searchParams.get('tab');
+
+      if (targetTab && /^[a-z]+$/i.test(targetTab) && typeof window !== 'undefined') {
+        try {
+          const nextUrl = new URL(window.location.href);
+          nextUrl.searchParams.set('tab', targetTab.toLowerCase());
+          window.history.replaceState({}, '', `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        } catch { /* ignore invalid deep-link tab */ }
+      }
 
       if (code) {
         try {

@@ -46,6 +46,7 @@ import {
   Share2,
   AlertTriangle,
   Bug,
+  Calendar,
   Crown,
   ChevronDown,
 } from 'lucide-vue-next';
@@ -120,6 +121,7 @@ const emit = defineEmits([
   'recheck-notifications',
   'request-exact-alarm',
   'open-data-backup',
+  'open-calendar-sync',
 ]);
 
 const activeSection = ref('reminders');
@@ -1974,6 +1976,10 @@ watch(
                 </button>
                 <button id="proto-open-portability-btn" type="button" class="pset-btn pset-btn--secondary" @click="emit('close'); emit('open-data-backup')">
                   <span>CSV exports &amp; import preview</span>
+                </button>
+                <button id="proto-open-calendar-export-btn" type="button" class="pset-btn pset-btn--secondary" @click="emit('close'); emit('open-calendar-sync')">
+                  <Calendar :size="16" aria-hidden="true" />
+                  <span>Calendar export (.ics)</span>
                 </button>
               </div>
             </div>

@@ -31,6 +31,7 @@ const props = defineProps({
   noteOpen: { type: Boolean, default: false },
   noteValue: { type: String, default: '' },
   scheduleFilterMode: { type: String, default: 'scheduled' },
+  todayDate: { type: String, default: '' },
 });
 
 const emit = defineEmits([
@@ -251,8 +252,11 @@ const cardDynamicStyle = computed(() => ({
           <span v-if="habit.scheduleLabel && scheduleFilterMode === 'all'" class="habit-schedule-badge">
             {{ habit.scheduleLabel }}
           </span>
-          <span v-if="habit.pausedUntil && scheduleFilterMode === 'all'" class="habit-schedule-badge">
+          <span v-if="mobileDayIsToday && scheduleFilterMode === 'all' && habit.pausedUntil > todayDate" class="habit-schedule-badge">
             Paused until {{ habit.pausedUntil }}
+          </span>
+          <span v-else-if="mobileDayIsToday && scheduleFilterMode === 'all' && habit.skippedDates?.includes(todayDate)" class="habit-schedule-badge">
+            Skipped today
           </span>
         </span>
 

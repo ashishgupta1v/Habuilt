@@ -41,7 +41,7 @@ const scheduleType = ref('all'); // 'all' | 'weekdays' | 'weekends' | 'custom'
 const customDays = ref([1, 2, 3, 4, 5, 6, 7]); // 1=Mon .. 7=Sun
 const hint = ref('');
 const pausedUntil = ref('');
-const skipToday = ref(false);
+const skippedDates = ref([]);
 const validationError = ref('');
 
 const effectiveTodayKey = computed(() => (
@@ -49,6 +49,14 @@ const effectiveTodayKey = computed(() => (
     ? String(props.todayDate).trim()
     : scheduleDateKey(new Date())
 ));
+const skipToday = computed({
+  get: () => skippedDates.value.includes(effectiveTodayKey.value),
+  set: (enabled) => {
+    const key = effectiveTodayKey.value;
+    skippedDates.value = skippedDates.value.filter(date => date !== key);
+    if (enabled) skippedDates.value.push(key);
+  },
+});
 
 const addIsoDays = (isoDate, offset) => {
   const [y, m, d] = String(isoDate).split('-').map(Number);
@@ -216,10 +224,10 @@ watch(() => props.isOpen, (newVal) => {
       category.value = props.habit.category || 'fitness';
       hint.value = props.habit.hint || '';
       pausedUntil.value = typeof props.habit.pausedUntil === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(props.habit.pausedUntil)
+        && props.habit.pausedUntil > effectiveTodayKey.value
         ? props.habit.pausedUntil
         : '';
-      skipToday.value = Array.isArray(props.habit.skippedDates)
-        && props.habit.skippedDates.includes(effectiveTodayKey.value);
+      skippedDates.value = Array.isArray(props.habit.skippedDates) ? [...props.habit.skippedDates] : [];
       isTimed.value = Boolean(savedTiming);
       if (savedTiming) {
         startTime.value = savedTiming.start.padStart(5, '0');
@@ -235,7 +243,7 @@ watch(() => props.isOpen, (newVal) => {
       category.value = 'fitness';
       hint.value = '';
       pausedUntil.value = '';
-      skipToday.value = false;
+      skippedDates.value = [];
       isTimed.value = true;
       scheduleType.value = 'all';
       customDays.value = [1, 2, 3, 4, 5, 6, 7];
@@ -263,20 +271,15 @@ watch(() => props.isOpen, (newVal) => {
 }, { immediate: true });
 
 function buildSkippedDates() {
-  const today = effectiveTodayKey.value;
-  const cutoff = addIsoDays(today, -30);
-  const existing = Array.isArray(props.habit?.skippedDates)
-    ? props.habit.skippedDates.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= cutoff && d !== today)
-    : [];
-  if (skipToday.value) existing.push(today);
-  return existing.sort();
+  return [...new Set(skippedDates.value.filter(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort();
 }
 
 function formValues() {
   const skipped = buildSkippedDates();
   return {
     name: name.value.trim(), points: Number(points.value), category: category.value, hint: hint.value.trim(),
-    pausedUntil: /^\d{4}-\d{2}-\d{2}$/.test(pausedUntil.value.trim()) ? pausedUntil.value.trim() : null,
+    pausedUntil: /^\d{4}-\d{2}-\d{2}$/.test(pausedUntil.value.trim()) && pausedUntil.value > effectiveTodayKey.value
+      ? pausedUntil.value.trim() : null,
     skippedDates: skipped.length > 0 ? skipped : null,
     timing: isTimed.value ? [true, startTime.value, endTime.value] : [false, timeSlot.value],
     schedule: [scheduleType.value, ...(scheduleType.value === 'custom' ? customDays.value : [])],
@@ -289,21 +292,44 @@ function invalid(field, message) {
   nextTick(() => dialog.value?.querySelector(`#habit-${field}`)?.focus());
 }
 
+function validateHabit(values, changed) {
+  if (!values.name) {
+    invalid('name', 'Enter a habit name.');
+    return false;
+  }
+  if (changed('points') && (!Number.isInteger(values.points) || values.points < 1 || values.points > 100)) {
+    invalid('points', 'Enter a whole number from 1 to 100.');
+    return false;
+  }
+  if (changed('timing') && isTimed.value) {
+    if (!startTime.value) {
+      invalid('start', 'Choose a start time.');
+      return false;
+    }
+    if (!endTime.value || endTime.value === startTime.value) {
+      invalid('end', 'Choose an end time that differs from the start.');
+      return false;
+    }
+  }
+  if (changed('schedule') && scheduleType.value === 'custom' && customDays.value.length === 0) {
+    invalid('days', 'Choose at least one day.');
+    return false;
+  }
+  return true;
+}
+
+function scheduleFields() {
+  const type = scheduleType.value;
+  const selected = type === 'custom' ? customDays.value : type === 'weekdays' ? [1, 2, 3, 4, 5] : type === 'weekends' ? [6, 7] : [1, 2, 3, 4, 5, 6, 7];
+  const days = selected.map(day => day % 7).sort((a, b) => a - b);
+  return { schedule: type, scheduleType: type, days, daysOfWeek: days, customDays: type === 'custom' ? [...selected] : null };
+}
+
 function handleSave() {
   if (props.saving || confirmAction.value) return;
   const values = formValues();
   const changed = field => !props.habit || JSON.stringify(values[field]) !== JSON.stringify(originalValues[field]);
-  if (!values.name) return invalid('name', 'Enter a habit name.');
-  if (changed('points') && (!Number.isInteger(values.points) || values.points < 1 || values.points > 100)) {
-    return invalid('points', 'Enter a whole number from 1 to 100.');
-  }
-  if (changed('timing') && isTimed.value) {
-    if (!startTime.value) return invalid('start', 'Choose a start time.');
-    if (!endTime.value || endTime.value === startTime.value) return invalid('end', 'Choose an end time that differs from the start.');
-  }
-  if (changed('schedule') && scheduleType.value === 'custom' && customDays.value.length === 0) {
-    return invalid('days', 'Choose at least one day.');
-  }
+  if (!validateHabit(values, changed)) return;
 
   const payload = { id: props.habit?.id ?? `c-${crypto.randomUUID?.() || Date.now()}` };
   for (const field of ['points', 'category', 'hint', 'pausedUntil', 'skippedDates']) {
@@ -325,10 +351,7 @@ function handleSave() {
     payload.time = isTimed.value ? startTime.value : timeSlot.value;
   }
   if (changed('schedule')) {
-    const type = scheduleType.value;
-    const selected = type === 'custom' ? customDays.value : type === 'weekdays' ? [1, 2, 3, 4, 5] : type === 'weekends' ? [6, 7] : [1, 2, 3, 4, 5, 6, 7];
-    const days = selected.map(day => day % 7).sort((a, b) => a - b);
-    Object.assign(payload, { schedule: type, scheduleType: type, days, daysOfWeek: days, customDays: type === 'custom' ? [...selected] : null });
+    Object.assign(payload, scheduleFields());
   }
   emit('save', payload);
 }
@@ -340,16 +363,14 @@ function confirmHabitAction() {
 }
 
 function duplicateCurrentHabit() {
-  if (props.saving || !props.habit) return;
+  if (props.saving || !props.habit || confirmAction.value) return;
   const values = formValues();
-  if (!values.name) return invalid('name', 'Enter a habit name.');
-  const type = scheduleType.value;
-  const selected = type === 'custom' ? customDays.value : type === 'weekdays' ? [1, 2, 3, 4, 5] : type === 'weekends' ? [6, 7] : [1, 2, 3, 4, 5, 6, 7];
-  const days = selected.map(day => day % 7).sort((a, b) => a - b);
+  if (!validateHabit(values, () => true)) return;
+  const suffix = ' (copy)';
   emit('duplicate', {
     id: `c-${crypto.randomUUID?.() || Date.now()}`,
-    name: `${values.name} (copy)`.slice(0, 120),
-    points: Number.isInteger(values.points) && values.points >= 1 ? values.points : 1,
+    name: values.name.slice(0, 120 - suffix.length).trimEnd() + suffix,
+    points: values.points,
     category: values.category,
     hint: values.hint,
     isTimed: isTimed.value,
@@ -357,11 +378,7 @@ function duplicateCurrentHabit() {
     endTime: isTimed.value ? endTime.value : null,
     timeSlot: isTimed.value ? computedSlot.value : timeSlot.value,
     time: isTimed.value ? startTime.value : timeSlot.value,
-    schedule: type,
-    scheduleType: type,
-    days,
-    daysOfWeek: days,
-    customDays: type === 'custom' ? [...selected] : null,
+    ...scheduleFields(),
     archived: false,
   });
 }
@@ -629,6 +646,7 @@ function duplicateCurrentHabit() {
                   type="button"
                   class="schedule-pill"
                   :class="{ 'schedule-pill--active': !pausedUntil }"
+                  :aria-pressed="!pausedUntil"
                   @click="pausedUntil = ''"
                 >
                   Active
@@ -637,6 +655,7 @@ function duplicateCurrentHabit() {
                   type="button"
                   class="schedule-pill"
                   :class="{ 'schedule-pill--active': pausedUntil === addIsoDays(effectiveTodayKey, 3) }"
+                  :aria-pressed="pausedUntil === addIsoDays(effectiveTodayKey, 3)"
                   @click="pausedUntil = addIsoDays(effectiveTodayKey, 3)"
                 >
                   Pause 3 days
@@ -645,6 +664,7 @@ function duplicateCurrentHabit() {
                   type="button"
                   class="schedule-pill"
                   :class="{ 'schedule-pill--active': pausedUntil === addIsoDays(effectiveTodayKey, 7) }"
+                  :aria-pressed="pausedUntil === addIsoDays(effectiveTodayKey, 7)"
                   @click="pausedUntil = addIsoDays(effectiveTodayKey, 7)"
                 >
                   Pause 1 week

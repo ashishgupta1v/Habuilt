@@ -42,9 +42,11 @@ const { dialog, initialFocus, keepTabInside } = useDialogFocus(() => props.isOpe
 const apkDownloadUrl = APK_DOWNLOAD_URL;
 const qrCodeDataUrl = ref('');
 const isCopied = ref(false);
+let qrCodeLoading = false;
 
 const ensureQrCode = async () => {
-  if (qrCodeDataUrl.value || !apkDownloadUrl) return;
+  if (qrCodeDataUrl.value || qrCodeLoading || !apkDownloadUrl) return;
+  qrCodeLoading = true;
   try {
     const { default: QRCode } = await import('qrcode');
     qrCodeDataUrl.value = await QRCode.toDataURL(apkDownloadUrl, {
@@ -54,6 +56,8 @@ const ensureQrCode = async () => {
     });
   } catch {
     qrCodeDataUrl.value = '';
+  } finally {
+    qrCodeLoading = false;
   }
 };
 

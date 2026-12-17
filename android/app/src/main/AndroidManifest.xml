@@ -41,12 +41,11 @@
                 <data android:scheme="com.habuilt.app" />
             </intent-filter>
 
-            <!-- ── Web App Link (habuilt.vercel.app & habuilt.com) ── -->
+            <!-- ── Web App Link (habuilt.com) ── -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="habuilt.vercel.app" />
                 <data android:scheme="https" android:host="www.habuilt.com" />
                 <data android:scheme="https" android:host="habuilt.com" />
             </intent-filter>
@@ -78,6 +77,23 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/habuilt_due_now_widget_info" />
+        </receiver>
+
+        <!-- ── Habuilt Compact Today Bar Widget Receiver ── -->
+        <receiver
+            android:name="com.habuilt.app.widget.HabuiltCompactWidget"
+            android:exported="true"
+            android:label="@string/compact_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.habuilt.app.ACTION_SCHEDULE_TICK" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/habuilt_compact_widget_info" />
         </receiver>
 
         <!-- ── Habit start reminder. Tap opens the app. ── -->

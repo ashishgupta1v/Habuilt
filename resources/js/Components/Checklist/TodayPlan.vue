@@ -772,6 +772,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
 .today-plan__sections,
 .today-plan__list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.55rem;
   margin: 0;
   padding: 0;
@@ -948,7 +949,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   min-width: 0;
   font-weight: 600;
   line-height: 1.35;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .today-plan__habit-meta {

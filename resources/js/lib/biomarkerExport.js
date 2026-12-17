@@ -1,8 +1,11 @@
 const COLUMNS = ['log_date', 'stiffness_minutes', 'energy_level', 'hydration_ml', 'sleep_hours', 'notes'];
 
-function cell(value) {
+export function csvCell(value) {
   if (value === null || value === undefined) return '';
-  return `"${String(value).replace(/"/g, '""')}"`;
+  const content = String(value);
+  const text = typeof value === 'string' && /^[\s\u0000]*[=+\-@＝＋－＠]|^[\t\r\n\u0000]/u.test(content)
+    ? `'${content}` : content;
+  return `"${text.replace(/"/g, '""')}"`;
 }
 
 /**
@@ -14,7 +17,7 @@ export function biomarkerRowsToCsv(rows) {
   const lines = [COLUMNS.join(',')];
   for (const row of list) {
     if (!row || typeof row !== 'object') continue;
-    lines.push(COLUMNS.map((key) => cell(row[key])).join(','));
+    lines.push(COLUMNS.map((key) => csvCell(row[key])).join(','));
   }
   return lines.join('\r\n');
 }

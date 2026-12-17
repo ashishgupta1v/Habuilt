@@ -429,3 +429,46 @@ test('Phase 3 supports onboarding starter chips, pause/skip, duplicate, search, 
   assert.match(backup, /Confirm import/);
   assert.doesNotMatch(appCss, /\.backup-modal-overlay\s*\{/);
 });
+
+test('Phase 4A upgrades Android widget parity, Asset Links, and Calm CalendarSyncModal', () => {
+  const calendarModal = readFileSync(new URL('../../resources/js/Components/Modals/CalendarSyncModal.vue', import.meta.url), 'utf8');
+  const calendarLib = readFileSync(new URL('../../resources/js/lib/calendarExport.js', import.meta.url), 'utf8');
+  const settingsModal = readFileSync(new URL('../../resources/js/Components/Modals/ProtocolSettingsModal.vue', import.meta.url), 'utf8');
+  const editorModal = readFileSync(new URL('../../resources/js/Components/Modals/HabitEditorModal.vue', import.meta.url), 'utf8');
+  const appCss = readFileSync(new URL('../../resources/css/app.css', import.meta.url), 'utf8');
+  const assetLinks = readFileSync(new URL('../../public/.well-known/assetlinks.json', import.meta.url), 'utf8');
+  const androidManifest = readFileSync(new URL('../../android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  const scheduleFilterKt = readFileSync(new URL('../../android/app/src/main/java/com/habuilt/app/widget/HabitScheduleFilter.kt', import.meta.url), 'utf8');
+  const dueNowWidgetKt = readFileSync(new URL('../../android/app/src/main/java/com/habuilt/app/widget/HabuiltDueNowWidget.kt', import.meta.url), 'utf8');
+  const compactWidgetKt = readFileSync(new URL('../../android/app/src/main/java/com/habuilt/app/widget/HabuiltCompactWidget.kt', import.meta.url), 'utf8');
+  const reminderSchedulerKt = readFileSync(new URL('../../android/app/src/main/java/com/habuilt/app/widget/HabitReminderScheduler.kt', import.meta.url), 'utf8');
+  const widgetLayout = readFileSync(new URL('../../android/app/src/main/res/layout/widget_due_now_layout.xml', import.meta.url), 'utf8');
+  const compactLayout = readFileSync(new URL('../../android/app/src/main/res/layout/widget_compact_layout.xml', import.meta.url), 'utf8');
+
+  const forbidden = /#fff\b|#ffffff\b|#16161f\b|#0d9488|#4f46e5|#6366f1|Warrior Cockpit|Sadhana|transition:\s*(?:all|width)\b/i;
+  assert.doesNotMatch(calendarModal, forbidden);
+  assert.match(calendarModal, /prefers-reduced-motion:\s*reduce/);
+  assert.match(calendarModal, /<Teleport to="body">/);
+  assert.match(calendarModal, /useDialogFocus/);
+  assert.doesNotMatch(calendarModal, /Asia\/Kolkata|[📅⚠️🎯]/);
+  assert.match(calendarLib, /resolveCalendarTimeZone/);
+  assert.doesNotMatch(appCss, /\.modal-card--calendar-sync\s*\{/);
+  assert.match(settingsModal, /Calendar export \(\.ics\)/);
+  assert.match(editorModal, /Calendar \(\.ics\)/);
+
+  const parsedAssetLinks = JSON.parse(assetLinks);
+  assert.equal(parsedAssetLinks[0].target.package_name, 'com.habuilt.app');
+  assert.ok(parsedAssetLinks[0].relation.includes('delegate_permission/common.handle_all_urls'));
+  assert.ok(parsedAssetLinks[0].relation.includes('delegate_permission/common.get_login_creds'));
+  assert.doesNotMatch(androidManifest, /habuilt\.vercel\.app/);
+  assert.match(androidManifest, /HabuiltCompactWidget/);
+
+  assert.match(scheduleFilterKt, /pausedUntil/);
+  assert.match(scheduleFilterKt, /skippedDates/);
+  assert.match(dueNowWidgetKt, /HabitScheduleFilter\.selectToday/);
+  assert.match(compactWidgetKt, /HabitScheduleFilter\.selectToday/);
+  assert.match(reminderSchedulerKt, /HabitScheduleFilter\.isScheduledOnDate/);
+  assert.doesNotMatch(dueNowWidgetKt, /Morning Focus Block|⭐|🔥|⏰|🎯/);
+  assert.doesNotMatch(widgetLayout, /⭐|🔥|⏰|🎯|✓|💡|Open Dashboard|MARK DONE/);
+  assert.match(compactLayout, /btn_compact_keep/);
+});

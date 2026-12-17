@@ -1,9 +1,7 @@
 import { habitDefinition } from './savedHabitList.js';
+import { csvCell } from './biomarkerExport.js';
 
-function csvCell(value) {
-  if (value === null || value === undefined) return '';
-  return `"${String(value).replace(/"/g, '""')}"`;
-}
+const habitKey = (id) => String(id ?? '').trim().toLowerCase();
 
 function normalizeIsoDate(row) {
   if (row?.completed_on) {
@@ -12,7 +10,7 @@ function normalizeIsoDate(row) {
   }
   if (row?.month_key && row?.day) {
     const dayNum = Number(row.day);
-    if (Number.isFinite(dayNum) && dayNum >= 1 && dayNum <= 31) {
+    if (/^\d{4}-\d{2}$/.test(String(row.month_key)) && Number.isInteger(dayNum) && dayNum >= 1 && dayNum <= 31) {
       return `${String(row.month_key).slice(0, 7)}-${String(dayNum).padStart(2, '0')}`;
     }
   }
@@ -22,47 +20,32 @@ function normalizeIsoDate(row) {
 /**
  * Serialize recorded habit check-ins into RFC 4180 CSV without inventing unlogged days.
  */
-export function buildHabitHistoryCsv({ checkIns = [], habits = [], fallbackMonthScope = '' }) {
+export function buildHabitHistoryCsv({ checkIns = [], habits = [] }) {
   const habitById = new Map();
   for (const habit of habits || []) {
     if (!habit || habit.id == null) continue;
-    habitById.set(String(habit.id), habit);
+    habitById.set(habitKey(habit.id), habit);
   }
 
-  let rows = Array.isArray(checkIns) && checkIns.length > 0
-    ? checkIns.map((row) => ({
+  const rows = Array.isArray(checkIns)
+    ? checkIns.filter(row => row && !row.pending).map((row) => ({
       date: normalizeIsoDate(row),
       habitId: String(row.habit_id ?? row.habitId ?? ''),
-      points: Number(row.points ?? habitById.get(String(row.habit_id ?? row.habitId ?? ''))?.points ?? 1) || 1,
+      habitName: row.habit_name || row.habitName,
+      points: row.points != null && row.points !== '' && Number.isFinite(Number(row.points)) ? Number(row.points) : null,
     })).filter((entry) => entry.date && entry.habitId)
     : [];
-
-  if (rows.length === 0 && fallbackMonthScope) {
-    for (const habit of habits || []) {
-      const id = String(habit?.id ?? '');
-      if (!id || !Array.isArray(habit.completed_days)) continue;
-      for (const day of habit.completed_days) {
-        const dayNum = Number(day);
-        if (!Number.isFinite(dayNum) || dayNum < 1 || dayNum > 31) continue;
-        rows.push({
-          date: `${fallbackMonthScope}-${String(dayNum).padStart(2, '0')}`,
-          habitId: id,
-          points: Number(habit.points) || 1,
-        });
-      }
-    }
-  }
 
   rows.sort((a, b) => a.date.localeCompare(b.date) || a.habitId.localeCompare(b.habitId));
 
   const header = ['Date', 'HabitID', 'HabitName', 'Points', 'Status'];
   const lines = [header.join(',')];
   for (const row of rows) {
-    const def = habitById.get(row.habitId);
+    const def = habitById.get(habitKey(row.habitId));
     lines.push([
       csvCell(row.date),
       csvCell(row.habitId),
-      csvCell(def?.name || row.habitId),
+      csvCell(row.habitName || def?.name || row.habitId),
       csvCell(row.points),
       csvCell('kept'),
     ].join(','));
@@ -70,57 +53,80 @@ export function buildHabitHistoryCsv({ checkIns = [], habits = [], fallbackMonth
   return lines.join('\r\n');
 }
 
-function parseCsvRows(rawText) {
-  const lines = String(rawText || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim() !== '');
-  if (lines.length < 2) {
-    throw new Error('CSV file needs a header row and at least one data row.');
-  }
-
-  const splitLine = (line) => {
-    const out = [];
-    let current = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i += 1) {
-      const ch = line[i];
-      if (ch === '"') {
-        if (inQuotes && line[i + 1] === '"') {
-          current += '"';
-          i += 1;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (ch === ',' && !inQuotes) {
-        out.push(current);
-        current = '';
-      } else {
-        current += ch;
+function csvRecords(rawText) {
+  const text = String(rawText || '').replace(/^\uFEFF/, '');
+  const records = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  let closedQuote = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i += 1;
+      } else if (ch === '"') {
+        quoted = false;
+        closedQuote = true;
+      } else cell += ch;
+    } else if (ch === '"' && !cell && !closedQuote) {
+      quoted = true;
+    } else if (ch === ',' || ch === '\r' || ch === '\n') {
+      row.push(cell);
+      cell = '';
+      closedQuote = false;
+      if (ch !== ',') {
+        if (ch === '\r' && text[i + 1] === '\n') i += 1;
+        if (row.some(value => value.trim())) records.push(row);
+        row = [];
       }
+    } else {
+      if (closedQuote || ch === '"') throw new Error('CSV has an invalid quoted field.');
+      cell += ch;
     }
-    out.push(current);
-    return out;
-  };
+  }
+  if (quoted) throw new Error('CSV has an unfinished quoted field.');
+  row.push(cell);
+  if (row.some(value => value.trim())) records.push(row);
+  return records;
+}
 
-  const headers = splitLine(lines[0]).map((h) => h.trim().toLowerCase());
+function parseCsvRows(rawText, existingHabits) {
+  const [header, ...rows] = csvRecords(rawText);
+  if (!header || !rows.length) throw new Error('CSV file needs a header row and at least one data row.');
+  const headers = header.map(h => h.trim().toLowerCase());
   const idIdx = headers.indexOf('habitid');
   const nameIdx = headers.indexOf('habitname');
   const pointsIdx = headers.indexOf('points');
+  const dateIdx = headers.indexOf('date');
+  const statusIdx = headers.indexOf('status');
   if (idIdx < 0 && nameIdx < 0) {
     throw new Error('CSV header must include HabitID or HabitName columns.');
   }
 
   const map = new Map();
+  const allocated = new Set((existingHabits || []).map(h => habitKey(h?.id)));
+  for (const cols of rows) if (idIdx >= 0) allocated.add(habitKey(cols[idIdx]));
+  let sequence = 0;
   let rowCount = 0;
-  for (let i = 1; i < lines.length; i += 1) {
-    const cols = splitLine(lines[i]);
-    const id = (idIdx >= 0 ? cols[idIdx] : cols[nameIdx] || '').trim();
-    const name = (nameIdx >= 0 ? cols[nameIdx] : id || '').trim();
-    if (!id && !name) continue;
-    rowCount += 1;
-    const key = id || name.toLowerCase();
+  for (const cols of rows) {
+    if (cols.length !== header.length) throw new Error('CSV rows must match the header columns.');
+    const id = idIdx >= 0 ? cols[idIdx].trim() : '';
+    const name = nameIdx >= 0 ? cols[nameIdx].trim() : id;
+    if (!id && !name) throw new Error('CSV contains a habit without a name or ID.');
+    if (dateIdx >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(cols[dateIdx].trim())
+        && (statusIdx < 0 || cols[statusIdx].trim().toLowerCase() === 'kept')) rowCount += 1;
+    const key = id ? `id:${habitKey(id)}` : `name:${name.toLowerCase()}`;
     if (!map.has(key)) {
       const pts = pointsIdx >= 0 ? Number(cols[pointsIdx]) : 1;
+      let newId = id;
+      if (!newId) {
+        do { newId = `csv-${++sequence}`; } while (allocated.has(habitKey(newId)));
+        allocated.add(habitKey(newId));
+      }
       map.set(key, habitDefinition({
-        id: id || `csv-${map.size + 1}`,
+        id: newId,
         name: name || id,
         points: Number.isFinite(pts) && pts >= 1 ? Math.min(100, Math.round(pts)) : 1,
         timeSlot: 'anytime',
@@ -136,7 +142,7 @@ function normalizeExistingMatcher(existingHabits) {
   const byName = new Set();
   for (const h of existingHabits || []) {
     if (!h) continue;
-    if (h.id != null) byId.add(String(h.id).trim());
+    if (h.id != null) byId.add(habitKey(h.id));
     if (h.name) byName.add(String(h.name).trim().toLowerCase());
   }
   return { byId, byName };
@@ -159,7 +165,7 @@ export function parseBackupPreview(rawText, existingHabits = [], filename = '') 
 
   if (looksCsv) {
     format = 'csv';
-    const csvParsed = parseCsvRows(trimmed);
+    const csvParsed = parseCsvRows(trimmed, existingHabits);
     rawHabits = csvParsed.habits;
     checkInCount = csvParsed.checkInCount;
   } else {
@@ -195,11 +201,20 @@ export function parseBackupPreview(rawText, existingHabits = [], filename = '') 
 
   const normalized = [];
   const seenImported = new Set();
-  for (const item of rawHabits || []) {
-    const def = habitDefinition(item);
-    if (!def || !String(def.name || '').trim()) continue;
-    const key = String(def.id);
-    if (seenImported.has(key)) continue;
+  if (!Array.isArray(rawHabits)) throw new Error('Invalid habit list in this file.');
+  for (const item of rawHabits) {
+    if (!item || !['string', 'number'].includes(typeof item.id) || !String(item.id).trim()
+        || typeof item.name !== 'string' || !item.name.trim()) throw new Error('A habit in this file has an invalid ID or name.');
+    if (String(item.id).trim().length > 255 || item.name.trim().length > 120) {
+      throw new Error('Habit IDs must be at most 255 characters and names at most 120 characters.');
+    }
+    if (item.points != null && (!['number', 'string'].includes(typeof item.points)
+        || !Number.isInteger(Number(item.points)) || Number(item.points) < 1 || Number(item.points) > 100)) {
+      throw new Error('Habit points must be whole numbers from 1 to 100.');
+    }
+    const def = habitDefinition({ ...item, id: String(item.id).trim(), name: item.name.trim(), points: item.points ?? 1 });
+    const key = habitKey(def.id);
+    if (seenImported.has(key)) throw new Error('The file contains duplicate habit IDs.');
     seenImported.add(key);
     normalized.push(def);
   }
@@ -215,12 +230,14 @@ export function parseBackupPreview(rawText, existingHabits = [], filename = '') 
   const newHabits = [];
   let duplicateCount = 0;
   for (const habit of normalized) {
-    const idMatch = byId.has(String(habit.id).trim());
+    const idMatch = byId.has(habitKey(habit.id));
     const nameMatch = byName.has(String(habit.name).trim().toLowerCase());
     if (idMatch || nameMatch) {
       duplicateCount += 1;
     } else {
       newHabits.push(habit);
+      byId.add(habitKey(habit.id));
+      byName.add(habit.name.trim().toLowerCase());
     }
   }
 

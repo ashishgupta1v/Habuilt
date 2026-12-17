@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, nextTick } from 'vue';
 import {
   Award,
   Check,
@@ -39,6 +39,7 @@ const emit = defineEmits([
 
 const copiedDebrief = ref(false);
 const selectedDayKey = ref('');
+const nextWeekField = ref(null);
 
 const reviewTitle = computed(() => (props.title && props.title.trim()) || 'This week');
 
@@ -74,13 +75,16 @@ const extraNotesCount = computed(() => [
   props.weeklyReview?.reflections?.healthCheck,
 ].filter((value) => String(value || '').trim().length > 0).length);
 
-const suggestedExperiment = computed(() => (
-  (props.weekHabits || []).find((entry) => entry.scheduled > entry.kept) || null
-));
+const suggestedExperiment = computed(() => {
+  if (String(props.weeklyReview?.reflections?.nextWeekFocus || '').trim()) return null;
+  return (props.weekHabits || []).find((entry) => entry.missed > 0) || null;
+});
 
-const applySuggestedDraft = () => {
+const applySuggestedDraft = async () => {
   if (!suggestedExperiment.value || props.saveDisabled || !props.weeklyReview?.reflections) return;
-  props.weeklyReview.reflections.nextWeekFocus = `Make "${suggestedExperiment.value.name}" easier next week (${suggestedExperiment.value.kept}/${suggestedExperiment.value.scheduled} kept)`;
+  props.weeklyReview.reflections.nextWeekFocus = `Make "${suggestedExperiment.value.name}" easier next week.`;
+  await nextTick();
+  nextWeekField.value?.focus();
 };
 
 const normalizedDays = computed(() => (Array.isArray(props.weekDays) ? props.weekDays : []));
@@ -273,11 +277,14 @@ const copyWhatsAppDebrief = async () => {
           <li v-for="entry in weekHabits" :key="entry.id" class="week-habit-row">
             <div class="week-habit-row__meta">
               <span class="week-habit-row__name">{{ entry.name }}</span>
-              <span class="week-habit-row__count mono-num">{{ entry.kept }}/{{ entry.scheduled }} kept</span>
+              <span class="week-habit-row__count mono-num">
+                {{ entry.kept }}/{{ entry.scheduled }} kept<span v-if="entry.missed"> · {{ entry.missed }} missed</span><span v-if="entry.openToday"> · {{ entry.openToday }} open today</span>
+              </span>
             </div>
             <button
               type="button"
               class="week-habit-row__btn"
+              :aria-label="`Adjust ${entry.name}`"
               :disabled="saveDisabled"
               @click="emit('edit-habit', entry.id)"
             >
@@ -301,6 +308,7 @@ const copyWhatsAppDebrief = async () => {
             <span>What will you try next week?</span>
           </span>
           <textarea
+            ref="nextWeekField"
             v-model="weeklyReview.reflections.nextWeekFocus"
             rows="3"
             placeholder="One small adjustment to test on Monday..."
@@ -309,7 +317,7 @@ const copyWhatsAppDebrief = async () => {
         </label>
         <div v-if="suggestedExperiment && !saveDisabled" class="week-experiment">
           <p class="week-experiment__copy">
-            Lowest kept this week: <strong>{{ suggestedExperiment.name }}</strong> ({{ suggestedExperiment.kept }}/{{ suggestedExperiment.scheduled }}).
+            Consider making <strong>{{ suggestedExperiment.name }}</strong> easier ({{ suggestedExperiment.missed }} missed this week).
           </p>
           <div class="week-experiment__actions">
             <button type="button" class="week-habit-row__btn" @click="applySuggestedDraft">
@@ -1295,6 +1303,8 @@ const copyWhatsAppDebrief = async () => {
   margin: 0;
   font-size: 0.84rem;
   color: var(--wr-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .week-experiment__copy strong {

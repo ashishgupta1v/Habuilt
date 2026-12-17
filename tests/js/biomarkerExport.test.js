@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { biomarkerRowsToCsv } from '../../resources/js/lib/biomarkerExport.js';
+import { biomarkerRowsToCsv, csvCell } from '../../resources/js/lib/biomarkerExport.js';
 
 test('biomarker csv contains only the saved rows', () => {
   const csv = biomarkerRowsToCsv([
@@ -27,4 +27,10 @@ test('an empty biomarker response does not invent days', () => {
   const csv = biomarkerRowsToCsv([]);
   assert.equal(csv.split('\r\n').length, 1);
   assert.equal(csv.startsWith('log_date,'), true);
+});
+
+test('spreadsheet-style text is quoted and prefixed while numeric values retain their representation', () => {
+  assert.equal(csvCell('+ Morning note'), "\"'+ Morning note\"");
+  assert.equal(csvCell(-2), '"-2"');
+  assert.equal(csvCell('Read "a page"'), '"Read ""a page"""');
 });

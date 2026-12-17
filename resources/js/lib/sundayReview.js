@@ -176,7 +176,7 @@ export function summarizeWeekByHabit({ checkIns = [], habits = [], today, histor
   for (const habit of habits || []) {
     const id = String(habit?.id ?? '').trim();
     if (!id || habit?.archived === true) continue;
-    byHabit.set(id, { id, name: String(habit.name || id), kept: 0, scheduled: 0 });
+    byHabit.set(id, { id, name: String(habit.name || id), kept: 0, scheduled: 0, missed: 0, openToday: 0 });
   }
 
   for (let offset = 0; offset < 7; offset += 1) {
@@ -191,6 +191,8 @@ export function summarizeWeekByHabit({ checkIns = [], habits = [], today, histor
       if (!target || def?.archived === true || !isHabitScheduledOnDate(def, dayDate)) continue;
       target.scheduled += 1;
       if (doneByHabit.get(id)?.has(key)) target.kept += 1;
+      else if (key === todayText) target.openToday += 1;
+      else target.missed += 1;
     }
   }
 
@@ -198,7 +200,7 @@ export function summarizeWeekByHabit({ checkIns = [], habits = [], today, histor
     .filter((entry) => entry.scheduled > 0)
     .map((entry) => ({
       ...entry,
-      ratio: entry.kept / entry.scheduled,
+      ratio: entry.kept + entry.missed > 0 ? entry.kept / (entry.kept + entry.missed) : 1,
     }))
-    .sort((a, b) => a.ratio - b.ratio || a.kept - b.kept || a.name.localeCompare(b.name));
+    .sort((a, b) => a.ratio - b.ratio || b.missed - a.missed || a.name.localeCompare(b.name));
 }

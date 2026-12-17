@@ -13,8 +13,9 @@ export function sameEditDefinitions(left, right) {
 }
 
 export function readHabitSchedule(habit) {
+  const { pausedUntil, skippedDates, ...recurring } = habit || {};
   const days = [1, 2, 3, 4, 5, 6, 7].filter(day =>
-    isHabitScheduledOnDate(habit, new Date(2024, 0, day))
+    isHabitScheduledOnDate(recurring, new Date(2024, 0, day))
   );
   const weekdays = days.join(',') === '1,2,3,4,5';
   const weekends = days.join(',') === '6,7';
@@ -38,12 +39,15 @@ export function rebaseHabitEdits(base, draft, remote) {
       current.set(id, habit);
       continue;
     }
-    const changes = Object.keys(habit).filter(field =>
+    const changes = [...new Set([...Object.keys(before), ...Object.keys(habit)])].filter(field =>
       JSON.stringify(habit[field]) !== JSON.stringify(before[field])
     );
     if (!changes.length) continue;
     const merged = { ...(current.get(id) || before) };
-    for (const field of changes) merged[field] = habit[field];
+    for (const field of changes) {
+      if (Object.hasOwn(habit, field)) merged[field] = habit[field];
+      else delete merged[field];
+    }
     current.set(id, merged);
   }
 
