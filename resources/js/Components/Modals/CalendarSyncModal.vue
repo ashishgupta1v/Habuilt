@@ -21,17 +21,14 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'toast', 'open-habits']);
 
-const dialogRef = ref(null);
-const closeBtnRef = ref(null);
 const copySuccessId = ref(null);
+const downloading = ref(false);
+const exportError = ref('');
 
-useDialogFocus({
-  isOpen: () => props.isOpen,
-  dialogRef,
-  initialFocusRef: closeBtnRef,
-  returnFocusTarget: () => props.focusReturnTarget,
-  onEscape: () => emit('close'),
-});
+const { dialog: dialogRef, initialFocus: closeBtnRef, keepTabInside } = useDialogFocus(
+  () => props.isOpen,
+  () => props.focusReturnTarget,
+);
 
 const resolvedTimeZone = computed(() => resolveCalendarTimeZone(props.timeZone));
 
@@ -43,10 +40,12 @@ const calendarEvents = computed(() =>
   })
 );
 
-const downloadIcsFile = () => {
-  if (!calendarEvents.value.length) return;
+const downloadIcsFile = async () => {
+  if (!calendarEvents.value.length || downloading.value) return;
+  downloading.value = true;
+  exportError.value = '';
   try {
-    const icsContent = buildHabitsIcs({
+    const icsContent = await buildHabitsIcs({
       blocks: calendarEvents.value,
       timeZone: resolvedTimeZone.value,
       dtStampDate: props.todayDate,
@@ -63,13 +62,15 @@ const downloadIcsFile = () => {
     URL.revokeObjectURL(url);
     emit('toast', 'Calendar schedule (.ics) downloaded.');
   } catch {
-    emit('toast', 'Could not create calendar export. Try again.');
+    exportError.value = 'Could not create the calendar file. Try again.';
+  } finally {
+    downloading.value = false;
   }
 };
 
 const copyEventDetails = async (evt) => {
   try {
-    const text = `${evt.title} (${evt.startTime} - ${evt.endTime}, ${evt.scheduleSummary})\n${evt.description}`;
+    const text = `${evt.title} (${evt.startTime} - ${evt.endTime}${evt.overnight ? ' next day' : ''}, ${evt.scheduleSummary})\nStarts ${evt.startDateKey}\n${evt.description}`;
     await navigator.clipboard.writeText(text);
     copySuccessId.value = evt.id;
     setTimeout(() => {
@@ -91,6 +92,9 @@ const copyEventDetails = async (evt) => {
         role="dialog"
         aria-modal="true"
         aria-labelledby="calendar-sync-title"
+        @keydown.stop
+        @keydown.tab="keepTabInside"
+        @keydown.escape.prevent="emit('close')"
       >
         <header class="calm-cal-head">
           <div class="calm-cal-title-wrap">
@@ -126,13 +130,14 @@ const copyEventDetails = async (evt) => {
             id="btn-download-ics"
             type="button"
             class="btn btn--primary-action btn--sm calm-cal-download"
-            :disabled="!calendarEvents.length"
+            :disabled="!calendarEvents.length || downloading"
             @click="downloadIcsFile"
           >
             <Download :size="15" aria-hidden="true" />
-            <span>Download .ics</span>
+            <span>{{ downloading ? 'Preparing…' : 'Download .ics' }}</span>
           </button>
         </div>
+        <p v-if="exportError" class="calm-cal-error" role="alert">{{ exportError }}</p>
 
         <div class="calm-cal-body">
           <div v-if="!calendarEvents.length" class="calm-cal-empty">
@@ -157,7 +162,7 @@ const copyEventDetails = async (evt) => {
               class="calm-cal-card"
             >
               <div class="calm-cal-time mono-num">
-                <span class="calm-cal-clock">{{ evt.startTime }} to {{ evt.endTime }}</span>
+                <span class="calm-cal-clock">{{ evt.startTime }} to {{ evt.endTime }}<template v-if="evt.overnight"> next day</template></span>
                 <span class="calm-cal-dur">{{ evt.duration }}</span>
               </div>
 
@@ -165,15 +170,17 @@ const copyEventDetails = async (evt) => {
                 <div class="calm-cal-card-head">
                   <span class="calm-cal-card-title">{{ evt.title }}</span>
                   <span class="calm-cal-badge">{{ evt.scheduleSummary }}</span>
-                  <span v-if="evt.pausedUntil" class="calm-cal-badge calm-cal-badge--paused">
-                    Resumes {{ evt.pausedUntil }}
+                  <span v-if="evt.startDateKey > todayDate" class="calm-cal-badge calm-cal-badge--paused">
+                    Starts {{ evt.startDateKey }}
                   </span>
                 </div>
                 <p class="calm-cal-desc">{{ evt.description }}</p>
+                <p v-if="evt.skippedDates.length" class="calm-cal-desc">{{ evt.skippedDates.length }} skipped date{{ evt.skippedDates.length === 1 ? '' : 's' }} included in .ics.</p>
               </div>
 
               <div class="calm-cal-actions">
                 <a
+                  v-if="!evt.skippedDates.length"
                   :href="buildGoogleCalendarUrl(evt, resolvedTimeZone)"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -188,10 +195,10 @@ const copyEventDetails = async (evt) => {
                   target="_blank"
                   rel="noopener noreferrer"
                   class="btn btn--secondary btn--sm calm-cal-link"
-                  :aria-label="`Add ${evt.title} to Outlook Calendar`"
+                  :aria-label="`Add one ${evt.title} event to Outlook Calendar`"
                 >
                   <ExternalLink :size="14" aria-hidden="true" />
-                  <span>Outlook</span>
+                  <span>Outlook (once)</span>
                 </a>
                 <button
                   type="button"
@@ -209,7 +216,7 @@ const copyEventDetails = async (evt) => {
 
         <footer class="calm-cal-foot">
           <p class="calm-cal-note">
-            Exported blocks follow your saved weekly recurrence with a 10-minute reminder.
+            The .ics file contains recurring events and 10-minute reminders. Import it into your calendar. Later changes in Habuilt need a new export.
           </p>
           <button
             id="btn-calendar-close"
@@ -347,6 +354,13 @@ const copyEventDetails = async (evt) => {
   padding: 18px 20px;
 }
 
+.calm-cal-error {
+  margin: 0;
+  padding: 10px 20px;
+  color: var(--danger);
+  font-size: 0.875rem;
+}
+
 .calm-cal-empty {
   display: grid;
   justify-items: start;
@@ -418,6 +432,7 @@ const copyEventDetails = async (evt) => {
 .calm-cal-card-title {
   font-size: 0.94rem;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .calm-cal-badge {
@@ -440,18 +455,21 @@ const copyEventDetails = async (evt) => {
   font-size: 0.8rem;
   color: var(--text-secondary);
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .calm-cal-actions {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .calm-cal-link,
 .calm-cal-copy {
   min-height: 44px;
   text-decoration: none;
+  white-space: normal;
 }
 
 .calm-cal-copy {
@@ -483,8 +501,8 @@ const copyEventDetails = async (evt) => {
   }
 
   .calm-cal-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr 44px;
+    display: flex;
+    flex-wrap: wrap;
   }
 
   .calm-cal-foot {

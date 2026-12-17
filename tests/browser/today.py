@@ -1269,6 +1269,73 @@ def check_coach_sharing(browser, url):
         print(f"PASS {width}px coach sharing disclosure, opt-in, and disconnect", flush=True)
 
 
+def check_calendar_focus(browser, url):
+    for width in (390, 800, 1440):
+        context, page, _ = account_context(browser, width, 900, HABITS)
+        page.goto(url, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Habits", exact=True).press("Enter")
+        page.get_by_role("button", name="Manage list", exact=True).press("Enter")
+        trigger = page.get_by_role("button", name="Calendar (.ics)", exact=True)
+        trigger.press("Enter")
+        dialog = page.get_by_role("dialog", name="Calendar export (.ics)", exact=True)
+        close = dialog.get_by_role("button", name="Close Calendar export")
+        last = dialog.get_by_role("button", name="Close", exact=True)
+        expect(close).to_be_focused()
+        close.press("Shift+Tab")
+        expect(last).to_be_focused()
+        last.press("Tab")
+        expect(close).to_be_focused()
+        close.press("Escape")
+        expect(dialog).to_have_count(0)
+        expect(trigger).to_be_focused()
+        page.get_by_role("button", name="Cancel", exact=True).click()
+        open_account_view(page, "Settings")
+        settings = page.get_by_role("dialog", name="Settings", exact=True)
+        settings.get_by_role("button", name="Account", exact=True).press("Enter")
+        settings.get_by_role("button", name="Calendar export (.ics)", exact=True).press("Enter")
+        expect(close).to_be_focused()
+        close.press("Escape")
+        expect(dialog).to_have_count(0)
+        expect(page.get_by_role("button", name="Account", exact=True)).to_be_focused()
+        context.close()
+        print(f"PASS {width}px Calendar dialog keyboard trap, Escape and focus return from both entry paths", flush=True)
+
+
+def check_calendar_accuracy(browser, url):
+    for width in (390, 800, 1440):
+        long_name = "Night" + "walk" * 28
+        habits = [
+            {"id": "overnight", "name": long_name, "startTime": "23:50", "endTime": "00:20", "scheduleType": "daily", "pausedUntil": "2026-12-08", "skippedDates": ["2026-12-08", "2026-12-10"], "hint": "X" * 160},
+            {"id": "once", "name": "Read at night", "startTime": "22:00", "endTime": "22:10"},
+        ]
+        context, page, _ = account_context(browser, width, 900, habits)
+        page.goto(url, wait_until="domcontentloaded")
+        open_account_view(page, "Settings")
+        settings = page.get_by_role("dialog", name="Settings", exact=True)
+        settings.get_by_role("button", name="Account", exact=True).click()
+        settings.get_by_role("button", name="Calendar export (.ics)", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Calendar export (.ics)", exact=True)
+        row = dialog.get_by_role("listitem").filter(has_text=long_name)
+        expect(row.get_by_text("23:50 to 00:20 next day", exact=True)).to_be_visible()
+        expect(row.get_by_text("30m", exact=True)).to_be_visible()
+        expect(row.get_by_text("Starts 2026-12-09", exact=True)).to_be_visible()
+        expect(row.get_by_text("1 skipped date included in .ics.", exact=True)).to_be_visible()
+        expect(row.get_by_role("link", name=pattern("Add .* to Google Calendar"))).to_have_count(0)
+        expect(row.get_by_role("link", name=pattern("Add one .* event to Outlook Calendar"))).to_have_attribute("href", pattern("enddt=2026-12-10T00%3A20%3A00"))
+        assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert row.evaluate("el => el.scrollWidth <= el.clientWidth")
+        with page.expect_download() as download_info:
+            dialog.get_by_role("button", name="Download .ics", exact=True).click()
+        ics = download_info.value.path().read_text(encoding="utf-8")
+        assert "BEGIN:VTIMEZONE" in ics
+        assert "DTEND;TZID=Asia/Kolkata:20261210T002000" in ics
+        assert "EXDATE;TZID=Asia/Kolkata:20261210T235000" in ics
+        assert long_name in ics.replace("\n ", "")
+        context.close()
+        print(f"PASS {width}px overnight calendar event, skip exclusions, timezone data, and long content reflow", flush=True)
+
+
 def check_calendar_export(browser, url):
     for width in (390, 800, 1440):
         habits = [
@@ -1459,6 +1526,8 @@ def check():
             check_install_entry(browser, url)
             check_reminder_delivery(browser, url)
             check_coach_sharing(browser, url)
+            check_calendar_focus(browser, url)
+            check_calendar_accuracy(browser, url)
             check_calendar_export(browser, url)
             browser.close()
     finally:

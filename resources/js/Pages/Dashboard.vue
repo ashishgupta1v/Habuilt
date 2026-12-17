@@ -642,6 +642,11 @@ const hydrationMlState = ref(0);
 
 // Milestone 4: Calendar Sync Modal State
 const isCalendarSyncModalOpen = ref(false);
+const openCalendarAfterSettings = async () => {
+  await nextTick();
+  await nextTick();
+  isCalendarSyncModalOpen.value = true;
+};
 
 function confirmStarterChecklist(nextHabits) {
   if (!starterListReplacesChecklist(localHabits.value, nextHabits)) return true;
@@ -4905,7 +4910,7 @@ onBeforeUnmount(() => {
       <CalendarSyncModal
         :is-open="isCalendarSyncModalOpen"
         :habits="localHabits"
-        :time-schedule-map="habitTimeSchedule"
+        :time-schedule-map="isCalendarSyncModalOpen ? buildHabitScheduleMap() : {}"
         :today-date="reviewDate"
         :focus-return-target="calmAccountBtnRef"
         @close="isCalendarSyncModalOpen = false"
@@ -4972,7 +4977,7 @@ onBeforeUnmount(() => {
         @recheck-notifications="handleRecheckNotificationPermission"
         @request-exact-alarm="openExactAlarmSettings"
         @open-data-backup="isDataBackupModalOpen = true"
-        @open-calendar-sync="isCalendarSyncModalOpen = true"
+        @open-calendar-sync="openCalendarAfterSettings"
         @toast="msg => showToast(msg)"
       />
 
