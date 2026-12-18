@@ -140,9 +140,10 @@ final class GoogleOAuthService
     }
 
     /**
+     * @param array<string, mixed> $sessionContext
      * @return array{user: array{id: string, email: string, user_metadata: array<string, mixed>}, access_token: string, refresh_token: string, expires_in: int}|null
      */
-    public function exchangeCode(string $rawCode): ?array
+    public function exchangeCode(string $rawCode, array $sessionContext = []): ?array
     {
         $row = $this->auth->consumeActionToken('oauth_code', $rawCode);
         if ($row === null || !is_string($row->user_id ?? null) || $row->user_id === '') {
@@ -154,7 +155,14 @@ final class GoogleOAuthService
             return null;
         }
 
-        return $this->auth->issueSessionForUser($user);
+        $payload = is_array($row->decoded_payload ?? null) ? $row->decoded_payload : [];
+        $authMethod = in_array(($payload['auth_method'] ?? 'google'), ['google', 'passkey'], true)
+            ? (string) ($payload['auth_method'] ?? 'google')
+            : 'google';
+
+        return $this->auth->issueSessionForUser($user, $sessionContext + [
+            'auth_method' => $authMethod,
+        ]);
     }
 
     private function findOrCreateGoogleUser(string $googleSub, string $email, string $fullName): string

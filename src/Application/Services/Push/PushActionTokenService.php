@@ -22,6 +22,8 @@ final class PushActionTokenService
         string $action,
         string $habitName = '',
         ?int $nowEpoch = null,
+        ?string $subscriptionId = null,
+        ?string $sessionId = null,
     ): string {
         $issued = $nowEpoch ?? now()->getTimestamp();
         $payload = [
@@ -31,15 +33,21 @@ final class PushActionTokenService
             'act' => $action,
             'hname' => mb_substr(trim($habitName), 0, 120),
             'exp' => $issued + self::DEFAULT_TTL_SECONDS,
+            'subscription_id' => $subscriptionId,
+            'session_id' => $sessionId,
         ];
         $encoded = $this->base64UrlEncode((string) json_encode($payload, JSON_THROW_ON_ERROR));
-        $sig = hash_hmac('sha256', $encoded, $this->secret(), true);
+        $secret = $this->secret();
+        if ($secret === '') {
+            throw new \RuntimeException('Push action signing is not configured.');
+        }
+        $sig = hash_hmac('sha256', $encoded, $secret, true);
 
         return $encoded.'.'.$this->base64UrlEncode($sig);
     }
 
     /**
-     * @return array{sub: string, hid: string, date: string, act: string, hname: string, exp: int}|null
+     * @return array{sub: string, hid: string, date: string, act: string, hname: string, exp: int, subscription_id: string|null, session_id: string|null}|null
      */
     public function verify(string $token, ?int $nowEpoch = null): ?array
     {
@@ -48,7 +56,11 @@ final class PushActionTokenService
             return null;
         }
         [$encoded, $sigB64] = $parts;
-        $expected = $this->base64UrlEncode(hash_hmac('sha256', $encoded, $this->secret(), true));
+        $secret = $this->secret();
+        if ($secret === '') {
+            return null;
+        }
+        $expected = $this->base64UrlEncode(hash_hmac('sha256', $encoded, $secret, true));
         if (!hash_equals($expected, $sigB64)) {
             return null;
         }
@@ -84,6 +96,8 @@ final class PushActionTokenService
             'act' => $act,
             'hname' => is_string($data['hname'] ?? null) ? trim($data['hname']) : '',
             'exp' => $exp,
+            'subscription_id' => is_string($data['subscription_id'] ?? null) ? $data['subscription_id'] : null,
+            'session_id' => is_string($data['session_id'] ?? null) ? $data['session_id'] : null,
         ];
     }
 
@@ -93,10 +107,6 @@ final class PushActionTokenService
         if ($secret === '') {
             $secret = trim((string) config('app.key', ''));
         }
-        if ($secret === '') {
-            $secret = trim((string) config('habuilt.demo_user_id', 'habuilt-push-fallback'));
-        }
-
         return $secret;
     }
 

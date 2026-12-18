@@ -12,7 +12,7 @@ use RuntimeException;
  */
 final class AccessTokenService
 {
-    public function issue(string $userId, ?int $ttlSeconds = null): string
+    public function issue(string $userId, ?int $ttlSeconds = null, ?string $sessionId = null): string
     {
         $secret = (string) config('services.auth.jwt_secret', '');
         if ($secret === '') {
@@ -22,20 +22,24 @@ final class AccessTokenService
         $ttl = max(60, $ttlSeconds ?? (int) config('services.auth.access_ttl', 3600));
         $now = time();
         $header = $this->base64UrlEncode((string) json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
-        $payload = $this->base64UrlEncode((string) json_encode([
+        $claims = [
             'sub' => $userId,
             'iss' => 'habuilt',
             'aud' => 'authenticated',
             'iat' => $now,
             'exp' => $now + $ttl,
-        ]));
+        ];
+        if (is_string($sessionId) && $sessionId !== '') {
+            $claims['sid'] = $sessionId;
+        }
+        $payload = $this->base64UrlEncode((string) json_encode($claims));
         $signature = $this->base64UrlEncode(hash_hmac('sha256', $header.'.'.$payload, $secret, true));
 
         return $header.'.'.$payload.'.'.$signature;
     }
 
     /**
-     * @return array{ok: bool, sub: string, error: string}
+     * @return array{ok: bool, sub: string, sid: string|null, error: string}
      */
     public function verify(string $token): array
     {
@@ -72,15 +76,17 @@ final class AccessTokenService
             return $this->fail('Unauthenticated: Invalid cryptographic signature');
         }
 
-        return ['ok' => true, 'sub' => $payload['sub'], 'error' => ''];
+        $sid = is_string($payload['sid'] ?? null) && trim($payload['sid']) !== '' ? trim($payload['sid']) : null;
+
+        return ['ok' => true, 'sub' => $payload['sub'], 'sid' => $sid, 'error' => ''];
     }
 
     /**
-     * @return array{ok: bool, sub: string, error: string}
+     * @return array{ok: bool, sub: string, sid: string|null, error: string}
      */
     private function fail(string $error): array
     {
-        return ['ok' => false, 'sub' => '', 'error' => $error];
+        return ['ok' => false, 'sub' => '', 'sid' => null, 'error' => $error];
     }
 
     private function base64UrlEncode(string $input): string

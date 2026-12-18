@@ -17,6 +17,13 @@ Route::get('/auth', static fn () => Inertia::render('Auth'))->name('auth');
 Route::get('/login', static fn () => Inertia::render('Auth'))->name('login');
 Route::get('/landing', static fn () => Inertia::render('Auth'))->name('landing');
 Route::get('/auth/callback', DashboardController::class)->name('auth.callback');
+Route::get('/auth/passkey', static function (Request $request) {
+    $response = Inertia::render('PasskeyHandoff')->toResponse($request);
+    $response->headers->set('Cache-Control', 'no-store');
+    $response->headers->set('Referrer-Policy', 'no-referrer');
+
+    return $response;
+})->name('auth.passkey');
 Route::get('/auth/verify-email', static function (Request $request, \App\Services\Auth\LocalAuthService $auth) {
     $token = $request->query('token');
     $ok = is_string($token) && $auth->verifyEmailToken($token);

@@ -79,7 +79,11 @@ final class AuthController
             'password' => ['required', 'string', 'min:1', 'max:255'],
         ]);
 
-        $result = $this->auth->login((string) $validated['email'], (string) $validated['password']);
+        $result = $this->auth->login(
+            (string) $validated['email'],
+            (string) $validated['password'],
+            LocalAuthService::sessionDeviceContext($request),
+        );
         if (!$result['ok']) {
             return SessionResponse::jsonNoCache([
                 'code' => $result['code'],
@@ -163,7 +167,10 @@ final class AuthController
             'code' => ['required', 'string', 'min:16', 'max:512'],
         ]);
 
-        $session = $this->google->exchangeCode((string) $validated['code']);
+        $session = $this->google->exchangeCode(
+            (string) $validated['code'],
+            LocalAuthService::sessionDeviceContext($request),
+        );
         if ($session === null) {
             return SessionResponse::jsonNoCache([
                 'error' => 'Google sign-in could not be completed. Start it again from this page.',

@@ -150,6 +150,9 @@ final class ReminderPreferences
             return null;
         }
         $start = trim((string) ($habit['startTime'] ?? ''));
+        if ($start === '' && is_string($habit['time'] ?? null) && self::parseClockMinutes($habit['time']) !== null) {
+            $start = $habit['time'];
+        }
         if ($start === '' && isset($habit['timing']) && is_array($habit['timing'])) {
             if (($habit['timing'][0] ?? true) === false) {
                 return null;
@@ -241,7 +244,8 @@ final class ReminderPreferences
             $snooze = $prefs['snoozedUntil'][$habitId] ?? null;
             if (is_array($snooze) && intdiv((int) ($snooze['epochMs'] ?? 0), 60000) === $nowMinuteBucket) {
                 $snoozeDate = (string) ($snooze['date'] ?? $localDateKey);
-                if (!isset($completedByDate[$snoozeDate][strtolower($habitId)])) {
+                if ($snoozeDate === $localDateKey && self::habitStartClock($habit) !== null
+                    && $summary->scheduledOn($habit, $todayMidnight) && !isset($completedByDate[$snoozeDate][strtolower($habitId)])) {
                     $due[] = [
                         'habitId' => $habitId,
                         'habitName' => self::cleanHabitName($habit),
@@ -315,6 +319,7 @@ final class ReminderPreferences
                 : ($item['leadMinutes'] > 0 ? "Starts in {$item['leadMinutes']} min." : 'Starts now.');
 
             return [
+                'ownerId' => $userId,
                 'title' => $title,
                 'body' => $body,
                 'tag' => "habuilt-habit-{$item['habitId']}-".(int) substr($item['date'], -2),
@@ -324,8 +329,8 @@ final class ReminderPreferences
                 'completedOn' => $item['date'],
                 'isGrouped' => false,
                 'url' => '/?tab=today',
-                'markToken' => $signer->sign($userId, $item['habitId'], $item['date'], 'mark-done', $item['habitName'], $nowEpoch),
-                'snoozeToken' => $signer->sign($userId, $item['habitId'], $item['date'], 'snooze', $item['habitName'], $nowEpoch),
+                'markToken' => $signer->sign($userId, $item['habitId'], $item['date'], 'mark-done', '', $nowEpoch),
+                'snoozeToken' => $signer->sign($userId, $item['habitId'], $item['date'], 'snooze', '', $nowEpoch),
             ];
         }
 
@@ -337,6 +342,7 @@ final class ReminderPreferences
             : "{$first['habitName']} + {$extra} more at {$clock}";
 
         return [
+            'ownerId' => $userId,
             'title' => $title,
             'body' => 'Scheduled now. Open Habuilt to check in.',
             'tag' => 'habuilt-group-'.$localNow->format('Y-m-d-H-i'),

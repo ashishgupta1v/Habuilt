@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Services\Ledger\SpaCheckInLedger;
 use App\Services\Push\PushActionTokenService;
+use App\Services\Push\PushSubscriptionPolicy;
 use App\Services\Push\ReminderPreferences;
 use App\Services\Push\WebPushService;
 use App\Support\CurrentUserResolver;
@@ -33,10 +34,13 @@ final class PushController
         }
 
         $subscriptions = Schema::hasTable('push_subscriptions')
-            ? DB::table('push_subscriptions')->where('user_id', $userId)->get(['id', 'endpoint_hash', 'device_label', 'last_seen_at'])
+            ? $this->push->activeSubscriptions($userId)->get(['id', 'endpoint_hash', 'auth_session_id'])
             : collect();
         $endpoint = trim((string) $request->query('endpoint', ''));
-        $currentMatch = $endpoint !== '' && $subscriptions->contains('endpoint_hash', hash('sha256', $endpoint));
+        $sessionId = $request->attributes->get('auth_session_id');
+        $currentMatch = $endpoint !== '' && $subscriptions->contains(fn ($row) => $row->endpoint_hash === hash('sha256', $endpoint) && $row->auth_session_id === $sessionId);
+        $needsBinding = !$currentMatch && $endpoint !== '' && is_string($sessionId) && Schema::hasTable('push_subscriptions')
+            && DB::table('push_subscriptions')->where('user_id', $userId)->where('endpoint_hash', hash('sha256', $endpoint))->exists();
 
         $prefs = ReminderPreferences::defaults();
         if (Schema::hasTable('user_settings') && Schema::hasColumn('user_settings', 'reminder_preferences')) {
@@ -49,6 +53,7 @@ final class PushController
             'vapidPublicKey' => $this->push->isConfigured() ? $this->push->publicKey() : null,
             'subscriptionCount' => $subscriptions->count(),
             'currentEndpointRegistered' => $currentMatch,
+            'currentEndpointNeedsBinding' => $needsBinding,
             'preferences' => $prefs,
         ]);
     }
@@ -60,6 +65,11 @@ final class PushController
             return response()->json(['error' => 'Unauthenticated'], 401);
         }
 
+        $sessionId = $request->attributes->get('auth_session_id');
+        if (!is_string($sessionId) || $sessionId === '') {
+            return response()->json(['error' => 'Sign in again to register this browser for reminders.'], 401);
+        }
+
         $endpoint = trim((string) $request->input('endpoint', ''));
         $keys = $request->input('keys', []);
         $publicKey = is_array($keys) ? trim((string) ($keys['p256dh'] ?? '')) : '';
@@ -67,15 +77,9 @@ final class PushController
         $encoding = trim((string) $request->input('contentEncoding', 'aes128gcm'));
         $deviceLabel = trim((string) $request->input('device_label', ''));
 
-        $parsed = parse_url($endpoint);
-        $scheme = is_array($parsed) ? strtolower((string) ($parsed['scheme'] ?? '')) : '';
         if (
-            $endpoint === ''
-            || strlen($endpoint) > 2048
-            || $scheme !== 'https'
-            || empty($parsed['host'])
-            || $publicKey === ''
-            || $authToken === ''
+            !PushSubscriptionPolicy::allowsEndpoint($endpoint)
+            || !PushSubscriptionPolicy::validKeys($publicKey, $authToken)
         ) {
             return response()->json(['error' => 'Valid HTTPS push subscription keys are required.'], 422);
         }
@@ -91,6 +95,7 @@ final class PushController
         $record = [
             'id' => $existing->id ?? (string) Str::uuid(),
             'user_id' => $userId,
+            'auth_session_id' => $sessionId,
             'endpoint_hash' => $hash,
             'endpoint' => $endpoint,
             'public_key' => $publicKey,
@@ -104,6 +109,7 @@ final class PushController
 
         DB::table('push_subscriptions')->upsert([$record], ['endpoint_hash'], [
             'user_id',
+            'auth_session_id',
             'endpoint',
             'public_key',
             'auth_token',
@@ -115,7 +121,7 @@ final class PushController
 
         return response()->json([
             'success' => true,
-            'subscriptionCount' => DB::table('push_subscriptions')->where('user_id', $userId)->count(),
+            'subscriptionCount' => $this->push->activeSubscriptions($userId)->count(),
         ]);
     }
 
@@ -135,7 +141,7 @@ final class PushController
 
         return response()->json([
             'success' => true,
-            'subscriptionCount' => DB::table('push_subscriptions')->where('user_id', $userId)->count(),
+            'subscriptionCount' => $this->push->activeSubscriptions($userId)->count(),
         ]);
     }
 
@@ -152,6 +158,7 @@ final class PushController
 
         $endpoint = trim((string) $request->input('endpoint', ''));
         $result = $this->push->sendToUser($userId, [
+            'ownerId' => $userId,
             'title' => 'Habuilt test reminder',
             'body' => 'This is a test of Web Push notifications on this device.',
             'tag' => 'habuilt-test-reminder',
@@ -177,7 +184,7 @@ final class PushController
         }
 
         $leadRaw = $request->input('leadMinutes', 0);
-        if (!is_numeric($leadRaw) || !in_array((int) $leadRaw, ReminderPreferences::VALID_OFFSETS, true)) {
+        if (!is_numeric($leadRaw) || (float) $leadRaw !== (float) (int) $leadRaw || !in_array((int) $leadRaw, ReminderPreferences::VALID_OFFSETS, true)) {
             return response()->json(['error' => 'Choose At start, 5, 10, or 15 minutes before.'], 422);
         }
 
@@ -188,6 +195,9 @@ final class PushController
             || ReminderPreferences::parseClockMinutes($quietEnd) === null
         ) {
             return response()->json(['error' => 'Quiet hours must use HH:MM format.'], 422);
+        }
+        if ($request->boolean('quietEnabled') && ReminderPreferences::parseClockMinutes($quietStart) === ReminderPreferences::parseClockMinutes($quietEnd)) {
+            return response()->json(['error' => 'Choose different times for quiet hours.'], 422);
         }
 
         $saved = DB::transaction(function () use ($userId, $request, $leadRaw, $quietStart, $quietEnd): array {
@@ -244,6 +254,9 @@ final class PushController
         }
 
         $fireEpochMs = $this->scheduleSnooze($userId, $habitId, $date, $minutes);
+        if ($fireEpochMs === null) {
+            return response()->json(['error' => 'This habit is no longer scheduled for a reminder.'], 422);
+        }
 
         return response()->json([
             'success' => true,
@@ -265,9 +278,19 @@ final class PushController
         }
 
         $userId = $claims['sub'];
+        if ($claims['subscription_id'] === null || $claims['session_id'] === null || !$this->push->activeSubscriptions($userId)
+            ->where('id', $claims['subscription_id'])->where('auth_session_id', $claims['session_id'])->exists()) {
+            return response()->json(['error' => 'This reminder session is no longer active.'], 401);
+        }
         $habitId = $claims['hid'];
         $date = $claims['date'];
         $action = $claims['act'];
+        $settings = DB::table('user_settings')->where('user_id', $userId)->first();
+        $zone = ReminderPreferences::resolveTimeZone($settings->time_zone ?? null);
+        $today = now($zone)->toDateString();
+        if ($date > $today && $action === 'mark-done') {
+            return response()->json(['error' => 'This habit is scheduled for a future day.'], 422);
+        }
 
         if ($action === 'mark-done') {
             $parts = explode('-', $date);
@@ -279,7 +302,7 @@ final class PushController
                 $monthKey,
                 $day,
                 $date,
-                $claims['hname'],
+                $this->habitName($settings, $habitId),
                 source: 'web_push_action',
             );
             if ($recorded === null) {
@@ -296,6 +319,9 @@ final class PushController
         }
 
         $fireEpochMs = $this->scheduleSnooze($userId, $habitId, $date, 10);
+        if ($fireEpochMs === null) {
+            return response()->json(['error' => 'This habit is no longer scheduled for a reminder.'], 422);
+        }
 
         return response()->json([
             'success' => true,
@@ -306,32 +332,49 @@ final class PushController
         ]);
     }
 
-    private function scheduleSnooze(string $userId, string $habitId, string $date, int $minutes): int
+    private function habitName(?object $settings, string $habitId): string
+    {
+        $habit = $this->habitDefinition($settings, $habitId);
+        return is_array($habit) ? (string) ($habit['name'] ?? '') : '';
+    }
+
+    private function habitDefinition(?object $settings, string $habitId): ?array
+    {
+        $habits = json_decode((string) ($settings->custom_habits ?? '[]'), true);
+        foreach (is_array($habits) ? $habits : [] as $habit) {
+            if (is_array($habit) && strcasecmp((string) ($habit['id'] ?? ''), $habitId) === 0) {
+                return $habit;
+            }
+        }
+        return null;
+    }
+
+    private function scheduleSnooze(string $userId, string $habitId, string $date, int $minutes): ?int
     {
         $fireEpochMs = (intdiv(now()->getTimestamp(), 60) + $minutes) * 60000;
-
-        DB::transaction(function () use ($userId, $habitId, $date, $fireEpochMs): void {
+        return DB::transaction(function () use ($userId, $habitId, $date, $fireEpochMs): ?int {
             $existing = DB::table('user_settings')->where('user_id', $userId)->lockForUpdate()->first();
             $prefs = ReminderPreferences::normalize($existing->reminder_preferences ?? null);
+            $habit = $this->habitDefinition($existing, $habitId);
+            $zone = ReminderPreferences::resolveTimeZone($existing->time_zone ?? null);
+            $occurrence = \DateTimeImmutable::createFromFormat('!Y-m-d', $date, $zone);
+            $fireDate = (new \DateTimeImmutable('@'.intdiv($fireEpochMs, 1000)))->setTimezone($zone);
+            if ($habit === null || ($habit['archived'] ?? false) === true || ReminderPreferences::effectiveLeadMinutes($habit, $prefs) === null
+                || ReminderPreferences::habitStartClock($habit) === null || !$occurrence || $occurrence->format('Y-m-d') !== $date
+                || $occurrence->format('Y-m-d') !== $fireDate->format('Y-m-d')
+                || !(new \App\Services\Review\SundayWeekSummary())->scheduledOn($habit, $occurrence)
+                || ReminderPreferences::isMinuteInQuietHours((int) $fireDate->format('G') * 60 + (int) $fireDate->format('i'), $prefs['quietEnabled'], $prefs['quietStart'], $prefs['quietEnd'])) {
+                return null;
+            }
+            $habitId = (string) $habit['id'];
             $prefs['snoozedUntil'][$habitId] = [
                 'date' => $date,
                 'epochMs' => $fireEpochMs,
             ];
             $encoded = json_encode($prefs, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
 
-            if ($existing === null) {
-                DB::table('user_settings')->upsert([
-                    'user_id' => $userId,
-                    'reminder_preferences' => $encoded,
-                    'created_at' => now(),
-                ], ['user_id'], ['reminder_preferences']);
-            } else {
-                DB::table('user_settings')->where('user_id', $userId)->update([
-                    'reminder_preferences' => $encoded,
-                ]);
-            }
+            DB::table('user_settings')->where('user_id', $userId)->update(['reminder_preferences' => $encoded]);
+            return $fireEpochMs;
         });
-
-        return $fireEpochMs;
     }
 }

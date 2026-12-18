@@ -5,6 +5,7 @@ import { parseHabuiltDeepLink, applyHabuiltTabLink } from '../../resources/js/li
 test('only Habuilt app routes and OAuth callback URLs are accepted', () => {
   assert.deepEqual(parseHabuiltDeepLink('https://www.habuilt.com/?tab=REVIEW'), { tab: 'review' });
   assert.deepEqual(parseHabuiltDeepLink('habuilt://auth/callback?code=fixture'), { code: 'fixture', error: null });
+  assert.deepEqual(parseHabuiltDeepLink('habuilt://auth/callback?passkey=registered'), { code: null, error: null, passkey: 'registered' });
   assert.deepEqual(parseHabuiltDeepLink('com.habuilt.app://auth/callback?error=denied'), { code: null, error: 'denied' });
   assert.deepEqual(parseHabuiltDeepLink('https://habuilt.com/?tab=stats'), { tab: 'review' });
   for (const url of ['https://outside.example/?tab=review', 'https://habuilt.com/?tab=invalid', 'https://habuilt.com/?code=fixture', 'https://habuilt.com@outside.example/auth/callback?code=fixture']) {

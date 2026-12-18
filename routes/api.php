@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\AccountProductController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BrowserSessionController;
 use App\Http\Controllers\Api\HabitLedgerApiController;
+use App\Http\Controllers\Api\PasskeyController;
 use App\Http\Controllers\Api\PushController;
 use App\Http\Controllers\Api\ReadinessController;
 use App\Http\Controllers\Api\TelemetryApiController;
@@ -30,6 +31,10 @@ Route::middleware('throttle:20,1')->group(function (): void {
     Route::post('/auth/google/start', [AuthController::class, 'googleStart']);
     Route::get('/auth/google/callback', [AuthController::class, 'googleCallback']);
     Route::post('/auth/exchange', [AuthController::class, 'exchange']);
+    Route::post('/auth/passkey/login/options', [PasskeyController::class, 'loginOptions']);
+    Route::post('/auth/passkey/login/verify', [PasskeyController::class, 'loginVerify']);
+    Route::post('/auth/passkeys/native/register/options', [PasskeyController::class, 'nativeRegisterOptions']);
+    Route::post('/auth/passkeys/native/register/verify', [PasskeyController::class, 'nativeRegisterVerify']);
 });
 
 Route::post('/auth/session', [BrowserSessionController::class, 'store']);
@@ -83,6 +88,18 @@ Route::middleware([VerifyApiAuthorization::class])->group(function (): void {
 
     // Account & Data Management (Apple Guideline 5.1.1(v) & GDPR Right to Erasure)
     Route::patch('/auth/profile', [AuthController::class, 'updateProfile']);
+    Route::get('/auth/sessions', [BrowserSessionController::class, 'index']);
+    Route::delete('/auth/sessions/{familyId}', [BrowserSessionController::class, 'revoke']);
+    Route::post('/auth/sessions/revoke-others', [BrowserSessionController::class, 'revokeOthers']);
+    Route::get('/auth/passkeys', [PasskeyController::class, 'index']);
+    Route::post('/auth/passkeys/register/options', [PasskeyController::class, 'registerOptions']);
+    Route::post('/auth/passkeys/register/verify', [PasskeyController::class, 'registerVerify']);
+    Route::post('/auth/passkeys/native-ticket', [PasskeyController::class, 'nativeTicket']);
+    Route::patch('/auth/passkeys/{id}', [PasskeyController::class, 'update']);
+    Route::delete('/auth/passkeys/{id}', [PasskeyController::class, 'destroy']);
+    Route::post('/auth/passkeys/step-up-policy', [PasskeyController::class, 'stepUpPolicy']);
+    Route::post('/auth/passkeys/step-up/options', [PasskeyController::class, 'stepUpOptions']);
+    Route::post('/auth/passkeys/step-up/verify', [PasskeyController::class, 'stepUpVerify']);
     Route::get('/account-export', [HabitLedgerApiController::class, 'exportAccount']);
     Route::delete('/user-account', [HabitLedgerApiController::class, 'deleteUserAccount']);
 

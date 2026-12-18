@@ -45,7 +45,15 @@ final class BrowserSessionAndContentPolicyTest extends TestCase
         $this->assertStringContainsString('secure', strtolower($setCookie));
         $this->assertStringNotContainsString($session['refresh_token'], $setCookie);
 
-        // Old refresh token cannot be replayed; replaying revokes active tokens for that user.
+        $this->withHeader('Authorization', 'Bearer '.$access)
+            ->postJson('/api/user-settings', [
+                'user_id' => 'usr_forged',
+                'day_type' => 'home',
+            ])
+            ->assertStatus(403)
+            ->assertJsonPath('error', 'Forbidden: Cannot access or mutate another user\'s records');
+
+        // Old refresh token cannot be replayed; the session family is revoked.
         $this->postJson('/api/auth/session', [
             'refresh_token' => $session['refresh_token'],
         ])->assertStatus(401);
@@ -56,11 +64,9 @@ final class BrowserSessionAndContentPolicyTest extends TestCase
 
         $this->withHeader('Authorization', 'Bearer '.$access)
             ->postJson('/api/user-settings', [
-                'user_id' => 'usr_forged',
                 'day_type' => 'home',
             ])
-            ->assertStatus(403)
-            ->assertJsonPath('error', 'Forbidden: Cannot access or mutate another user\'s records');
+            ->assertStatus(401);
 
         $cleared = $this->deleteJson('/api/auth/session');
         $cleared->assertOk();
@@ -68,6 +74,21 @@ final class BrowserSessionAndContentPolicyTest extends TestCase
         $this->assertInstanceOf(Cookie::class, $clearing);
         $this->assertTrue($clearing->isHttpOnly());
         $this->assertLessThan(time(), $clearing->getExpiresTime());
+    }
+
+    public function test_revoked_device_cannot_use_an_access_token_or_sign_out_other_devices(): void
+    {
+        $user = $this->seedUser('usr_devices', 'devices@example.com');
+        $auth = app(LocalAuthService::class);
+        $current = $auth->issueSessionForUser($user);
+        $other = $auth->issueSessionForUser($user, ['client_type' => 'android']);
+        $headers = ['Authorization' => 'Bearer '.$current['access_token']];
+        $sessions = $this->getJson('/api/auth/sessions', $headers)->assertOk()->json('sessions');
+        $otherId = collect($sessions)->firstWhere('is_current', false)['id'];
+        $this->deleteJson('/api/auth/sessions/'.$otherId, [], $headers)->assertOk();
+        $this->getJson('/api/auth/sessions', ['Authorization' => 'Bearer '.$other['access_token']])->assertStatus(401);
+        $this->postJson('/api/auth/session', ['refresh_token' => $other['refresh_token']])->assertStatus(401);
+        $this->getJson('/api/auth/sessions', $headers)->assertOk()->assertJsonCount(1, 'sessions');
     }
 
     public function test_native_client_receives_the_rotated_refresh_token(): void

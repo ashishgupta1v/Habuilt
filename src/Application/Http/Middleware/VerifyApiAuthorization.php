@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Support\AccessTokenService;
+use App\Services\Auth\LocalAuthService;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,6 +15,7 @@ final class VerifyApiAuthorization
 {
     public function __construct(
         private readonly AccessTokenService $tokens,
+        private readonly LocalAuthService $auth,
     ) {
     }
 
@@ -50,7 +52,13 @@ final class VerifyApiAuthorization
         }
 
         $authenticatedUserId = $verified['sub'];
+        if (!$this->auth->isSessionFamilyActive($authenticatedUserId, $verified['sid'] ?? null)) {
+            return new JsonResponse(['error' => 'This session is no longer active.'], 401);
+        }
         $request->attributes->set('auth_user_id', $authenticatedUserId);
+        if (is_string($verified['sid'] ?? null) && $verified['sid'] !== '') {
+            $request->attributes->set('auth_session_id', $verified['sid']);
+        }
 
         // 5. Prevent Insecure Direct Object Reference (IDOR)
         $targetUserId = $request->input('user_id') ?: $request->query('user_id');

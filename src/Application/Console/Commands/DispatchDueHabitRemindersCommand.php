@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Jobs\SendWebPushNotification;
-use App\Services\Push\PushActionTokenService;
 use App\Services\Push\ReminderPreferences;
 use App\Services\Push\WebPushService;
 use Carbon\CarbonImmutable;
@@ -22,11 +21,13 @@ final class DispatchDueHabitRemindersCommand extends Command
 
     protected $description = 'Queue due Web Push habit reminders across user time zones without duplicates';
 
-    public function handle(WebPushService $push, PushActionTokenService $signer): int
+    public function handle(WebPushService $push): int
     {
         if (
             !$push->isConfigured()
             || !Schema::hasTable('push_subscriptions')
+            || !Schema::hasColumn('push_subscriptions', 'auth_session_id')
+            || !Schema::hasTable('auth_refresh_tokens')
             || !Schema::hasTable('push_dispatches')
             || !Schema::hasTable('user_settings')
         ) {
@@ -35,14 +36,14 @@ final class DispatchDueHabitRemindersCommand extends Command
 
         $nowUtc = CarbonImmutable::now('UTC')->toDateTimeImmutable();
         $nowEpochMs = $nowUtc->getTimestamp() * 1000;
-        $userIds = DB::table('push_subscriptions')->distinct()->pluck('user_id')->all();
+        $userIds = $push->activeSubscriptions()->distinct()->pluck('user_id')->all();
 
         foreach ($userIds as $rawUserId) {
             $userId = trim((string) $rawUserId);
             if ($userId === '') {
                 continue;
             }
-            $this->processUser($userId, $nowUtc, $nowEpochMs, $signer);
+            $this->processUser($userId, $nowUtc, $nowEpochMs);
         }
 
         DB::table('push_dispatches')
@@ -56,7 +57,6 @@ final class DispatchDueHabitRemindersCommand extends Command
         string $userId,
         DateTimeImmutable $nowUtc,
         int $nowEpochMs,
-        PushActionTokenService $signer,
     ): void {
         $settings = DB::table('user_settings')->where('user_id', $userId)->first();
         if ($settings === null) {
@@ -93,8 +93,12 @@ final class DispatchDueHabitRemindersCommand extends Command
             return;
         }
 
-        $payload = ReminderPreferences::buildPushPayload($due, $prefs, $userId, $signer, $localNow);
-        SendWebPushNotification::dispatch($userId, $payload);
+        $occurrences = array_map(static function (array $item): array {
+            unset($item['habitName']);
+
+            return $item;
+        }, $due);
+        SendWebPushNotification::dispatch($userId, $occurrences, $nowUtc->getTimestamp());
         $this->pruneFiredOrExpiredSnoozes($userId, $due, $prefs, $nowEpochMs);
     }
 
@@ -166,9 +170,16 @@ final class DispatchDueHabitRemindersCommand extends Command
         if (!$changed) {
             return;
         }
-        $prefs['snoozedUntil'] = $snoozes;
-        DB::table('user_settings')->where('user_id', $userId)->update([
-            'reminder_preferences' => json_encode($prefs, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
-        ]);
+        DB::transaction(function () use ($userId, $prefs, $snoozes): void {
+            $row = DB::table('user_settings')->where('user_id', $userId)->lockForUpdate()->first();
+            if ($row === null) return;
+            $current = ReminderPreferences::normalize($row->reminder_preferences ?? null);
+            foreach (array_diff_key($prefs['snoozedUntil'], $snoozes) as $habitId => $old) {
+                if (($current['snoozedUntil'][$habitId] ?? null) === $old) unset($current['snoozedUntil'][$habitId]);
+            }
+            DB::table('user_settings')->where('user_id', $userId)->update([
+                'reminder_preferences' => json_encode($current, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+            ]);
+        });
     }
 }

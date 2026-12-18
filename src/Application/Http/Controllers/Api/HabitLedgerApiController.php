@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Services\Review\HabitScheduleHistory;
 
 use App\Services\Auth\LocalAuthService;
+use App\Services\Auth\PasskeyService;
 use App\Services\Ledger\SpaCheckInLedger;
 use App\Services\Product\PartnerDay;
 use App\Support\BrowserRefreshCookie;
@@ -24,6 +25,7 @@ final class HabitLedgerApiController
     public function __construct(
         private readonly SpaCheckInLedger $checkIns,
         private readonly LocalAuthService $auth,
+        private readonly PasskeyService $passkeys,
     ) {
     }
 
@@ -848,6 +850,19 @@ final class HabitLedgerApiController
             return $userId;
         }
 
+        $sessionId = $request->attributes->get('auth_session_id');
+        $familyId = is_string($sessionId) && trim($sessionId) !== '' ? trim($sessionId) : null;
+        if (!$this->auth->isSessionFamilyActive($userId, $familyId)) {
+            return response()->json(['error' => 'This session is no longer active.'], 401);
+        }
+
+        if (!$this->passkeys->authorizeSensitiveAction($request, $userId, $familyId)) {
+            return response()->json([
+                'code' => 'step_up_required',
+                'error' => 'Verify with a passkey or sign in again before deleting your account.',
+            ], 403);
+        }
+
         $authDeleted = DB::transaction(function () use ($userId): bool {
             $this->deleteSpaRows($userId);
             $this->deleteDomainRows($userId);
@@ -907,7 +922,7 @@ final class HabitLedgerApiController
     }
 
     /**
-     * @return array{habit_check_ins: array<int, mixed>, user_settings: mixed, user_protocols: array<int, mixed>, user_biomarkers: array<int, mixed>, user_monthly_states: array<int, mixed>, household_days: array<int, mixed>, user_reward_items: array<int, mixed>, user_reward_redemptions: array<int, mixed>, push_subscriptions: array<int, mixed>}
+     * @return array{habit_check_ins: array<int, mixed>, user_settings: mixed, user_protocols: array<int, mixed>, user_biomarkers: array<int, mixed>, user_monthly_states: array<int, mixed>, household_days: array<int, mixed>, user_reward_items: array<int, mixed>, user_reward_redemptions: array<int, mixed>, push_subscriptions: array<int, mixed>, passkeys: array<int, mixed>, active_sessions: array<int, mixed>}
      */
     private function exportOwnedRows(string $userId): array
     {
@@ -953,6 +968,8 @@ final class HabitLedgerApiController
             'user_reward_items' => $rows('user_reward_items'),
             'user_reward_redemptions' => $rows('user_reward_redemptions'),
             'push_subscriptions' => $subscriptions,
+            'passkeys' => $this->passkeys->listPasskeys($userId),
+            'active_sessions' => $this->auth->activeSessions($userId),
         ];
     }
 

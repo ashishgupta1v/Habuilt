@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Services\Auth\LocalAuthService;
+use App\Jobs\SendWebPushNotification;
 use App\Services\Push\PushActionTokenService;
 use App\Services\Push\ReminderPreferences;
 use App\Services\Push\WebPushTransportInterface;
@@ -13,6 +14,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -46,6 +48,13 @@ final class WebPushRemindersTest extends TestCase
         ]);
     }
 
+    private function subscriptionKeys(): array
+    {
+        $key = hex2bin('046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5');
+        $encode = static fn (string $value): string => rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+        return ['p256dh' => $encode($key), 'auth' => $encode(str_repeat('a', 16))];
+    }
+
     public function test_push_endpoints_require_auth_and_validate_inputs(): void
     {
         $this->getJson('/api/push/config')->assertStatus(401);
@@ -60,6 +69,16 @@ final class WebPushRemindersTest extends TestCase
                 'keys' => ['p256dh' => 'abc', 'auth' => 'xyz'],
             ])
             ->assertStatus(422);
+
+        foreach (['https://127.0.0.1/internal', 'https://fcm.googleapis.com.example.test/fcm/send/a',
+            'https://fcm.googleapis.com:8443/fcm/send/a', 'https://user@fcm.googleapis.com/fcm/send/a'] as $endpoint) {
+            $this->withHeaders($headers)->postJson('/api/push/subscriptions', [
+                'endpoint' => $endpoint, 'keys' => $this->subscriptionKeys(),
+            ])->assertStatus(422);
+        }
+        $this->withHeaders($headers)->postJson('/api/push/subscriptions', [
+            'endpoint' => 'https://fcm.googleapis.com/fcm/send/invalid', 'keys' => ['p256dh' => 'abc', 'auth' => 'xyz'],
+        ])->assertStatus(422);
 
         $this->withHeaders($headers)
             ->postJson('/api/user-settings/reminders', [
@@ -114,7 +133,7 @@ final class WebPushRemindersTest extends TestCase
         $this->withHeaders($headers)
             ->postJson('/api/push/subscriptions', [
                 'endpoint' => $endpointA,
-                'keys' => ['p256dh' => 'key-a', 'auth' => 'auth-a'],
+                'keys' => $this->subscriptionKeys(),
                 'device_label' => 'Chrome on Windows',
             ])
             ->assertOk()
@@ -123,7 +142,7 @@ final class WebPushRemindersTest extends TestCase
         $this->withHeaders($headers)
             ->postJson('/api/push/subscriptions', [
                 'endpoint' => $endpointB,
-                'keys' => ['p256dh' => 'key-b', 'auth' => 'auth-b'],
+                'keys' => $this->subscriptionKeys(),
                 'device_label' => 'Firefox on Linux',
             ])
             ->assertOk()
@@ -191,7 +210,7 @@ final class WebPushRemindersTest extends TestCase
         $this->withHeaders($headers)
             ->postJson('/api/push/subscriptions', [
                 'endpoint' => 'https://fcm.googleapis.com/fcm/send/sub-export',
-                'keys' => ['p256dh' => 'key-e', 'auth' => 'auth-e'],
+                'keys' => $this->subscriptionKeys(),
                 'device_label' => 'Edge on Windows',
             ])
             ->assertOk();
@@ -236,7 +255,7 @@ final class WebPushRemindersTest extends TestCase
         $this->withHeaders($headers)
             ->postJson('/api/push/subscriptions', [
                 'endpoint' => 'https://fcm.googleapis.com/fcm/send/sub-sched',
-                'keys' => ['p256dh' => 'key-s', 'auth' => 'auth-s'],
+                'keys' => $this->subscriptionKeys(),
             ])
             ->assertOk();
 
@@ -290,6 +309,11 @@ final class WebPushRemindersTest extends TestCase
         $this->assertSame('Starts in 10 min.', $singlePayload['body']);
         $this->assertNotEmpty($singlePayload['snoozeToken']);
         $this->assertNotEmpty($singlePayload['markToken']);
+        $this->assertSame($userId, $singlePayload['ownerId']);
+        $subscription = DB::table('push_subscriptions')->where('user_id', $userId)->first();
+        $future = app(PushActionTokenService::class)->sign($userId, 'walk', '2026-12-18', 'mark-done', '', CarbonImmutable::now()->getTimestamp(), $subscription->id, $subscription->auth_session_id);
+        $this->postJson('/api/push/action', ['token' => $future])->assertStatus(422);
+        $this->withHeaders($headers)->postJson('/api/push/snooze', ['habit_id' => 'unknown'])->assertStatus(422);
 
         // Tampered action token is rejected
         $this->postJson('/api/push/action', ['token' => $singlePayload['markToken'].'tamper'])->assertStatus(401);
@@ -328,6 +352,42 @@ final class WebPushRemindersTest extends TestCase
             new DateTimeImmutable('2026-12-17 09:05:00', new DateTimeZone('Asia/Kolkata')),
         );
         $this->assertSame('Scheduled habit at 09:10', $masked['title']);
+        $this->assertSame('', app(PushActionTokenService::class)->verify($masked['markToken'], strtotime('2026-12-17 03:35:00 UTC'))['hname']);
+
+        // Re-read privacy settings and completion state when the queued message actually sends.
+        Bus::fake([SendWebPushNotification::class]);
+        CarbonImmutable::setTestNow(new DateTimeImmutable('2026-12-18 08:00:00', new DateTimeZone('Asia/Kolkata')));
+        $this->artisan('habuilt:dispatch-reminders')->assertExitCode(0);
+        $job = Bus::dispatched(SendWebPushNotification::class)->sole();
+        $this->assertCount(2, $job->payload);
+        $this->assertArrayNotHasKey('habitName', $job->payload[0]);
+        $this->withHeaders($headers)->postJson('/api/user-settings/reminders', ['hideHabitNames' => true])->assertOk();
+        $waterToken = app(PushActionTokenService::class)->sign($userId, 'water', '2026-12-18', 'mark-done', '', CarbonImmutable::now()->getTimestamp(), $subscription->id, $subscription->auth_session_id);
+        $this->postJson('/api/push/action', ['token' => $waterToken])->assertOk();
+        CarbonImmutable::setTestNow(new DateTimeImmutable('2026-12-18 08:01:00', new DateTimeZone('Asia/Kolkata')));
+        app()->call([$job, 'handle']);
+        $this->assertCount(4, $fakeTransport->sent);
+        $payload = $fakeTransport->sent[3]['payload'];
+        $this->assertSame('focus', $payload['habitId']);
+        $this->assertSame('Scheduled habit at 08:05', $payload['title']);
+        $this->assertSame('Starts in 4 min.', $payload['body']);
+        $this->assertFalse($payload['isGrouped']);
+        CarbonImmutable::setTestNow(new DateTimeImmutable('2026-12-18 08:06:00', new DateTimeZone('Asia/Kolkata')));
+        app()->call([$job, 'handle']);
+        $this->assertCount(4, $fakeTransport->sent);
+        // A remote sign-out also invalidates previously delivered action tokens.
+        app(LocalAuthService::class)->revokeSessionFamily($userId, $subscription->auth_session_id);
+        $this->postJson('/api/push/action', ['token' => $payload['markToken']])->assertStatus(401);
+        $newSession = app(LocalAuthService::class)->issueSessionForUser(DB::table('users')->where('id', $userId)->first());
+        $newHeaders = ['Authorization' => 'Bearer '.$newSession['access_token']];
+        $this->withHeaders($newHeaders)->getJson('/api/push/config?endpoint='.urlencode($subscription->endpoint))->assertOk()
+            ->assertJsonPath('subscriptionCount', 0)->assertJsonPath('currentEndpointNeedsBinding', true);
+        $this->withHeaders($newHeaders)->postJson('/api/push/test')->assertStatus(422);
+        $this->assertCount(4, $fakeTransport->sent);
+        $this->withHeaders($newHeaders)->postJson('/api/push/subscriptions', [
+            'endpoint' => $subscription->endpoint, 'keys' => $this->subscriptionKeys(),
+        ])->assertOk()->assertJsonPath('subscriptionCount', 1);
+        $this->postJson('/api/push/action', ['token' => $payload['markToken']])->assertStatus(401);
         CarbonImmutable::setTestNow();
     }
 

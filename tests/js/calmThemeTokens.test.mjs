@@ -374,8 +374,9 @@ test('Phase 2 unifies slot labels, promotes primary CTAs, and aligns copy across
   assert.match(dashboard, /Export account \(JSON\)/);
   assert.match(settingsModal, /Export account \(JSON\)/);
   assert.doesNotMatch(settingsModal, /Download JSON export/);
-  assert.match(installModal, /APP_CONFIG/);
-  assert.match(installModal, /v\{\{ APP_CONFIG\.version \}\}/);
+  assert.match(installModal, /Signed APK/);
+  assert.match(installModal, /APK_DOWNLOAD_URL/);
+  assert.doesNotMatch(installModal, /APP_CONFIG\.version/);
   assert.match(householdDay, /localDayLabel/);
   assert.match(insights, /'open-habits'/);
   assert.match(insights, /'open-review'/);

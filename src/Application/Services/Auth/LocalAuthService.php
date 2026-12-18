@@ -6,7 +6,9 @@ namespace App\Services\Auth;
 
 use App\Mail\AuthActionMail;
 use App\Support\AccessTokenService;
+use App\Support\SessionResponse;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
@@ -136,9 +138,47 @@ final class LocalAuthService
     }
 
     /**
+     * @return array{client_type: string, device_label: string}
+     */
+    public static function sessionDeviceContext(Request $request): array
+    {
+        $native = SessionResponse::wantsNativeRefresh($request) || (bool) $request->boolean('native');
+        if ($native) {
+            return ['client_type' => 'android', 'device_label' => 'Habuilt Android'];
+        }
+
+        $ua = (string) ($request->userAgent() ?? '');
+        $browser = str_contains($ua, 'Edg/')
+            ? 'Edge'
+            : (str_contains($ua, 'Firefox/')
+                ? 'Firefox'
+                : ((str_contains($ua, 'Chrome/') || str_contains($ua, 'CriOS/'))
+                    ? 'Chrome'
+                    : (str_contains($ua, 'Safari/') ? 'Safari' : 'Web browser')));
+
+        $platform = stripos($ua, 'Android') !== false
+            ? 'Android'
+            : ((stripos($ua, 'iPhone') !== false || stripos($ua, 'iPad') !== false || stripos($ua, 'iPod') !== false)
+                ? 'iPhone/iPad'
+                : (stripos($ua, 'Windows') !== false
+                    ? 'Windows'
+                    : ((stripos($ua, 'Macintosh') !== false || stripos($ua, 'Mac OS') !== false)
+                        ? 'Mac'
+                        : (stripos($ua, 'Linux') !== false ? 'Linux' : ''))));
+
+        $label = $platform !== '' ? "{$browser} on {$platform}" : $browser;
+
+        return [
+            'client_type' => 'web',
+            'device_label' => mb_substr($label, 0, 120),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $context
      * @return array{ok: true, user: array{id: string, email: string, user_metadata: array<string, mixed>}, access_token: string, refresh_token: string, expires_in: int}|array{ok: false, status: int, code: string, error: string}
      */
-    public function login(string $email, string $password): array
+    public function login(string $email, string $password, array $context = []): array
     {
         $normalized = $this->normalizeEmail($email);
         $user = DB::table('users')->where('email', $normalized)->first();
@@ -171,7 +211,7 @@ final class LocalAuthService
             ]);
         }
 
-        return ['ok' => true] + $this->issueSessionForUser($user);
+        return ['ok' => true] + $this->issueSessionForUser($user, $context + ['auth_method' => 'password']);
     }
 
     public function requestPasswordReset(string $email): void
@@ -269,37 +309,62 @@ final class LocalAuthService
     }
 
     /**
+     * @param array{family_id?: string, client_type?: string, device_label?: string, auth_method?: string, session_started_at?: mixed} $context
      * @return array{user: array{id: string, email: string, user_metadata: array<string, mixed>}, access_token: string, refresh_token: string, expires_in: int}
      */
-    public function issueSessionForUser(object $user): array
+    public function issueSessionForUser(object $user, array $context = []): array
     {
         $rawRefresh = bin2hex(random_bytes(40));
         $refreshDays = max(1, (int) config('services.auth.refresh_ttl_days', 30));
         $accessTtl = max(60, (int) config('services.auth.access_ttl', 3600));
         $now = now()->utc();
+        $rowId = (string) Str::uuid();
+        $familyId = is_string($context['family_id'] ?? null) && $context['family_id'] !== ''
+            ? $context['family_id']
+            : $rowId;
+        $clientType = in_array(($context['client_type'] ?? 'web'), ['web', 'android'], true)
+            ? (string) ($context['client_type'] ?? 'web')
+            : 'web';
+        $deviceLabel = is_string($context['device_label'] ?? null) && trim($context['device_label']) !== ''
+            ? mb_substr(trim($context['device_label']), 0, 120)
+            : ($clientType === 'android' ? 'Habuilt Android' : 'Web browser');
+        $authMethod = in_array(($context['auth_method'] ?? 'password'), ['password', 'google', 'passkey'], true)
+            ? (string) ($context['auth_method'] ?? 'password')
+            : 'password';
+        $startedAt = $context['session_started_at'] ?? $now;
 
-        DB::table('auth_refresh_tokens')->insert([
-            'id' => (string) Str::uuid(),
+        $row = [
+            'id' => $rowId,
             'user_id' => (string) $user->id,
             'token_hash' => hash('sha256', $rawRefresh),
             'expires_at' => $now->copy()->addDays($refreshDays),
             'revoked_at' => null,
-            'last_used_at' => null,
+            'last_used_at' => $now,
             'created_at' => $now,
-        ]);
+        ];
+        if (Schema::hasColumn('auth_refresh_tokens', 'family_id')) {
+            $row['family_id'] = $familyId;
+            $row['client_type'] = $clientType;
+            $row['device_label'] = $deviceLabel;
+            $row['auth_method'] = $authMethod;
+            $row['session_started_at'] = $startedAt;
+        }
+
+        DB::table('auth_refresh_tokens')->insert($row);
 
         return [
             'user' => $this->userPayload($user),
-            'access_token' => $this->tokens->issue((string) $user->id, $accessTtl),
+            'access_token' => $this->tokens->issue((string) $user->id, $accessTtl, $familyId),
             'refresh_token' => $rawRefresh,
             'expires_in' => $accessTtl,
         ];
     }
 
     /**
+     * @param array<string, mixed> $context
      * @return array{user: array{id: string, email: string, user_metadata: array<string, mixed>}, access_token: string, refresh_token: string, expires_in: int}|null
      */
-    public function rotateRefreshToken(string $rawToken): ?array
+    public function rotateRefreshToken(string $rawToken, array $context = []): ?array
     {
         $trimmed = trim($rawToken);
         if (strlen($trimmed) < 10 || strlen($trimmed) > 8192) {
@@ -308,7 +373,7 @@ final class LocalAuthService
 
         $hash = hash('sha256', $trimmed);
 
-        return DB::transaction(function () use ($hash): ?array {
+        return DB::transaction(function () use ($hash, $context): ?array {
             $tokenRow = DB::table('auth_refresh_tokens')
                 ->where('token_hash', $hash)
                 ->lockForUpdate()
@@ -319,8 +384,12 @@ final class LocalAuthService
             }
 
             if ($tokenRow->revoked_at !== null) {
-                // Refresh token reuse indicates possible theft; revoke active tokens for this user.
-                $this->revokeAllUserSessions((string) $tokenRow->user_id);
+                // A replay revokes the compromised device's session family.
+                if (Schema::hasColumn('auth_refresh_tokens', 'family_id')) {
+                    $this->revokeSessionFamily((string) $tokenRow->user_id, (string) ($tokenRow->family_id ?: $tokenRow->id));
+                } else {
+                    $this->revokeAllUserSessions((string) $tokenRow->user_id);
+                }
 
                 return null;
             }
@@ -342,8 +411,171 @@ final class LocalAuthService
                 'last_used_at' => $now,
             ]);
 
-            return $this->issueSessionForUser($user);
+            $familyId = is_string($tokenRow->family_id ?? null) && $tokenRow->family_id !== ''
+                ? (string) $tokenRow->family_id
+                : (string) $tokenRow->id;
+
+            return $this->issueSessionForUser($user, [
+                'family_id' => $familyId,
+                'client_type' => $context['client_type'] ?? ($tokenRow->client_type ?? 'web'),
+                'device_label' => ($tokenRow->device_label ?? null) ?: ($context['device_label'] ?? 'Web browser'),
+                'auth_method' => $tokenRow->auth_method ?? 'password',
+                'session_started_at' => $tokenRow->session_started_at ?? $tokenRow->created_at ?? $now,
+            ]);
         });
+    }
+
+    /**
+     * @return array<int, array{id: string, client_type: string, device_label: string, auth_method: string, started_at: string|null, last_active_at: string|null, expires_at: string|null, is_current: bool}>
+     */
+    public function activeSessions(string $userId, ?string $currentFamilyId = null): array
+    {
+        if (!Schema::hasTable('auth_refresh_tokens')) {
+            return [];
+        }
+
+        $now = now()->utc();
+        $rows = DB::table('auth_refresh_tokens')
+            ->where('user_id', $userId)
+            ->whereNull('revoked_at')
+            ->where('expires_at', '>', $now)
+            ->orderByDesc('last_used_at')
+            ->orderByDesc('created_at')
+            ->get();
+
+        $seen = [];
+        $sessions = [];
+        foreach ($rows as $row) {
+            $familyId = is_string($row->family_id ?? null) && $row->family_id !== ''
+                ? (string) $row->family_id
+                : (string) $row->id;
+            if (isset($seen[$familyId])) {
+                continue;
+            }
+            $seen[$familyId] = true;
+            $clientType = in_array(($row->client_type ?? 'web'), ['web', 'android'], true)
+                ? (string) ($row->client_type ?? 'web')
+                : 'web';
+            $sessions[] = [
+                'id' => $familyId,
+                'client_type' => $clientType,
+                'device_label' => is_string($row->device_label ?? null) && trim($row->device_label) !== ''
+                    ? trim($row->device_label)
+                    : ($clientType === 'android' ? 'Habuilt Android' : 'Web browser'),
+                'auth_method' => is_string($row->auth_method ?? null) && $row->auth_method !== ''
+                    ? (string) $row->auth_method
+                    : 'password',
+                'started_at' => $this->formatTimestamp($row->session_started_at ?? $row->created_at ?? null),
+                'last_active_at' => $this->formatTimestamp($row->last_used_at ?? $row->created_at ?? null),
+                'expires_at' => $this->formatTimestamp($row->expires_at ?? null),
+                'is_current' => $currentFamilyId !== null && $currentFamilyId !== '' && hash_equals($currentFamilyId, $familyId),
+            ];
+        }
+
+        return $sessions;
+    }
+
+    public function isSessionFamilyActive(string $userId, ?string $familyId): bool
+    {
+        if ($familyId === null || $familyId === '') {
+            return true;
+        }
+        if (!Schema::hasTable('auth_refresh_tokens')) {
+            return false;
+        }
+
+        $now = now()->utc();
+
+        return DB::table('auth_refresh_tokens')
+            ->where('user_id', $userId)
+            ->whereNull('revoked_at')
+            ->where('expires_at', '>', $now)
+            ->where(function ($query) use ($familyId): void {
+                $query->where('id', $familyId);
+                if (Schema::hasColumn('auth_refresh_tokens', 'family_id')) {
+                    $query->orWhere('family_id', $familyId);
+                }
+            })
+            ->exists();
+    }
+
+    public function isSessionRecentlyAuthenticated(string $userId, ?string $familyId, int $windowSeconds = 300): bool
+    {
+        if ($familyId === null || $familyId === '' || !Schema::hasTable('auth_refresh_tokens')) {
+            return false;
+        }
+
+        $now = now()->utc();
+        $row = DB::table('auth_refresh_tokens')
+            ->where('user_id', $userId)
+            ->whereNull('revoked_at')
+            ->where('expires_at', '>', $now)
+            ->where(function ($query) use ($familyId): void {
+                $query->where('id', $familyId);
+                if (Schema::hasColumn('auth_refresh_tokens', 'family_id')) {
+                    $query->orWhere('family_id', $familyId);
+                }
+            })
+            ->orderByDesc('created_at')
+            ->first();
+
+        if ($row === null) {
+            return false;
+        }
+        $startedRaw = $row->session_started_at ?? $row->created_at ?? null;
+        if (!is_string($startedRaw) || $startedRaw === '') {
+            return false;
+        }
+
+        return CarbonImmutable::parse($startedRaw, 'UTC')->greaterThanOrEqualTo($now->subSeconds($windowSeconds));
+    }
+
+    public function revokeSessionFamily(string $userId, string $familyId): int
+    {
+        if (!Schema::hasTable('auth_refresh_tokens')) {
+            return 0;
+        }
+
+        return DB::table('auth_refresh_tokens')
+            ->where('user_id', $userId)
+            ->whereNull('revoked_at')
+            ->where(function ($query) use ($familyId): void {
+                $query->where('id', $familyId);
+                if (Schema::hasColumn('auth_refresh_tokens', 'family_id')) {
+                    $query->orWhere('family_id', $familyId);
+                }
+            })
+            ->update(['revoked_at' => now()->utc()]);
+    }
+
+    public function revokeOtherSessions(string $userId, string $currentFamilyId): int
+    {
+        if (!Schema::hasTable('auth_refresh_tokens')) {
+            return 0;
+        }
+
+        return DB::table('auth_refresh_tokens')
+            ->where('user_id', $userId)
+            ->whereNull('revoked_at')
+            ->where(function ($query) use ($currentFamilyId): void {
+                if (Schema::hasColumn('auth_refresh_tokens', 'family_id')) {
+                    $query->where(function ($sub) use ($currentFamilyId): void {
+                        $sub->whereNull('family_id')->where('id', '!=', $currentFamilyId);
+                    })->orWhere('family_id', '!=', $currentFamilyId);
+                } else {
+                    $query->where('id', '!=', $currentFamilyId);
+                }
+            })
+            ->update(['revoked_at' => now()->utc()]);
+    }
+
+    private function formatTimestamp(mixed $value): ?string
+    {
+        if (!is_string($value) || $value === '') {
+            return null;
+        }
+
+        return CarbonImmutable::parse($value, 'UTC')->toIso8601String();
     }
 
     public function revokeRefreshToken(string $rawToken): void
@@ -478,6 +710,9 @@ final class LocalAuthService
         }
         if (Schema::hasTable('auth_action_tokens')) {
             DB::table('auth_action_tokens')->where('user_id', $userId)->delete();
+        }
+        if (Schema::hasTable('user_passkeys')) {
+            DB::table('user_passkeys')->where('user_id', $userId)->delete();
         }
         if (!Schema::hasTable('users')) {
             return false;

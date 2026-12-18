@@ -161,6 +161,36 @@ async function loadReminderList() {
   }
 }
 
+async function readReminderOwner() {
+  const db = await openReminderDb();
+  return await new Promise((resolve, reject) => {
+    const request = db.transaction(REMINDER_STORE, 'readonly').objectStore(REMINDER_STORE).get('owner');
+    request.onsuccess = () => { db.close(); resolve(request.result || ''); };
+    request.onerror = () => { db.close(); reject(request.error); };
+  });
+}
+
+async function setReminderOwner(ownerId) {
+  const previous = await readReminderOwner();
+  if (previous === ownerId) return;
+  const db = await openReminderDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(REMINDER_STORE, 'readwrite');
+    tx.objectStore(REMINDER_STORE).put(ownerId, 'owner');
+    tx.objectStore(REMINDER_STORE).put([], 'next');
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+  for (const timer of scheduledAlarms.values()) clearTimeout(timer);
+  scheduledAlarms.clear();
+  for (const notification of await self.registration.getNotifications()) notification.close();
+}
+
+function hasReminderScope(item) {
+  return Boolean(item?.ownerId && /^\d{4}-\d{2}-\d{2}$/.test(item.completedOn || ''));
+}
+
 function reminderTitle(item) {
   if (item?.title) return item.title;
   const name = item?.habitName || 'Habit';
@@ -179,6 +209,7 @@ function buildHabitNotificationActions(item) {
 }
 
 async function showHabitReminder(item) {
+  if (!item.ownerId || item.ownerId !== await readReminderOwner()) return;
   const title = reminderTitle(item);
   const tag = item.tag || `habuilt-habit-${item.habitId}-${item.day || ''}`;
   const existing = await self.registration.getNotifications({ tag }).catch(() => []);
@@ -193,6 +224,7 @@ async function showHabitReminder(item) {
     renotify: Boolean(item?.isSnooze || item?.isTest),
     data: {
       habitId: item.habitId,
+      ownerId: item.ownerId,
       habitName: item.habitName || title,
       day: item.day,
       completedOn: item.completedOn || '',
@@ -256,6 +288,7 @@ function armTimeout(item, delay) {
 }
 
 async function handToTimestampTrigger(item) {
+  if (!hasReminderScope(item) || item.ownerId !== await readReminderOwner()) return;
   await self.registration.showNotification(reminderTitle(item), {
     body: item?.body || 'Starts now.',
     tag: `habuilt-habit-${item.habitId}-${item.day || ''}`,
@@ -266,6 +299,8 @@ async function handToTimestampTrigger(item) {
     data: {
       habitId: item.habitId,
       habitName: item.habitName,
+      ownerId: item.ownerId,
+      completedOn: item.completedOn,
       day: item.day,
       triggerTimestamp: item.triggerTimestamp,
       url: item.url || '/?tab=today',
@@ -275,11 +310,12 @@ async function handToTimestampTrigger(item) {
 
 async function armStoredReminders() {
   const list = await loadReminderList();
+  const ownerId = await readReminderOwner();
   const now = Date.now();
   const sorted = [...list].sort((a, b) => (a.triggerTimestamp || 0) - (b.triggerTimestamp || 0));
   const pending = [];
   for (const item of sorted) {
-    if (!item || !item.habitId || !item.triggerTimestamp) continue;
+    if (!hasReminderScope(item) || item.ownerId !== ownerId || !item.habitId || !item.triggerTimestamp) continue;
     if (item.fired) {
       pending.push(item);
       continue;
@@ -376,10 +412,21 @@ self.addEventListener('message', (event) => {
     event.source?.postMessage({ type: 'PONG', timestamp: Date.now() });
   }
 
+  if (data.type === 'SET_REMINDER_OWNER' && typeof data.ownerId === 'string') {
+    event.waitUntil(setReminderOwner(data.ownerId).then(() => event.ports[0]?.postMessage({ success: true })));
+    return;
+  }
+  if (data.type === 'CLEAR_REMINDER_OWNER') {
+    event.waitUntil((async () => {
+      if (await readReminderOwner() === data.ownerId) await setReminderOwner('');
+    })());
+    return;
+  }
+
   // Show interactive Due Now notification
   if (data.type === 'SHOW_DUE_NOW_NOTIFICATION') {
     const p = data.payload;
-    if (!p || !p.habitId) return;
+    if (!p || !p.habitId || !hasReminderScope(p)) return;
 
     if (activeExpiryTimer) clearTimeout(activeExpiryTimer);
 
@@ -394,6 +441,8 @@ self.addEventListener('message', (event) => {
       requireInteraction: true,
       data: {
         habitId: p.habitId,
+        ownerId: p.ownerId,
+        completedOn: p.completedOn,
         habitName: p.habitName,
         points: p.points,
         day: p.day,
@@ -409,6 +458,7 @@ self.addEventListener('message', (event) => {
     // Check if notification for this habit is already shown; if so, do not re-show
     event.waitUntil(
       (async () => {
+        if (p.ownerId !== await readReminderOwner()) return;
         const existing = await self.registration.getNotifications({ tag: habitTag });
         if (existing.length > 0) {
           return;
@@ -436,13 +486,17 @@ self.addEventListener('message', (event) => {
   if (data.type === 'SCHEDULE_HABIT_ALERTS') {
     const list = Array.isArray(data.payload) ? data.payload : [];
     event.waitUntil((async () => {
+      const ownerId = await readReminderOwner();
+      if (data.ownerId !== ownerId) return;
       for (const timer of scheduledAlarms.values()) clearTimeout(timer);
       scheduledAlarms.clear();
       try { await closeScheduledHabitNotifications(); } catch { /* a new schedule replaces the stored list */ }
       const normalized = list
-        .filter((item) => item && item.habitId && item.triggerTimestamp)
+        .filter((item) => hasReminderScope(item) && item.ownerId === ownerId && item.habitId && item.triggerTimestamp)
         .map((item) => ({
           habitId: item.habitId,
+          ownerId: item.ownerId,
+          completedOn: item.completedOn,
           habitName: item.habitName || 'Habit',
           title: item.title || '',
           body: item.body || 'Starts now.',
@@ -472,9 +526,12 @@ self.addEventListener('message', (event) => {
   if (data.type === 'SNOOZE_HABIT_ALERT' && data.payload?.habitId) {
     const item = data.payload;
     event.waitUntil((async () => {
+      if (!hasReminderScope(item) || item.ownerId !== await readReminderOwner()) return;
       const list = await loadReminderList();
       list.push({
         habitId: item.habitId,
+        ownerId: item.ownerId,
+        completedOn: item.completedOn,
         habitName: item.habitName || 'Habit',
         title: item.title || item.habitName || 'Habit',
         body: item.body || 'Snoozed reminder.',
@@ -509,6 +566,8 @@ async function scheduleLocalSnoozeFallback(data) {
   const list = await loadReminderList();
   list.push({
     habitId,
+    ownerId: data.ownerId,
+    completedOn: data.completedOn,
     habitName: data.habitName || 'Habit',
     title: data.habitName || 'Habit',
     body: 'Snoozed reminder.',
@@ -535,6 +594,7 @@ self.addEventListener('push', (event) => {
     if (!payload || typeof payload !== 'object') return;
     await showHabitReminder({
       habitId: payload.habitId || 'push',
+      ownerId: payload.ownerId,
       habitName: payload.habitName || payload.title || 'Habit',
       title: payload.title || 'Habuilt reminder',
       body: payload.body || 'Starts now.',
@@ -552,6 +612,8 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('pushsubscriptionchange', (event) => {
   event.waitUntil((async () => {
+    const ownerId = await readReminderOwner();
+    if (!ownerId) return;
     let subscription = null;
     try {
       const key = event.oldSubscription?.options?.applicationServerKey;
@@ -568,6 +630,7 @@ self.addEventListener('pushsubscriptionchange', (event) => {
     for (const client of allClients) {
       client.postMessage({
         type: 'PUSH_SUBSCRIPTION_CHANGED',
+        ownerId,
         subscription: subscription ? subscription.toJSON() : null,
       });
     }
@@ -580,7 +643,9 @@ self.addEventListener('notificationclick', (event) => {
   const data = notif.data || {};
 
   if (data.habitId && data.triggerTimestamp) {
-    event.waitUntil(markReminderFired(data.habitId, data.triggerTimestamp));
+    event.waitUntil((async () => {
+      if (data.ownerId && data.ownerId === await readReminderOwner()) await markReminderFired(data.habitId, data.triggerTimestamp);
+    })());
   }
 
   notif.close();
@@ -590,8 +655,13 @@ self.addEventListener('notificationclick', (event) => {
   // 1. Snooze 10 minutes
   if (action === 'snooze') {
     event.waitUntil((async () => {
-      const syncedRemote = await postSignedPushAction(data.snoozeToken);
-      if (!syncedRemote) {
+      if (!hasReminderScope(data) || data.ownerId !== await readReminderOwner()) return;
+      const syncedRemote = data.snoozeToken ? await postSignedPushAction(data.snoozeToken) : false;
+      if (data.snoozeToken && !syncedRemote) {
+        await self.registration.showNotification('Could not snooze reminder', { body: 'Open Habuilt to try again.', tag: 'habuilt-snooze-toast', data: { url: '/?tab=today' } });
+        return;
+      }
+      if (!data.snoozeToken) {
         await scheduleLocalSnoozeFallback(data);
       }
       const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -622,75 +692,40 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
-  // 2. 1-Tap Mark Done (Server action token when tabs closed, offline cache fallback)
+  // Signed push actions always use the original account's server capability.
   if (action === 'mark-done') {
-    event.waitUntil(
-      (async () => {
-        const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-        let savedRemotely = false;
-        if (allClients.length === 0 && data.markToken) {
-          savedRemotely = await postSignedPushAction(data.markToken);
+    event.waitUntil((async () => {
+      if (!hasReminderScope(data) || data.ownerId !== await readReminderOwner()) return;
+      const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      if (data.markToken) {
+        const saved = await postSignedPushAction(data.markToken);
+        if (saved) {
+          for (const client of allClients) client.postMessage({ type: 'PUSH_CHECKIN_SAVED', ownerId: data.ownerId, completedOn: data.completedOn });
         }
-
-        // Broadcast completion to all active client tabs
-        try {
-          const channel = new BroadcastChannel('habuilt-channel');
-          channel.postMessage({
-            type: 'HABIT_COMPLETED_VIA_NOTIFICATION',
-            habitId: data.habitId,
-            habitName: data.habitName,
-            points: data.points,
-            day: data.day,
-          });
-          channel.close();
-        } catch { /* channel fallback */ }
-
-        for (const client of allClients) {
-          client.postMessage({
-            type: 'HABIT_COMPLETED_VIA_NOTIFICATION',
-            habitId: data.habitId,
-            habitName: data.habitName,
-            points: data.points,
-            day: data.day,
-          });
-        }
-
-        if (!savedRemotely) {
-          try {
-            const cache = await caches.open('habuilt-action-queue');
-            const existing = await cache.match('/queued-completions');
-            let list = [];
-            if (existing) {
-              try { list = await existing.json(); } catch { list = []; }
-            }
-            list.push({
-              habitId: data.habitId,
-              day: data.day,
-              timestamp: Date.now(),
-            });
-            await cache.put('/queued-completions', new Response(JSON.stringify(list), {
-              headers: { 'Content-Type': 'application/json' },
-            }));
-          } catch { /* cache fallback */ }
-        }
-
-        await self.registration.showNotification('Habit marked done', {
-          body: `${data.habitName || 'Habit'} is marked done.`,
-          icon: '/icons/icon-192x192.png',
-          badge: '/icons/badge-monochrome-96.png',
-          tag: 'habuilt-completion-toast',
-          renotify: false,
-          data: { url: '/?tab=today' },
+        await self.registration.showNotification(saved ? 'Habit kept' : 'Could not save check-in', {
+          body: saved ? 'Your account is up to date.' : 'Open Habuilt to check in.',
+          tag: 'habuilt-completion-toast', data: { url: '/?tab=today' },
         });
-
-        setTimeout(async () => {
-          try {
-            const successNotifs = await self.registration.getNotifications({ tag: 'habuilt-completion-toast' });
-            for (const s of successNotifs) s.close();
-          } catch { /* ignore */ }
-        }, 3500);
-      })()
-    );
+        return;
+      }
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      if (data.completedOn > today) return;
+      try {
+        const cache = await caches.open('habuilt-action-queue');
+        const existing = await cache.match('/queued-completions');
+        const stored = existing ? await existing.json() : [];
+        const list = Array.isArray(stored) ? stored : [];
+        if (!list.some(item => item.ownerId === data.ownerId && item.habitId === data.habitId && item.completedOn === data.completedOn)) {
+          list.push({ ownerId: data.ownerId, habitId: data.habitId, completedOn: data.completedOn });
+        }
+        await cache.put('/queued-completions', new Response(JSON.stringify(list), { headers: { 'Content-Type': 'application/json' } }));
+        for (const client of allClients) client.postMessage({ type: 'HABIT_CHECKIN_QUEUED', ownerId: data.ownerId });
+        await self.registration.showNotification('Check-in queued', { body: 'Habuilt will sync it when you open your account.', tag: 'habuilt-completion-toast', data: { url: '/?tab=today' } });
+      } catch {
+        await self.registration.showNotification('Could not save check-in', { body: 'Open Habuilt to try again.', tag: 'habuilt-completion-toast', data: { url: '/?tab=today' } });
+      }
+    })());
     return;
   }
 

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, useId, watch } from 'vue';
 import { Bell, Check, Copy, Download, Monitor, QrCode, Share2, Smartphone, X } from 'lucide-vue-next';
-import { APK_DOWNLOAD_URL, APP_CONFIG } from '@/config/appConfig';
+import { APK_DOWNLOAD_URL } from '@/config/appConfig';
 import { useDialogFocus } from '@/Composables/useDialogFocus';
 
 const props = defineProps({
@@ -12,6 +12,7 @@ const props = defineProps({
   notificationsEnabled: { type: Boolean, default: false },
   permissionState: { type: String, default: 'prompt' },
   canInstallPwa: { type: Boolean, default: false },
+  backgroundPushEnabled: Boolean,
 });
 const emit = defineEmits(['close', 'toast', 'trigger-install-pwa', 'toggle-notifications', 'test-notification']);
 
@@ -165,7 +166,7 @@ const copyLink = async () => {
             @click="emit('trigger-install-pwa')"
           >
             <Download class="icon-sm" aria-hidden="true" />
-            <span>1-Click Install to Desktop</span>
+            <span>Install Habuilt</span>
           </button>
           <p v-else class="windows-box-desc">In Chrome or Edge, choose Install in the address bar or browser menu.</p>
         </div>
@@ -176,12 +177,11 @@ const copyLink = async () => {
               <div class="apk-heading-row">
                 <h4 class="apk-action-title">Android app (APK)</h4>
                 <div class="apk-heading-pills">
-                  <span class="app-hub-pill mono-num">v{{ APP_CONFIG.version }}</span>
                   <span class="app-hub-pill">Signed APK</span>
                 </div>
               </div>
               <p class="apk-action-desc">
-                Choose the APK for offline check-ins, reminders, and the Due Now home-screen widget, or install from Chrome for lightweight web notifications.
+                The Android app includes home-screen widgets and device reminders. You can also install Habuilt as a web app from Chrome.
               </p>
               <div v-if="apkDownloadUrl || canInstallPwa" class="apk-actions-row">
                 <a
@@ -241,6 +241,7 @@ const copyLink = async () => {
             <li>Tap Share, then Add to Home Screen.</li>
             <li>Tap Add and open Habuilt from your Home Screen.</li>
           </ol>
+          <p class="windows-box-desc">For reminders, open the installed app and enable them in Settings.</p>
         </div>
 
         <section class="windows-notif-panel" aria-label="Reminders">
@@ -255,7 +256,7 @@ const copyLink = async () => {
           </div>
           <p class="windows-notif-desc" role="status">{{ reminderStatus }}</p>
           <p v-if="notificationsSupported !== false" class="windows-notif-desc">
-            Background delivery depends on your browser and device settings. Keep Habuilt open for the most reliable browser reminders.
+            {{ backgroundPushEnabled ? 'Background Web Push is enabled on this browser.' : 'Supported browsers can enable optional background Web Push in Account Settings. Local browser reminders work best while Habuilt is open.' }}
           </p>
           <div v-if="canChangeReminders" ref="reminderActions" class="install-reminders__actions">
             <button type="button" class="btn btn--secondary btn--sm app-hub-btn" @click="emit('toggle-notifications')">

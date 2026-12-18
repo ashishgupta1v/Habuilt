@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { habitDueOnDate } from '@/lib/todaySummary';
 import { callLocalApi } from '@/lib/apiClient';
 import { isRetryableAccountId } from '@/lib/syncQueuePolicy';
+import { scheduleDateKey } from '@/lib/habitSchedule';
 import {
   normalizeReminderPreferences,
   effectiveHabitOffsetMinutes,
@@ -14,6 +15,31 @@ import {
 } from '@/lib/reminderPreferences';
 import { LocalNotifications } from '@capacitor/local-notifications';
 
+export async function clearReminderSession(ownerId, removeServer = true) {
+  if (!ownerId || typeof navigator === 'undefined') return;
+  try {
+    if (Capacitor.isNativePlatform()) {
+      const pending = await LocalNotifications.getPending();
+      await LocalNotifications.cancel({ notifications: pending.notifications.map(({ id }) => ({ id })) });
+      await LocalNotifications.removeAllDeliveredNotifications();
+      return;
+    }
+    const registration = await navigator.serviceWorker?.getRegistration();
+    if (!registration) return;
+    registration.active?.postMessage({ type: 'CLEAR_REMINDER_OWNER', ownerId });
+    const subscription = await registration.pushManager?.getSubscription();
+    if (subscription) {
+      const requests = [subscription.unsubscribe()];
+      if (removeServer && isRetryableAccountId(ownerId)) {
+        const signal = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(2000) : undefined;
+        requests.push(callLocalApi('/api/push/subscriptions', 'DELETE', { endpoint: subscription.endpoint }, { returnError: true, expectedUserId: ownerId, signal }));
+      }
+      await Promise.allSettled(requests);
+    }
+    for (const notification of await registration.getNotifications()) notification.close();
+  } catch { /* Account sign-out still clears the session if notifications are unavailable. */ }
+}
+
 export function useDueNowNotifications({
   upNextHabitInfo,
   habits,
@@ -21,6 +47,7 @@ export function useDueNowNotifications({
   isCurrentMonth,
   hasCompletedDay,
   onCompleteHabit,
+  onRemoteCompletion,
   habitTimeSchedule,
   reminderPreferences,
   userId,
@@ -60,9 +87,9 @@ export function useDueNowNotifications({
     error: '',
   });
   let cachedVapidPublicKey = '';
+  let nativeActionListener = null;
 
   const activeNotifiedHabitSessionKey = ref(null);
-  let channel = null;
   let heartbeatInterval = null;
   let queueDrainInterval = null;
   let handleSwMessage = null;
@@ -146,12 +173,13 @@ export function useDueNowNotifications({
 
   const postPushSubscription = async (subJson) => {
     if (!subJson?.endpoint || !isSignedInAccount()) return null;
+    const owner = currentAccountId();
     return await callLocalApi('/api/push/subscriptions', 'POST', {
       endpoint: subJson.endpoint,
       keys: subJson.keys || {},
       contentEncoding: 'aes128gcm',
       device_label: detectBrowserDeviceLabel(),
-    }, { returnError: true });
+    }, { returnError: true, expectedUserId: owner });
   };
 
   const syncWebPushConfig = async () => {
@@ -164,15 +192,26 @@ export function useDueNowNotifications({
     try {
       const sub = await getActiveWebPushSubscription();
       const endpointQuery = sub?.endpoint ? `?endpoint=${encodeURIComponent(sub.endpoint)}` : '';
-      const cfg = await callLocalApi(`/api/push/config${endpointQuery}`, 'GET', null, { returnError: true });
+      const owner = currentAccountId();
+      const cfg = await callLocalApi(`/api/push/config${endpointQuery}`, 'GET', null, { returnError: true, expectedUserId: owner });
+      if (owner !== currentAccountId()) return null;
       if (!cfg || cfg.error || cfg.offline || cfg.status >= 400) return null;
       webPushState.serverConfigured = Boolean(cfg.enabled);
       cachedVapidPublicKey = String(cfg.vapidPublicKey || '');
       webPushState.subscriptionCount = Number(cfg.subscriptionCount || 0);
-      webPushState.subscribed = Boolean(sub && cfg.currentEndpointRegistered);
+      let subscribed = Boolean(sub && cfg.currentEndpointRegistered);
+      if (sub && cfg.currentEndpointNeedsBinding && cfg.enabled) {
+        const result = await postPushSubscription(sub.toJSON());
+        if (owner !== currentAccountId()) return null;
+        subscribed = result?.success === true;
+        if (subscribed) webPushState.subscriptionCount = Number(result.subscriptionCount || 1);
+      }
+      const changed = webPushState.subscribed !== subscribed;
+      webPushState.subscribed = subscribed;
       if (cfg.preferences && typeof onPreferencesLoaded === 'function') {
         onPreferencesLoaded(cfg.preferences);
       }
+      if (changed) await scheduleDailyHabitAlerts(true);
       return cfg;
     } catch {
       return null;
@@ -194,6 +233,7 @@ export function useDueNowNotifications({
       }
       const registration = await navigator.serviceWorker.ready;
       if (!registration?.pushManager) return false;
+      if (!(await setWorkerOwner(registration.active))) return false;
       let subscription = await registration.pushManager.getSubscription();
       if (!subscription) {
         subscription = await registration.pushManager.subscribe({
@@ -205,6 +245,7 @@ export function useDueNowNotifications({
       if (res?.success) {
         webPushState.subscribed = true;
         webPushState.subscriptionCount = Number(res.subscriptionCount || 1);
+        await scheduleDailyHabitAlerts(true);
         return true;
       }
       webPushState.error = res?.error || 'Could not register Web Push subscription.';
@@ -228,15 +269,21 @@ export function useDueNowNotifications({
       const subscription = await getActiveWebPushSubscription();
       const endpoint = subscription?.endpoint || '';
       if (isSignedInAccount() && endpoint) {
-        const res = await callLocalApi('/api/push/subscriptions', 'DELETE', { endpoint }, { returnError: true });
+        const res = await callLocalApi('/api/push/subscriptions', 'DELETE', { endpoint }, { returnError: true, expectedUserId: currentAccountId() });
         if (res?.success) {
           webPushState.subscriptionCount = Number(res.subscriptionCount || 0);
+          webPushState.subscribed = false;
         }
       }
       if (subscription) {
-        await subscription.unsubscribe().catch(() => false);
+        const removed = await subscription.unsubscribe().catch(() => false);
+        if (!removed && webPushState.subscribed) {
+          webPushState.error = 'Could not pause background reminders. Try again.';
+          return false;
+        }
       }
       webPushState.subscribed = false;
+      await scheduleDailyHabitAlerts(true);
       return true;
     } finally {
       webPushState.busy = false;
@@ -330,9 +377,6 @@ export function useDueNowNotifications({
           notificationsEnabled.value = true;
           localStorage.setItem('habuilt.dueNowNotifications.enabled', 'true');
           markScheduleSaved();
-          if (webPushState.serverConfigured && isWebPushSupported) {
-            await subscribeWebPush();
-          }
           await scheduleDailyHabitAlerts(true);
           syncDueNowNotification();
           return true;
@@ -373,9 +417,6 @@ export function useDueNowNotifications({
       notificationsEnabled.value = true;
       localStorage.setItem('habuilt.dueNowNotifications.enabled', 'true');
       markScheduleSaved();
-      if (!isNative && webPushState.serverConfigured && isWebPushSupported && !webPushState.subscribed) {
-        await subscribeWebPush();
-      }
       await scheduleDailyHabitAlerts(true);
       syncDueNowNotification();
       return true;
@@ -402,7 +443,7 @@ export function useDueNowNotifications({
   const getNotifiedRegistry = (day) => {
     if (typeof localStorage === 'undefined') return {};
     try {
-      const key = `habuilt.notified_habits.${getTodayKey(day)}`;
+      const key = `habuilt.notified_habits.${currentAccountId()}.${getTodayKey(day)}`;
       return JSON.parse(localStorage.getItem(key) || '{}');
     } catch {
       return {};
@@ -419,7 +460,7 @@ export function useDueNowNotifications({
     if (typeof localStorage === 'undefined' || !habitId) return;
     try {
       const dateKey = getTodayKey(day);
-      const storageKey = `habuilt.notified_habits.${dateKey}`;
+      const storageKey = `habuilt.notified_habits.${currentAccountId()}.${dateKey}`;
       const reg = getNotifiedRegistry(day);
       reg[habitId] = Date.now();
       localStorage.setItem(storageKey, JSON.stringify(reg));
@@ -428,7 +469,7 @@ export function useDueNowNotifications({
       const keysToRemove = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('habuilt.notified_habits.') && k !== storageKey) {
+        if (k && k.startsWith(`habuilt.notified_habits.${currentAccountId()}.`) && k !== storageKey) {
           keysToRemove.push(k);
         }
       }
@@ -465,6 +506,20 @@ export function useDueNowNotifications({
       }
     } catch { /* SW unavailable or blocked */ }
     return null;
+  };
+
+  const setWorkerOwner = async (target, ownerId = currentAccountId()) => {
+    if (!target || !ownerId || document.hidden) return false;
+    return await new Promise(resolve => {
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => { channel.port1.close(); resolve(false); }, 700);
+      channel.port1.onmessage = event => {
+        clearTimeout(timer);
+        channel.port1.close();
+        resolve(event.data?.success === true);
+      };
+      target.postMessage({ type: 'SET_REMINDER_OWNER', ownerId }, [channel.port2]);
+    });
   };
 
   // Schedule upcoming habit alerts for the entire day (Runs once per day/schedule load)
@@ -512,6 +567,8 @@ export function useDueNowNotifications({
           const copy = getNotificationCopy(h, sched, { leadMinutes: scheduled.leadMinutes });
           const alert = {
             habitId: h.id,
+            ownerId: currentAccountId(),
+            completedOn: scheduleDateKey(when),
             habitName: copy.visibleName,
             title: copy.title,
             body: copy.body,
@@ -547,7 +604,7 @@ export function useDueNowNotifications({
                 body: alert.body,
                 channelId: 'habuilt_reminders',
                 actionTypeId: 'HABUILT_HABIT_ACTION',
-                extra: { habitId: alert.habitId, day: alert.day },
+                extra: { habitId: alert.habitId, day: alert.day, ownerId: alert.ownerId, completedOn: alert.completedOn },
                 schedule: { at: alert.at, allowWhileIdle: true },
                 foreground: true,
                 isExactNotification: useExact,
@@ -566,12 +623,13 @@ export function useDueNowNotifications({
         return;
       }
 
-      if (webAlerts.length > 0) {
+      if (isWebSupported) {
         try {
           const sw = await getActiveServiceWorker();
-          if (!notificationsEnabled.value || !sw) return;
+          if (!notificationsEnabled.value || !sw || !(await setWorkerOwner(sw.target))) return;
           sw.target?.postMessage({
             type: 'SCHEDULE_HABIT_ALERTS',
+            ownerId: currentAccountId(),
             payload: webAlerts,
           });
           if (sw.registration?.periodicSync) {
@@ -622,7 +680,7 @@ export function useDueNowNotifications({
 
     const prefs = currentReminderPrefs();
     const offsetMins = effectiveHabitOffsetMinutes(habit, prefs);
-    if (offsetMins === null) {
+    if (offsetMins === null || isTimestampInQuietHours(Date.now(), prefs)) {
       return;
     }
 
@@ -632,7 +690,7 @@ export function useDueNowNotifications({
     if (startAt && isTimestampInQuietHours(startAt.triggerTimestamp, prefs)) {
       return;
     }
-    const copy = getNotificationCopy(habit, sched, { leadMinutes: startAt?.leadMinutes ?? offsetMins });
+    const copy = getNotificationCopy(habit, sched, { leadMinutes: 0 });
 
     // 1. Native Android Local Notification at the saved start (or immediate if already inside window).
     if (isNative && startAt) {
@@ -650,6 +708,8 @@ export function useDueNowNotifications({
               extra: {
                 habitId: habit.id,
                 day: day,
+                ownerId: currentAccountId(),
+                completedOn: scheduleDateKey(new Date()),
               },
               schedule: { at: triggerAt, allowWhileIdle: true },
               foreground: true,
@@ -669,11 +729,13 @@ export function useDueNowNotifications({
     else if (isWebSupported && !webPushState.subscribed) {
       try {
         const sw = await getActiveServiceWorker();
-        if (sw?.target) {
+        if (sw?.target && await setWorkerOwner(sw.target)) {
           sw.target.postMessage({
             type: 'SHOW_DUE_NOW_NOTIFICATION',
             payload: {
               habitId: habit.id,
+              ownerId: currentAccountId(),
+              completedOn: scheduleDateKey(new Date()),
               habitName: copy.visibleName,
               title: copy.title,
               time: copy.time,
@@ -722,7 +784,7 @@ export function useDueNowNotifications({
         const registration = await navigator.serviceWorker.ready;
         if (notificationsEnabled.value) return;
         const target = navigator.serviceWorker.controller || registration.active;
-        target?.postMessage({ type: 'SCHEDULE_HABIT_ALERTS', payload: [] });
+        target?.postMessage({ type: 'SCHEDULE_HABIT_ALERTS', ownerId: currentAccountId(), payload: [] });
       }
     } catch (e) {
       console.warn('Unable to pause scheduled habit reminders:', e);
@@ -730,23 +792,35 @@ export function useDueNowNotifications({
   };
 
   // Drain queued background completions
+  let drainingCompletions = false;
   const drainQueuedCompletions = async () => {
     if (typeof caches === 'undefined') return;
+    if (drainingCompletions || !isCurrentMonth?.value) return;
+    drainingCompletions = true;
     try {
       const cache = await caches.open('habuilt-action-queue');
       const response = await cache.match('/queued-completions');
       if (response) {
         const queue = await response.json();
         if (Array.isArray(queue) && queue.length > 0) {
+          const owner = currentAccountId();
+          const today = scheduleDateKey(new Date());
+          const remaining = [];
           for (const item of queue) {
-            if (item.habitId && item.day && onCompleteHabit) {
-              onCompleteHabit(item.habitId, Number(item.day));
+            if (!item?.ownerId || !/^\d{4}-\d{2}-\d{2}$/.test(item.completedOn || '')) continue;
+            if (item.ownerId !== owner || item.completedOn.slice(0, 7) !== today.slice(0, 7) || item.completedOn > today
+                || !habits?.value?.some(h => String(h.id) === String(item.habitId))) {
+              remaining.push(item);
+              continue;
             }
+            await onCompleteHabit?.(item.habitId, Number(item.completedOn.slice(-2)));
           }
-          await cache.delete('/queued-completions');
+          if (remaining.length) await cache.put('/queued-completions', new Response(JSON.stringify(remaining)));
+          else await cache.delete('/queued-completions');
         }
       }
-    } catch { /* ignore */ }
+    } catch { /* Keep the queue for the next attempt. */ }
+    finally { drainingCompletions = false; }
   };
 
   const handleVisibilityOrFocus = async () => {
@@ -768,10 +842,11 @@ export function useDueNowNotifications({
     // Native Action Listener (Android Tray [Mark Done])
     if (isNative) {
       try {
-        LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
-          const habitId = action.notification.extra?.habitId;
-          const day = action.notification.extra?.day || new Date().getDate();
-          if (action.actionId === 'MARK_DONE' && habitId && onCompleteHabit) {
+        nativeActionListener = await LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
+          const { habitId, ownerId, completedOn } = action.notification.extra || {};
+          const day = Number(completedOn?.slice(-2));
+          if (action.actionId === 'MARK_DONE' && habitId && onCompleteHabit && ownerId === currentAccountId()
+              && completedOn === scheduleDateKey(new Date()) && isCurrentMonth?.value) {
             markHabitNotifiedToday(habitId, Number(day));
             onCompleteHabit(habitId, Number(day));
             dismissDueNowNotification(habitId);
@@ -783,31 +858,13 @@ export function useDueNowNotifications({
     }
 
     // Web BroadcastChannel & ServiceWorker message listener
-    if ('BroadcastChannel' in window) {
-      try {
-        channel = new BroadcastChannel('habuilt-channel');
-        channel.onmessage = (event) => {
-          if (event.data?.type === 'HABIT_COMPLETED_VIA_NOTIFICATION') {
-            const { habitId, day } = event.data;
-            if (habitId && day && onCompleteHabit) {
-              markHabitNotifiedToday(habitId, Number(day));
-              onCompleteHabit(habitId, Number(day));
-              dismissDueNowNotification(habitId);
-            }
-          }
-        };
-      } catch { /* channel fallback */ }
-    }
-
     handleSwMessage = async (event) => {
-      if (event.data?.type === 'HABIT_COMPLETED_VIA_NOTIFICATION') {
-        const { habitId, day } = event.data;
-        if (habitId && day && onCompleteHabit) {
-          markHabitNotifiedToday(habitId, Number(day));
-          onCompleteHabit(habitId, Number(day));
-          dismissDueNowNotification(habitId);
-        }
-      } else if (event.data?.type === 'PUSH_SUBSCRIPTION_CHANGED' && event.data?.subscription) {
+      if (event.data?.ownerId !== currentAccountId()) return;
+      if (event.data.type === 'HABIT_CHECKIN_QUEUED') {
+        await drainQueuedCompletions();
+      } else if (event.data.type === 'PUSH_CHECKIN_SAVED') {
+        await onRemoteCompletion?.();
+      } else if (event.data.type === 'PUSH_SUBSCRIPTION_CHANGED' && event.data.subscription) {
         await postPushSubscription(event.data.subscription);
         await syncWebPushConfig();
       }
@@ -815,6 +872,8 @@ export function useDueNowNotifications({
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', handleSwMessage);
+      const worker = await getActiveServiceWorker();
+      if (worker?.target) await setWorkerOwner(worker.target);
     }
 
     window.addEventListener('focus', handleVisibilityOrFocus);
@@ -829,7 +888,7 @@ export function useDueNowNotifications({
   });
 
   onUnmounted(() => {
-    if (channel) channel.close();
+    nativeActionListener?.remove();
     if (heartbeatInterval) clearInterval(heartbeatInterval);
     if (queueDrainInterval) clearInterval(queueDrainInterval);
     if (typeof window !== 'undefined') {
@@ -886,11 +945,12 @@ export function useDueNowNotifications({
       if (webPushState.subscribed && webPushState.serverConfigured && isSignedInAccount()) {
         try {
           const sub = await getActiveWebPushSubscription();
+          if (!sub?.endpoint) return false;
           const res = await callLocalApi('/api/push/test', 'POST', {
-            endpoint: sub?.endpoint || '',
-          }, { returnError: true });
-          if (res?.success) return true;
-        } catch { /* fall through cleanly */ }
+            endpoint: sub.endpoint,
+          }, { returnError: true, expectedUserId: currentAccountId() });
+          return Boolean(res?.success);
+        } catch { return false; }
       }
       const options = {
         body,
@@ -932,7 +992,7 @@ export function useDueNowNotifications({
             body: 'Snoozed reminder.',
             channelId: 'habuilt_reminders',
             actionTypeId: 'HABUILT_HABIT_ACTION',
-            extra: { habitId, day: Number(currentDay?.value || new Date().getDate()) },
+            extra: { habitId, day: Number(currentDay?.value || new Date().getDate()), ownerId: currentAccountId(), completedOn: scheduleDateKey(new Date()) },
             schedule: { at: new Date(Date.now() + minutes * 60000), allowWhileIdle: true },
             foreground: true,
             isExactNotification: exactAlarmState.value === 'granted',
@@ -956,11 +1016,13 @@ export function useDueNowNotifications({
     if (isWebSupported) {
       try {
         const sw = await getActiveServiceWorker();
-        if (sw?.target) {
+        if (sw?.target && await setWorkerOwner(sw.target)) {
           sw.target.postMessage({
             type: 'SNOOZE_HABIT_ALERT',
             payload: {
               habitId,
+              ownerId: currentAccountId(),
+              completedOn: scheduleDateKey(new Date()),
               habitName: visibleName,
               title: visibleName,
               body: 'Snoozed reminder.',

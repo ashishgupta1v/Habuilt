@@ -33,6 +33,8 @@ test('per-habit reminder overrides resolve default, explicit offset, and mute cl
   assert.equal(normalizeHabitReminderMode({ reminderMuted: true }), 'mute');
   assert.equal(normalizeHabitReminderMode({ reminderOffsetMinutes: 15 }), '15');
   assert.equal(normalizeHabitReminderMode({}), 'default');
+  assert.equal(normalizeHabitReminderMode({ reminderOffsetMinutes: null }), 'default');
+  assert.equal(normalizeHabitReminderMode({ reminderOffsetMinutes: '' }), 'default');
 
   const updated = applyHabitReminderMode({ id: 'a' }, '5');
   assert.equal(updated.reminderMuted, false);

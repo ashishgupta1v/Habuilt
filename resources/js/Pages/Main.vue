@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, computed, defineAsyncComponent } from 'vue
 import { callLocalApi } from '@/lib/apiClient';
 import { describeOAuthExchangeError, exchangeOAuthCode, updateAccountProfile } from '@/lib/authFlow';
 import { clearNativeWidgetSession, refreshNativeWidgetToken } from '@/Composables/useNativeWidget';
+import { clearReminderSession } from '@/Composables/useDueNowNotifications';
 import { parseHabuiltDeepLink, applyHabuiltTabLink } from '@/lib/habuiltDeepLink';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
 import { settingsColumns, unmarkedEmptyList } from '@/lib/savedHabitList';
@@ -81,11 +82,14 @@ window.addEventListener('appinstalled', () => {
 
 const handleInstall = async () => {
   if (isIOS.value) { showIOSInstructions.value = true; return; }
-  if (!deferredPrompt.value) return;
-  deferredPrompt.value.prompt();
-  const { outcome } = await deferredPrompt.value.userChoice;
-  if (outcome === 'accepted') showInstallBtn.value = false;
+  const prompt = deferredPrompt.value;
+  if (!prompt) return;
   deferredPrompt.value = null;
+  showInstallBtn.value = false;
+  try {
+    await prompt.prompt();
+    await prompt.userChoice;
+  } catch { /* The browser menu remains available after the one-time prompt. */ }
 };
 
 const todayDate = ref(new Date());
@@ -323,6 +327,7 @@ const handleLoginSuccess = async (user) => {
 
 const handleSignOut = async () => {
   const wasGuest = isGuestMode() || activeUser.value?.id === 'guest';
+  await clearReminderSession(activeUser.value?.id || (wasGuest ? 'guest' : ''));
   localStorage.removeItem('habuilt_guest_mode');
   localStorage.removeItem('habuilt_cached_user');
   isGuestActive.value = false;
@@ -462,8 +467,13 @@ onMounted(async () => {
         applyHabuiltTabLink(link.tab, activeUser.value ? APP_HISTORY_KEY : null);
         return;
       }
-      const { code, error: errorDesc } = link;
+      const { code, error: errorDesc, passkey } = link;
       try { await Browser.close(); } catch { /* ignore */ }
+
+      if (passkey === 'registered') {
+        window.dispatchEvent(new CustomEvent('habuilt-passkey-registered'));
+        return;
+      }
 
       if (code) {
         try {

@@ -4,12 +4,14 @@ import { bindLandingMotion } from '@/lib/calmMotion';
 import {
   authFormError,
   FORGOT_PASSWORD_HASH,
+  loginWithPasskey,
   loginWithPassword,
   registerWithPassword,
   requestPasswordReset,
   resendVerificationEmail,
   startGoogleSignIn,
 } from '@/lib/authFlow';
+import { formatWebAuthnError, isWebAuthnSupported } from '@/lib/webauthn';
 import { NATIVE_API_ORIGIN } from '@/lib/browserSession';
 import { APK_DOWNLOAD_URL } from '@/config/appConfig';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
@@ -26,6 +28,7 @@ import {
   EyeOff,
   Gift,
   Heart,
+  KeyRound,
   Lock,
   ShieldCheck,
   Smartphone,
@@ -66,6 +69,8 @@ const canInstallPwa = ref(false);
 const apkDownloadUrl = APK_DOWNLOAD_URL;
 const isNativeApp = typeof window !== 'undefined' && Capacitor.isNativePlatform();
 const isAndroidBrowser = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+const isIosBrowser = typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/i.test(navigator.userAgent)
+  || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
 const installToastMessage = ref('');
 let installToastTimer = null;
 
@@ -88,18 +93,22 @@ const onBeforeInstallPrompt = (e) => {
   deferredInstallPrompt.value = e;
   canInstallPwa.value = true;
 };
+const onAppInstalled = () => {
+  canInstallPwa.value = false;
+  deferredInstallPrompt.value = null;
+};
 
 const handleTriggerInstallPwa = async () => {
-  if (deferredInstallPrompt.value) {
+  const prompt = deferredInstallPrompt.value;
+  if (prompt) {
+    deferredInstallPrompt.value = null;
+    canInstallPwa.value = false;
     try {
-      deferredInstallPrompt.value.prompt();
-      const { outcome } = await deferredInstallPrompt.value.userChoice;
-      if (outcome === 'accepted') {
-        canInstallPwa.value = false;
-        deferredInstallPrompt.value = null;
-      }
+      await prompt.prompt();
+      const { outcome } = await prompt.userChoice;
+      if (outcome === 'accepted') showInstallToast('Habuilt is installed.');
     } catch {
-      openInstallModal('');
+      showInstallToast('Use the browser menu to install Habuilt.');
     }
   } else {
     openInstallModal('');
@@ -199,7 +208,12 @@ const sampleReviewDays = [
 ];
 
 const selectedFocusPreset = ref(25);
-const selectedFocusSound = ref('rain');
+const focusSounds = [
+  { id: 'off', label: 'Silent' },
+  { id: 'rain', label: 'Gentle Rain' },
+  { id: 'brown_noise', label: 'Brown Noise' },
+];
+const selectedFocusSound = ref('off');
 
 const productDetails = [
   {
@@ -256,10 +270,7 @@ onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('habuilt-auth-error', onAuthError);
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
-    window.addEventListener('appinstalled', () => {
-      canInstallPwa.value = false;
-      deferredInstallPrompt.value = null;
-    });
+    window.addEventListener('appinstalled', onAppInstalled);
 
     const lastErr = localStorage.getItem('habuilt_auth_last_error');
     if (lastErr) {
@@ -313,6 +324,7 @@ onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('habuilt-auth-error', onAuthError);
     window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+    window.removeEventListener('appinstalled', onAppInstalled);
   }
 });
 
@@ -375,6 +387,8 @@ const handleAuth = async () => {
       const res = await registerWithPassword({ email: cleanEmail, password: cleanPassword });
       successMessage.value = res?.message || 'Account created. Check your email to confirm, then sign in.';
       mode.value = 'login';
+      password.value = '';
+      showPassword.value = false;
     } else {
       const user = await loginWithPassword({ email: cleanEmail, password: cleanPassword });
       await finishSignIn(user);
@@ -390,6 +404,7 @@ const handleAuth = async () => {
 };
 
 const setAuthMode = async (nextMode) => {
+  if (loading.value) return;
   mode.value = nextMode;
   password.value = '';
   showPassword.value = false;
@@ -410,6 +425,32 @@ const openPasswordRecovery = async () => {
     await Browser.open({ url: new URL('/auth' + FORGOT_PASSWORD_HASH, NATIVE_API_ORIGIN).href });
   } catch {
     error.value = 'Open Habuilt on the web to reset your password.';
+  }
+};
+
+const canUsePasskeys = computed(() => isNativeApp || isWebAuthnSupported());
+
+const handlePasskeySignIn = async () => {
+  if (loading.value) return;
+  error.value = '';
+  successMessage.value = '';
+  needsVerification.value = false;
+  loading.value = true;
+  try {
+    const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
+    if (isNative) {
+      const { Browser } = await import('@capacitor/browser');
+      const url = new URL('/auth/passkey?mode=login', NATIVE_API_ORIGIN).href;
+      await Browser.open({ url, windowName: '_self' });
+    } else {
+      const user = await loginWithPasskey();
+      await finishSignIn(user);
+    }
+  } catch (e) {
+    const msg = formatWebAuthnError(e, 'Passkey verification failed. Try again, or use email or Google.');
+    if (msg) error.value = msg;
+  } finally {
+    loading.value = false;
   }
 };
 
@@ -460,8 +501,12 @@ const openSignup = () => setAuthMode('signup');
               <span>Create account</span>
               <ArrowUpRight :size="17" aria-hidden="true" />
             </button>
+            <button v-if="!isNativeApp && isIosBrowser" ref="heroInstallTrigger" type="button" class="calm-btn calm-btn--android" aria-haspopup="dialog" @click="openInstallModal('ios', heroInstallTrigger)">
+              <Smartphone :size="17" aria-hidden="true" />
+              <span>Install on iPhone or iPad</span>
+            </button>
             <a
-              v-if="!isNativeApp && apkDownloadUrl && isAndroidBrowser"
+              v-else-if="!isNativeApp && apkDownloadUrl && isAndroidBrowser"
               class="calm-btn calm-btn--android"
               :href="apkDownloadUrl"
               download="Habuilt.apk"
@@ -482,20 +527,6 @@ const openSignup = () => setAuthMode('signup');
             </button>
           </div>
 
-          <dl class="calm-hero-metrics" data-calm-reveal>
-            <div class="calm-hero-metric">
-              <dt>Point history</dt>
-              <dd>Saved across edits and pauses</dd>
-            </div>
-            <div class="calm-hero-metric">
-              <dt>Partner sharing</dt>
-              <dd>Kept or Not yet only</dd>
-            </div>
-            <div class="calm-hero-metric">
-              <dt>Offline ready</dt>
-              <dd>Check in without a connection</dd>
-            </div>
-          </dl>
         </div>
 
         <div id="calm-preview" class="calm-landing__stage-col">
@@ -633,7 +664,7 @@ const openSignup = () => setAuthMode('signup');
                     <h2 class="calm-stage__panel-title">Personal reward shop</h2>
                     <p class="calm-stage__panel-sub">Try spending the points you earn in the sample checklist.</p>
                   </div>
-                  <span class="calm-phone__pts mono-num">{{ sampleAvailablePoints }} pts ready</span>
+                  <span class="calm-phone__pts mono-num">{{ sampleAvailablePoints }} {{ sampleAvailablePoints === 1 ? 'pt' : 'pts' }} ready</span>
                 </div>
 
                 <div class="calm-stage__rewards-list">
@@ -649,7 +680,7 @@ const openSignup = () => setAuthMode('signup');
                       :disabled="!claimedSampleRewards.includes(rew.id) && sampleAvailablePoints < rew.cost"
                       @click="toggleSampleReward(rew)"
                     >
-                      {{ claimedSampleRewards.includes(rew.id) ? 'Claimed' : 'Claim' }}
+                      {{ claimedSampleRewards.includes(rew.id) ? 'Undo claim' : 'Claim' }}
                     </button>
                   </div>
                 </div>
@@ -678,7 +709,7 @@ const openSignup = () => setAuthMode('signup');
                   <span class="calm-stage__tag calm-stage__tag--rest">Weekly strip</span>
                 </div>
 
-                <div class="calm-stage__week-grid" aria-hidden="true">
+                <div class="calm-stage__week-grid" role="img" aria-label="Sample week: Monday and Tuesday all kept, Wednesday steady, Thursday all kept, Friday light, Saturday rest, Sunday open.">
                   <div v-for="day in sampleReviewDays" :key="day.day" class="calm-stage__week-col">
                     <span class="calm-stage__week-bar" :class="`is-${day.status}`"></span>
                     <span class="calm-stage__week-day">{{ day.day }}</span>
@@ -701,8 +732,8 @@ const openSignup = () => setAuthMode('signup');
               <template v-else>
                 <div class="calm-stage__panel-head">
                   <div>
-                    <h2 class="calm-stage__panel-title">Focus station and ambience</h2>
-                    <p class="calm-stage__panel-sub">Distraction-free blocks built inside Account Tools.</p>
+                    <h2 class="calm-stage__panel-title">Focus timer</h2>
+                    <p class="calm-stage__panel-sub">Choose a sample duration and sound. Start a real session from Account.</p>
                   </div>
                   <span class="calm-stage__tag calm-stage__tag--work mono-num">{{ selectedFocusPreset }}:00</span>
                 </div>
@@ -723,15 +754,15 @@ const openSignup = () => setAuthMode('signup');
 
                 <div class="calm-stage__focus-controls" role="group" aria-label="Sample ambient sound">
                   <button
-                    v-for="sound in ['rain', 'brown noise', 'chime']"
-                    :key="sound"
+                    v-for="sound in focusSounds"
+                    :key="sound.id"
                     type="button"
                     class="calm-stage__pill-btn"
-                    :class="{ 'is-selected': selectedFocusSound === sound }"
-                    :aria-pressed="selectedFocusSound === sound ? 'true' : 'false'"
-                    @click="selectedFocusSound = sound"
+                    :class="{ 'is-selected': selectedFocusSound === sound.id }"
+                    :aria-pressed="selectedFocusSound === sound.id ? 'true' : 'false'"
+                    @click="selectedFocusSound = sound.id"
                   >
-                    {{ sound === 'rain' ? 'Rain ambience' : sound === 'brown noise' ? 'Brown noise' : 'Quiet chime' }}
+                    {{ sound.label }}
                   </button>
                 </div>
 
@@ -743,18 +774,18 @@ const openSignup = () => setAuthMode('signup');
                   <div class="calm-stage__partner-box">
                     <span class="calm-stage__partner-role">Sound channel</span>
                     <strong class="calm-stage__focus-sound">
-                      {{ selectedFocusSound === 'rain' ? 'Rain ambience' : selectedFocusSound === 'brown noise' ? 'Brown noise' : 'Quiet chime' }}
+                      {{ focusSounds.find(sound => sound.id === selectedFocusSound)?.label }}
                     </strong>
                   </div>
                 </div>
 
                 <div class="calm-stage__boundary">
                   <Bell :size="15" aria-hidden="true" />
-                  <span>Scheduled habit reminders keep running quietly while you focus.</span>
+                  <span>Set quiet hours in Reminders when you need uninterrupted time.</span>
                 </div>
 
                 <div class="calm-stage__foot">
-                  <span class="calm-stage__foot-note">Web Audio offline synthesis</span>
+                  <span class="calm-stage__foot-note">Sample settings</span>
                   <button class="calm-btn calm-stage__cta" type="button" @click="openSignup">
                     Create account
                   </button>
@@ -836,8 +867,12 @@ const openSignup = () => setAuthMode('signup');
             <h2 id="arch-heading">Privacy, offline use, and access</h2>
             <p>Use Habuilt in your browser or install it on supported devices.</p>
             <div class="calm-arch-actions">
+              <button v-if="!isNativeApp && isIosBrowser" ref="archInstallTrigger" type="button" class="calm-btn calm-btn--android" aria-haspopup="dialog" @click="openInstallModal('ios', archInstallTrigger)">
+                <Smartphone :size="17" aria-hidden="true" />
+                <span>Install on iPhone or iPad</span>
+              </button>
               <a
-                v-if="!isNativeApp && apkDownloadUrl && isAndroidBrowser"
+                v-else-if="!isNativeApp && apkDownloadUrl && isAndroidBrowser"
                 class="calm-btn calm-btn--android"
                 :href="apkDownloadUrl"
                 download="Habuilt.apk"
@@ -910,7 +945,7 @@ const openSignup = () => setAuthMode('signup');
           <form @submit.prevent="handleAuth">
             <label class="calm-auth__field">
               <span>Email</span>
-              <input ref="emailInput" v-model="email" type="email" autocomplete="email" required />
+              <input ref="emailInput" v-model="email" type="email" :autocomplete="mode === 'login' ? 'email webauthn' : 'email'" required />
             </label>
             <div v-if="mode !== 'recovery'" class="calm-auth__field">
               <label :for="`${stageId}-password`">Password</label>
@@ -946,6 +981,17 @@ const openSignup = () => setAuthMode('signup');
             <button type="button" class="calm-auth__alt-link" :disabled="loading" @click="setAuthMode('login')">Back to sign in</button>
           </div>
           <div v-else class="calm-auth__alts">
+            <button
+              v-if="mode === 'login' && canUsePasskeys"
+              id="auth-passkey-signin-btn"
+              type="button"
+              class="calm-btn calm-btn--passkey calm-auth__passkey"
+              :disabled="loading"
+              @click="handlePasskeySignIn"
+            >
+              <KeyRound :size="17" aria-hidden="true" />
+              <span>Sign in with a passkey</span>
+            </button>
             <button type="button" class="calm-btn calm-btn--google calm-auth__google" :disabled="loading" @click="handleGoogle">
               <svg class="calm-auth__g-icon" viewBox="0 0 18 18" width="16" height="16" aria-hidden="true">
                 <path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z"/>
@@ -1186,29 +1232,6 @@ footer {
   margin-top: 24px;
 }
 
-.calm-hero-metrics {
-  margin: 32px 0 0;
-  padding: 20px 0 0;
-  border-top: 1px solid var(--pub-line);
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.calm-hero-metric dt {
-  margin: 0 0 4px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--pub-ink);
-}
-
-.calm-hero-metric dd {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--pub-muted);
-}
-
 .calm-btn,
 .calm-auth__alt-link,
 footer button {
@@ -1264,11 +1287,17 @@ footer button {
   border-color: var(--cat-fitness);
 }
 
+.calm-btn--passkey,
 .calm-btn--google {
   width: 100%;
   background: var(--pub-surface);
   border: 1px solid var(--pub-border-strong);
   color: var(--pub-ink);
+}
+
+.calm-btn--passkey:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pub-accent) 28%, var(--pub-surface));
+  border-color: var(--pub-ink);
 }
 
 .calm-btn--google:hover:not(:disabled) {
@@ -2348,13 +2377,6 @@ footer {
 
   .calm-landing__copy h1 {
     max-width: 12ch;
-  }
-
-  .calm-hero-metrics {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-    padding-top: 16px;
-    margin-top: 24px;
   }
 
   .calm-stage__body {

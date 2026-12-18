@@ -46,6 +46,7 @@ export const callLocalApi = async (endpoint, method = 'GET', body = null, option
       headers: {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
+        ...(options?.headers || {}),
       },
     };
 
@@ -90,14 +91,22 @@ export const callLocalApi = async (endpoint, method = 'GET', body = null, option
  * Permanently purge user account and all personal data.
  * Complies with Apple App Store Guideline 5.1.1(v) & GDPR Right to Erasure.
  */
-export const purgeUserAccount = async (userId) => {
+export const purgeUserAccount = async (userId, options = null) => {
   if (!isRetryableAccountId(typeof userId === 'string' ? userId : '')) {
     return { success: false, guest: true };
   }
   try {
-    const res = await callLocalApi('/api/user-account', 'DELETE', { user_id: userId }, { returnError: true });
+    const stepUpToken = typeof options?.stepUpToken === 'string' ? options.stepUpToken.trim() : '';
+    const body = stepUpToken ? { user_id: userId, step_up_token: stepUpToken } : { user_id: userId };
+    const headers = stepUpToken ? { 'X-Habuilt-Step-Up': stepUpToken } : undefined;
+    const res = await callLocalApi('/api/user-account', 'DELETE', body, { returnError: true, headers });
     if (!res || res.success !== true) {
-      return { success: false, error: res?.error || 'Account data was not deleted.' };
+      return {
+        success: false,
+        code: typeof res?.code === 'string' ? res.code : undefined,
+        status: res?.status,
+        error: res?.error || 'Account data was not deleted.',
+      };
     }
     return res;
   } catch (e) {

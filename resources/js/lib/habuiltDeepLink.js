@@ -19,7 +19,13 @@ export function parseHabuiltDeepLink(value) {
   if (!isWeb && !isCustom) return null;
   const path = isWeb ? url.pathname : `/${url.hostname}${url.pathname}`.replace(/\/{2,}/g, '/');
   if (path === '/auth/callback') {
-    return { code: url.searchParams.get('code'), error: url.searchParams.get('error_description') || url.searchParams.get('error') };
+    const passkey = url.searchParams.get('passkey');
+    const payload = {
+      code: url.searchParams.get('code'),
+      error: url.searchParams.get('error_description') || url.searchParams.get('error'),
+    };
+    if (passkey) payload.passkey = passkey;
+    return payload;
   }
   const tab = normalizeHabuiltTab(url.searchParams.get('tab'));
   return ['/', '/dashboard', '/today'].includes(path) && tab ? { tab } : null;

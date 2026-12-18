@@ -46,6 +46,7 @@ export function normalizeReminderPreferences(raw) {
 
 export function normalizeHabitReminderMode(habit) {
   if (habit?.reminderMuted === true) return 'mute';
+  if (habit?.reminderOffsetMinutes == null || habit.reminderOffsetMinutes === '') return 'default';
   const offset = Number(habit?.reminderOffsetMinutes);
   if (Number.isInteger(offset) && VALID_OFFSETS.has(offset)) {
     return String(offset);

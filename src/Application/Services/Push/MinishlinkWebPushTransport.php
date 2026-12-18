@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Push;
 
+use GuzzleHttp\Client;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\WebPush;
 
@@ -27,7 +28,7 @@ final class MinishlinkWebPushTransport implements WebPushTransportInterface
         ], [
             'TTL' => 900,
             'urgency' => 'normal',
-        ]);
+        ], new Client(['allow_redirects' => false, 'connect_timeout' => 5, 'timeout' => 10]));
         $webPush->setReuseVAPIDHeaders(true);
 
         $encodedPayload = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);

@@ -1,5 +1,6 @@
 <script setup>
-import { ref, computed, nextTick, watch, onMounted } from 'vue';
+import { ref, computed, nextTick, watch, onMounted, onUnmounted } from 'vue';
+import { Capacitor } from '@capacitor/core';
 import {
   X,
   Sliders,
@@ -49,9 +50,20 @@ import {
   Calendar,
   Crown,
   ChevronDown,
+  KeyRound,
+  Laptop,
+  LogOut,
+  Smartphone,
 } from 'lucide-vue-next';
 import { callLocalApi, purgeUserAccount } from '@/lib/apiClient';
-import { clearBrowserSession } from '@/lib/browserSession';
+import { clearBrowserSession, isGuestMode, NATIVE_API_ORIGIN } from '@/lib/browserSession';
+import {
+  createPasskeyCredential,
+  formatWebAuthnError,
+  getPasskeyAssertion,
+  isWebAuthnSupported,
+} from '@/lib/webauthn';
+import { clearReminderSession } from '@/Composables/useDueNowNotifications';
 import { clearNativeWidgetSession } from '@/Composables/useNativeWidget';
 import { useDialogFocus } from '@/Composables/useDialogFocus';
 import {
@@ -97,6 +109,7 @@ const props = defineProps({
   reminderTestPending: Boolean,
   reminderPreferences: { type: Object, default: () => ({}) },
   reminderPrefsSaving: Boolean,
+  reminderPrefsError: { type: String, default: '' },
   webPushState: {
     type: Object,
     default: () => ({ serverConfigured: false, supported: false, subscribed: false, subscriptionCount: 0, busy: false, error: '' }),
@@ -199,7 +212,7 @@ const reminderDeviceLabel = computed(() => {
 const nextAlertCopy = computed(() => {
   const preview = props.nextReminderPreview;
   if (preview?.time) return `${preview.time}, ${preview.name}`;
-  if (preview?.timedCount > 0) return 'All timed habits completed for today';
+  if (preview?.timedCount > 0) return 'No upcoming reminders today';
   return 'No start times saved yet';
 });
 const { dialog, initialFocus, keepTabInside } = useDialogFocus(() => props.isOpen, () => props.focusReturnTarget);
@@ -209,11 +222,13 @@ const reminderDraft = ref(defaultReminderPreferences());
 const syncReminderDraft = () => {
   reminderDraft.value = normalizeReminderPreferences(props.reminderPreferences);
 };
-watch(() => props.reminderPreferences, syncReminderDraft, { deep: true, immediate: true });
+watch(() => JSON.stringify(normalizeReminderPreferences(props.reminderPreferences)), syncReminderDraft, { immediate: true });
 const reminderDraftDirty = computed(() => (
   JSON.stringify(reminderDraft.value)
   !== JSON.stringify(normalizeReminderPreferences(props.reminderPreferences))
 ));
+const quietHoursInvalid = computed(() => reminderDraft.value.quietEnabled
+  && (!reminderDraft.value.quietStart || !reminderDraft.value.quietEnd || reminderDraft.value.quietStart === reminderDraft.value.quietEnd));
 const handleSaveReminderRules = () => {
   emit('save-reminder-preferences', { ...reminderDraft.value });
 };
@@ -841,6 +856,372 @@ const handleExportAllUserData = async () => {
   }
 };
 
+const isAccountGuest = computed(() => !props.userId || props.userId === 'guest' || isGuestMode());
+const isNativePlatform = computed(() => typeof window !== 'undefined' && Capacitor.isNativePlatform());
+const canUsePasskeys = computed(() => !isAccountGuest.value && (isNativePlatform.value || isWebAuthnSupported()));
+const canPromptLocalPasskey = computed(() => !isAccountGuest.value && isWebAuthnSupported());
+
+const accountSecurityLoading = ref(false);
+const accountSecurityLoaded = ref(false);
+const accountSecurityError = ref('');
+let accountSecurityRequestId = 0;
+const accountPasskeys = ref([]);
+const accountSessions = ref([]);
+const stepUpEnabled = ref(false);
+
+const isAddPasskeyFormOpen = ref(false);
+const newPasskeyLabel = ref('');
+const isAddingPasskey = ref(false);
+const renamingPasskeyId = ref('');
+const renamePasskeyValue = ref('');
+const isSavingPasskeyRename = ref(false);
+const deletingPasskeyId = ref('');
+const isUpdatingStepUp = ref(false);
+const revokingSessionId = ref('');
+const isRevokingOtherSessions = ref(false);
+
+const otherSessionsCount = computed(() => accountSessions.value.filter((s) => !s?.is_current).length);
+
+function defaultPasskeyLabel() {
+  if (isNativePlatform.value) return 'Habuilt Android';
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const browser = /Edg\//i.test(ua)
+    ? 'Edge'
+    : /Chrome\//i.test(ua)
+      ? 'Chrome'
+      : /Firefox\//i.test(ua)
+        ? 'Firefox'
+        : /Safari\//i.test(ua)
+          ? 'Safari'
+          : 'Browser';
+  const os = /Android/i.test(ua)
+    ? 'Android'
+    : /iPhone|iPad|iPod/i.test(ua)
+      ? 'iPhone'
+      : /Mac OS X/i.test(ua)
+        ? 'Mac'
+        : /Windows/i.test(ua)
+          ? 'Windows'
+          : /Linux/i.test(ua)
+            ? 'Linux'
+            : 'device';
+  return `${browser} on ${os}`;
+}
+
+function formatSecurityTimestamp(iso) {
+  if (!iso) return 'Just now';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'Recent';
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+function formatAuthMethod(method) {
+  if (method === 'passkey') return 'Passkey';
+  if (method === 'google') return 'Google';
+  return 'Password';
+}
+
+async function loadAccountSecurity({ force = false } = {}) {
+  const ownerId = props.userId;
+  if (isAccountGuest.value) {
+    accountSecurityRequestId++;
+    accountPasskeys.value = [];
+    accountSessions.value = [];
+    stepUpEnabled.value = false;
+    accountSecurityLoaded.value = true;
+    accountSecurityError.value = '';
+    return;
+  }
+  if (accountSecurityLoading.value && !force) return;
+  const requestId = ++accountSecurityRequestId;
+  accountSecurityLoading.value = true;
+  accountSecurityLoaded.value = false;
+  accountSecurityError.value = '';
+  try {
+    const [pkRes, sessRes] = await Promise.all([
+      callLocalApi('/api/auth/passkeys', 'GET', null, { returnError: true, expectedUserId: ownerId }),
+      callLocalApi('/api/auth/sessions', 'GET', null, { returnError: true, expectedUserId: ownerId }),
+    ]);
+    if (requestId !== accountSecurityRequestId || props.userId !== ownerId) return;
+
+    if (pkRes && !pkRes.error && Array.isArray(pkRes.passkeys)) {
+      accountPasskeys.value = pkRes.passkeys;
+      stepUpEnabled.value = Boolean(pkRes.stepUpEnabled) && pkRes.passkeys.length > 0;
+    } else {
+      accountSecurityError.value = pkRes?.offline ? 'Connect to manage passkeys and signed-in devices.' : (pkRes?.error || 'Could not load passkeys.');
+    }
+
+    if (sessRes && !sessRes.error && Array.isArray(sessRes.sessions)) {
+      accountSessions.value = sessRes.sessions;
+    } else if (!accountSecurityError.value) {
+      accountSecurityError.value = sessRes?.offline ? 'Connect to manage passkeys and signed-in devices.' : (sessRes?.error || 'Could not load active devices.');
+    }
+
+    accountSecurityLoaded.value = !accountSecurityError.value;
+  } finally {
+    if (requestId === accountSecurityRequestId) accountSecurityLoading.value = false;
+  }
+}
+
+async function obtainStepUpToken() {
+  if (!canPromptLocalPasskey.value) {
+    emit('toast', 'Sign in again on this device or confirm from habuilt.com to continue.');
+    return '';
+  }
+  const opts = await callLocalApi('/api/auth/passkeys/step-up/options', 'POST', {}, { returnError: true });
+  if (!opts?.challengeToken || !opts?.publicKey) {
+    emit('toast', opts?.error || 'Passkey verification is currently unavailable.');
+    return '';
+  }
+  let credential;
+  try {
+    credential = await getPasskeyAssertion(opts.publicKey);
+  } catch (err) {
+    const msg = formatWebAuthnError(err, 'Passkey verification was cancelled.');
+    if (msg) emit('toast', msg);
+    return '';
+  }
+  const verifyRes = await callLocalApi('/api/auth/passkeys/step-up/verify', 'POST', {
+    challengeToken: opts.challengeToken,
+    credential,
+  }, { returnError: true });
+  if (!verifyRes?.success || !verifyRes?.stepUpToken) {
+    emit('toast', verifyRes?.error || 'Passkey verification failed.');
+    return '';
+  }
+  return verifyRes.stepUpToken;
+}
+
+const openAddPasskeyForm = () => {
+  newPasskeyLabel.value = defaultPasskeyLabel();
+  isAddPasskeyFormOpen.value = true;
+};
+
+const handleAddPasskey = async () => {
+  if (isAddingPasskey.value || isAccountGuest.value) return;
+  const label = newPasskeyLabel.value.trim() || defaultPasskeyLabel();
+  isAddingPasskey.value = true;
+  accountSecurityError.value = '';
+  try {
+    if (isNativePlatform.value) {
+      const ticketRes = await callLocalApi('/api/auth/passkeys/native-ticket', 'POST', { label }, { returnError: true });
+      if (!ticketRes?.ticket) {
+        emit('toast', ticketRes?.error || 'Could not start passkey setup.');
+        return;
+      }
+      const { Browser } = await import('@capacitor/browser');
+      const url = new URL('/auth/passkey', NATIVE_API_ORIGIN);
+      url.searchParams.set('ticket', ticketRes.ticket);
+      url.searchParams.set('label', label);
+      await Browser.open({ url: url.href, windowName: '_self' });
+      isAddPasskeyFormOpen.value = false;
+      return;
+    }
+
+    let opts = await callLocalApi('/api/auth/passkeys/register/options', 'POST', {}, { returnError: true });
+    if (opts?.code === 'step_up_required' && accountPasskeys.value.length > 0) {
+      const stepUpToken = await obtainStepUpToken();
+      if (!stepUpToken) return;
+      opts = await callLocalApi('/api/auth/passkeys/register/options', 'POST', {}, {
+        returnError: true,
+        headers: { 'X-Habuilt-Step-Up': stepUpToken },
+      });
+    }
+    if (!opts?.challengeToken || !opts?.publicKey) {
+      emit('toast', opts?.error || 'Could not start passkey setup.');
+      return;
+    }
+    const credential = await createPasskeyCredential(opts.publicKey);
+    const verifyRes = await callLocalApi('/api/auth/passkeys/register/verify', 'POST', {
+      challengeToken: opts.challengeToken,
+      credential,
+      label,
+    }, { returnError: true });
+    if (!verifyRes?.success) {
+      emit('toast', verifyRes?.error || 'Could not save passkey.');
+      return;
+    }
+    accountPasskeys.value = Array.isArray(verifyRes.passkeys) ? verifyRes.passkeys : accountPasskeys.value;
+    stepUpEnabled.value = Boolean(verifyRes.stepUpEnabled) && accountPasskeys.value.length > 0;
+    isAddPasskeyFormOpen.value = false;
+    newPasskeyLabel.value = '';
+    emit('toast', 'Passkey added to your account.');
+  } catch (err) {
+    const msg = formatWebAuthnError(err, 'Could not add passkey.');
+    if (msg) emit('toast', msg);
+  } finally {
+    isAddingPasskey.value = false;
+  }
+};
+
+const startRenamePasskey = (pk) => {
+  renamingPasskeyId.value = pk.id;
+  renamePasskeyValue.value = pk.label || 'Passkey';
+};
+
+const cancelRenamePasskey = () => {
+  renamingPasskeyId.value = '';
+  renamePasskeyValue.value = '';
+};
+
+const commitRenamePasskey = async (id) => {
+  const label = renamePasskeyValue.value.trim();
+  if (!label || isSavingPasskeyRename.value) return;
+  isSavingPasskeyRename.value = true;
+  try {
+    const res = await callLocalApi(`/api/auth/passkeys/${encodeURIComponent(id)}`, 'PATCH', { label }, { returnError: true });
+    if (!res?.success || !Array.isArray(res.passkeys)) {
+      emit('toast', res?.error || 'Could not rename passkey.');
+      return;
+    }
+    accountPasskeys.value = res.passkeys;
+    cancelRenamePasskey();
+    emit('toast', 'Passkey renamed.');
+  } finally {
+    isSavingPasskeyRename.value = false;
+  }
+};
+
+const handleDeletePasskey = async (pk) => {
+  if (!pk?.id || deletingPasskeyId.value) return;
+  deletingPasskeyId.value = pk.id;
+  try {
+    let res = await callLocalApi(`/api/auth/passkeys/${encodeURIComponent(pk.id)}`, 'DELETE', null, { returnError: true });
+    if (res?.code === 'step_up_required') {
+      const stepUpToken = await obtainStepUpToken();
+      if (!stepUpToken) return;
+      res = await callLocalApi(`/api/auth/passkeys/${encodeURIComponent(pk.id)}`, 'DELETE', null, {
+        returnError: true,
+        headers: { 'X-Habuilt-Step-Up': stepUpToken },
+      });
+    }
+    if (!res?.success) {
+      emit('toast', res?.error || 'Could not remove passkey.');
+      return;
+    }
+    accountPasskeys.value = Array.isArray(res.passkeys) ? res.passkeys : [];
+    stepUpEnabled.value = Boolean(res.stepUpEnabled) && accountPasskeys.value.length > 0;
+    emit('toast', 'Passkey removed.');
+  } finally {
+    deletingPasskeyId.value = '';
+  }
+};
+
+const handleToggleStepUp = async () => {
+  if (isUpdatingStepUp.value || accountPasskeys.value.length === 0) return;
+  const nextEnabled = !stepUpEnabled.value;
+  isUpdatingStepUp.value = true;
+  try {
+    let res = await callLocalApi('/api/auth/passkeys/step-up-policy', 'POST', { enabled: nextEnabled }, { returnError: true });
+    if (!nextEnabled && res?.code === 'step_up_required') {
+      const stepUpToken = await obtainStepUpToken();
+      if (!stepUpToken) return;
+      res = await callLocalApi('/api/auth/passkeys/step-up-policy', 'POST', { enabled: false }, {
+        returnError: true,
+        headers: { 'X-Habuilt-Step-Up': stepUpToken },
+      });
+    }
+    if (!res?.success) {
+      emit('toast', res?.error || 'Could not update passkey verification setting.');
+      return;
+    }
+    stepUpEnabled.value = Boolean(res.stepUpEnabled);
+    emit('toast', stepUpEnabled.value ? 'Passkey verification required for sensitive actions.' : 'Passkey verification turned off.');
+  } finally {
+    isUpdatingStepUp.value = false;
+  }
+};
+
+const handleRevokeSession = async (session) => {
+  if (!session?.id || revokingSessionId.value) return;
+  revokingSessionId.value = session.id;
+  try {
+    const res = await callLocalApi(`/api/auth/sessions/${encodeURIComponent(session.id)}`, 'DELETE', null, { returnError: true });
+    if (!res?.success) {
+      emit('toast', res?.error || 'Could not sign out that device.');
+      return;
+    }
+    if (res.revokedCurrent) {
+      try {
+        await clearReminderSession(props.userId, false);
+        await clearBrowserSession();
+        await clearNativeWidgetSession({ wipeDisplay: false });
+      } catch {}
+      emit('toast', 'Signed out of this device.');
+      window.location.href = '/';
+      return;
+    }
+    if (Array.isArray(res.sessions)) accountSessions.value = res.sessions;
+    emit('toast', `Signed out ${session.device_label || 'device'}.`);
+  } finally {
+    revokingSessionId.value = '';
+  }
+};
+
+const handleRevokeOtherSessions = async () => {
+  if (isRevokingOtherSessions.value || otherSessionsCount.value === 0) return;
+  isRevokingOtherSessions.value = true;
+  try {
+    let res = await callLocalApi('/api/auth/sessions/revoke-others', 'POST', {}, { returnError: true });
+    if (res?.code === 'step_up_required') {
+      const stepUpToken = await obtainStepUpToken();
+      if (!stepUpToken) return;
+      res = await callLocalApi('/api/auth/sessions/revoke-others', 'POST', {}, {
+        returnError: true,
+        headers: { 'X-Habuilt-Step-Up': stepUpToken },
+      });
+    }
+    if (!res?.success) {
+      emit('toast', res?.error || 'Could not sign out other devices.');
+      return;
+    }
+    if (Array.isArray(res.sessions)) accountSessions.value = res.sessions;
+    emit('toast', res.revokedCount === 1 ? 'Signed out 1 other device.' : `Signed out ${res.revokedCount || 0} other devices.`);
+  } finally {
+    isRevokingOtherSessions.value = false;
+  }
+};
+
+const onNativePasskeyRegistered = () => {
+  if (!isAccountGuest.value) {
+    void loadAccountSecurity({ force: true });
+    emit('toast', 'Passkey added to your account.');
+  }
+};
+
+watch(
+  () => [props.isOpen, activeSection.value, props.userId],
+  ([open, section]) => {
+    if (open && section === 'security') {
+      isAddPasskeyFormOpen.value = false;
+      cancelRenamePasskey();
+      void loadAccountSecurity({ force: true });
+    }
+  },
+  { immediate: true },
+);
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('habuilt-passkey-registered', onNativePasskeyRegistered);
+  }
+});
+
+onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('habuilt-passkey-registered', onNativePasskeyRegistered);
+  }
+});
+
 const handleConfirmAccountDeletion = async () => {
   if (!deleteConfirmMatches.value) {
     emit('toast', 'Type “delete” to confirm.');
@@ -848,14 +1229,20 @@ const handleConfirmAccountDeletion = async () => {
   }
   isDeletingAccount.value = true;
   try {
-    const result = await purgeUserAccount(props.userId);
+    let result = await purgeUserAccount(props.userId);
+    if (!result?.success && result?.code === 'step_up_required') {
+      const stepUpToken = await obtainStepUpToken();
+      if (!stepUpToken) return;
+      result = await purgeUserAccount(props.userId, { stepUpToken });
+    }
     if (!result?.success) {
       emit('toast', result?.guest
         ? 'Guest mode stays on this device. Sign in to delete an account.'
-        : 'Account data was not deleted.');
+        : (result?.error || 'Account data was not deleted.'));
       return;
     }
     try {
+      await clearReminderSession(props.userId, false);
       await clearBrowserSession();
     } catch {}
     try {
@@ -929,6 +1316,7 @@ watch(
   () => props.isOpen,
   (open) => {
     if (open) {
+      syncReminderDraft();
       activeSection.value = 'reminders';
       studioView.value = 'list';
       isCategoryFormOpen.value = false;
@@ -1154,6 +1542,7 @@ watch(
                       class="pset-chip"
                       :class="{ 'pset-chip--active': reminderDraft.leadMinutes === opt.minutes }"
                       :aria-pressed="reminderDraft.leadMinutes === opt.minutes"
+                      :disabled="reminderPrefsSaving"
                       @click="reminderDraft.leadMinutes = opt.minutes"
                     >
                       {{ opt.label }}
@@ -1177,6 +1566,7 @@ watch(
                       class="pset-btn pset-btn--secondary pset-btn--compact"
                       :class="{ 'pset-chip--active': reminderDraft.quietEnabled }"
                       :aria-pressed="reminderDraft.quietEnabled"
+                      :disabled="reminderPrefsSaving"
                       @click="reminderDraft.quietEnabled = !reminderDraft.quietEnabled"
                     >
                       <span>{{ reminderDraft.quietEnabled ? 'Quiet hours on' : 'Quiet hours off' }}</span>
@@ -1185,13 +1575,14 @@ watch(
                   <div v-if="reminderDraft.quietEnabled" class="pset-coords-grid">
                     <label class="pset-field">
                       <span>Quiet from</span>
-                      <input v-model="reminderDraft.quietStart" type="time" class="pset-input mono-num" />
+                      <input v-model="reminderDraft.quietStart" type="time" class="pset-input mono-num" :disabled="reminderPrefsSaving" :aria-invalid="quietHoursInvalid" :aria-describedby="quietHoursInvalid ? 'quiet-hours-error' : undefined" />
                     </label>
                     <label class="pset-field">
                       <span>Quiet until</span>
-                      <input v-model="reminderDraft.quietEnd" type="time" class="pset-input mono-num" />
+                      <input v-model="reminderDraft.quietEnd" type="time" class="pset-input mono-num" :disabled="reminderPrefsSaving" :aria-invalid="quietHoursInvalid" :aria-describedby="quietHoursInvalid ? 'quiet-hours-error' : undefined" />
                     </label>
                   </div>
+                  <p v-if="quietHoursInvalid" id="quiet-hours-error" class="pset-muted" role="alert">Choose two different times for quiet hours.</p>
                 </div>
 
                 <div class="pset-reminder-block">
@@ -1210,6 +1601,7 @@ watch(
                       class="pset-btn pset-btn--secondary pset-btn--compact"
                       :class="{ 'pset-chip--active': reminderDraft.hideHabitNames }"
                       :aria-pressed="reminderDraft.hideHabitNames"
+                      :disabled="reminderPrefsSaving"
                       @click="reminderDraft.hideHabitNames = !reminderDraft.hideHabitNames"
                     >
                       <span>{{ reminderDraft.hideHabitNames ? 'Names hidden' : 'Hide habit names' }}</span>
@@ -1222,13 +1614,14 @@ watch(
                     id="proto-save-reminder-rules-btn"
                     type="button"
                     class="pset-btn pset-btn--primary"
-                    :disabled="!reminderDraftDirty || reminderPrefsSaving"
+                    :disabled="!reminderDraftDirty || reminderPrefsSaving || quietHoursInvalid"
                     @click="handleSaveReminderRules"
                   >
                     <Check :size="16" aria-hidden="true" />
                     <span>{{ reminderPrefsSaving ? 'Saving…' : 'Save reminder rules' }}</span>
                   </button>
                 </div>
+                <p v-if="reminderPrefsError && reminderDraftDirty" class="pset-muted" role="alert">{{ reminderPrefsError }}</p>
               </div>
             </div>
 
@@ -1254,15 +1647,6 @@ watch(
                   <dd class="mono-num pset-reminder-fact__inline">
                     <template v-if="nextReminderPreview?.time">
                       <span>{{ nextReminderPreview.time }}</span>, {{ reminderDraft.hideHabitNames ? 'Scheduled habit' : nextReminderPreview.name }}
-                      <button
-                        v-if="remindersOn && nextReminderPreview?.habitId"
-                        id="proto-snooze-next-btn"
-                        type="button"
-                        class="pset-btn pset-btn--secondary pset-btn--compact"
-                        @click="emit('snooze-habit', { habitId: nextReminderPreview.habitId, habitName: nextReminderPreview.name })"
-                      >
-                        Snooze 10m
-                      </button>
                     </template>
                     <template v-else>{{ nextAlertCopy }}</template>
                   </dd>
@@ -2145,11 +2529,230 @@ watch(
               </div>
             </div>
 
-            <div class="pset-panel">
-              <h4 class="pset-h4">Account session</h4>
-              <p class="pset-muted">
-                Habuilt keeps this account behind your sign-in. Your device lock covers local storage on this phone or browser.
+            <div id="proto-passkeys-panel" class="pset-panel">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 class="pset-h4">Passkeys</h4>
+                  <p class="pset-muted">
+                    Sign in fast with your device biometrics or screen lock without typing a password.
+                  </p>
+                </div>
+                <button
+                  v-if="canUsePasskeys && !isAddPasskeyFormOpen"
+                  id="proto-add-passkey-btn"
+                  type="button"
+                  class="pset-btn pset-btn--secondary pset-btn--compact"
+                  :disabled="isAddingPasskey || !accountSecurityLoaded"
+                  @click="openAddPasskeyForm"
+                >
+                  <Plus :size="15" aria-hidden="true" />
+                  <span>Add passkey</span>
+                </button>
+              </div>
+
+              <p v-if="isAccountGuest" class="pset-muted">
+                Guest mode stays on this device. Sign in with an account to save passkeys.
               </p>
+              <template v-else>
+                <div v-if="accountSecurityError" class="pset-inline-form">
+                  <p class="pset-error" role="alert">{{ accountSecurityError }}</p>
+                  <button type="button" class="pset-btn pset-btn--secondary pset-btn--compact" @click="loadAccountSecurity({ force: true })">Try again</button>
+                </div>
+
+                <form
+                  v-if="isAddPasskeyFormOpen"
+                  id="proto-add-passkey-form"
+                  class="pset-inline-form"
+                  @submit.prevent="handleAddPasskey"
+                >
+                  <label class="pset-sr-label" for="proto-new-passkey-label">Passkey name</label>
+                  <input
+                    id="proto-new-passkey-label"
+                    v-model="newPasskeyLabel"
+                    type="text"
+                    maxlength="120"
+                    class="pset-input"
+                    placeholder="e.g. Work Laptop or Pixel Phone"
+                    :disabled="isAddingPasskey"
+                  />
+                  <div class="pset-actions-row">
+                    <button
+                      id="proto-save-passkey-btn"
+                      type="submit"
+                      class="pset-btn pset-btn--primary pset-btn--compact"
+                      :disabled="isAddingPasskey"
+                    >
+                      <KeyRound :size="15" aria-hidden="true" />
+                      <span>{{ isAddingPasskey ? 'Waiting for passkey…' : 'Create passkey' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="pset-btn pset-btn--ghost pset-btn--compact"
+                      :disabled="isAddingPasskey"
+                      @click="isAddPasskeyFormOpen = false"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+
+                <div v-if="accountSecurityLoading && !accountSecurityLoaded" class="pset-muted">
+                  Loading passkeys…
+                </div>
+                <div v-else-if="accountSecurityLoaded && accountPasskeys.length === 0" class="pset-empty-card">
+                  <span>No passkeys saved yet.</span>
+                </div>
+                <ul v-else-if="accountSecurityLoaded" class="pset-security-list" aria-label="Saved passkeys">
+                  <li v-for="pk in accountPasskeys" :key="pk.id" class="pset-security-card">
+                    <div class="pset-security-card__icon" aria-hidden="true">
+                      <KeyRound :size="16" />
+                    </div>
+                    <div class="pset-security-card__meta">
+                      <div v-if="renamingPasskeyId === pk.id" class="pset-inline-form">
+                        <input
+                          :id="`proto-rename-passkey-input-${pk.id}`"
+                          v-model="renamePasskeyValue"
+                          type="text"
+                          maxlength="120"
+                          class="pset-input"
+                          aria-label="Passkey name"
+                          :disabled="isSavingPasskeyRename"
+                        />
+                        <div class="pset-actions-row">
+                          <button
+                            type="button"
+                            class="pset-btn pset-btn--primary pset-btn--compact"
+                            :disabled="isSavingPasskeyRename || !renamePasskeyValue.trim()"
+                            @click="commitRenamePasskey(pk.id)"
+                          >
+                            <Check :size="14" aria-hidden="true" />
+                            <span>Save</span>
+                          </button>
+                          <button
+                            type="button"
+                            class="pset-btn pset-btn--ghost pset-btn--compact"
+                            :disabled="isSavingPasskeyRename"
+                            @click="cancelRenamePasskey"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                      <template v-else>
+                        <div class="pset-security-card__title-row">
+                          <span class="pset-security-card__title">{{ pk.label }}</span>
+                          <span v-if="pk.backedUp" class="pset-tag">Synced</span>
+                        </div>
+                        <p class="pset-security-card__sub">
+                          Added {{ formatSecurityTimestamp(pk.created_at) }}
+                          <template v-if="pk.last_used_at"> · Last used {{ formatSecurityTimestamp(pk.last_used_at) }}</template>
+                        </p>
+                      </template>
+                    </div>
+                    <div v-if="renamingPasskeyId !== pk.id" class="pset-security-card__actions">
+                      <button
+                        type="button"
+                        class="pset-btn pset-btn--secondary pset-btn--icon"
+                        :aria-label="`Rename passkey ${pk.label}`"
+                        :disabled="deletingPasskeyId === pk.id"
+                        @click="startRenamePasskey(pk)"
+                      >
+                        <Edit2 :size="15" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        class="pset-btn pset-btn--danger pset-btn--icon"
+                        :aria-label="`Remove passkey ${pk.label}`"
+                        :disabled="deletingPasskeyId === pk.id"
+                        @click="handleDeletePasskey(pk)"
+                      >
+                        <Trash2 :size="15" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </li>
+                </ul>
+
+                <div v-if="accountSecurityLoaded && accountPasskeys.length > 0" class="pset-toggle-row">
+                  <div>
+                    <span class="pset-label">Verify with passkey for sensitive actions</span>
+                    <p class="pset-muted">
+                      Ask for a passkey check before deleting your account or signing out other devices.
+                    </p>
+                  </div>
+                  <button
+                    id="proto-step-up-toggle"
+                    type="button"
+                    role="switch"
+                    :aria-checked="stepUpEnabled"
+                    class="pset-chip pset-stepup-chip"
+                    :class="{ 'pset-chip--active': stepUpEnabled }"
+                    :disabled="isUpdatingStepUp"
+                    @click="handleToggleStepUp"
+                  >
+                    {{ stepUpEnabled ? 'Required' : 'Off' }}
+                  </button>
+                </div>
+              </template>
+            </div>
+
+            <div id="proto-sessions-panel" class="pset-panel">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 class="pset-h4">Active devices</h4>
+                  <p class="pset-muted">
+                    Browsers and Android apps currently signed in to your account. No IP addresses are stored.
+                  </p>
+                </div>
+                <button
+                  v-if="!isAccountGuest && accountSecurityLoaded && otherSessionsCount > 0"
+                  id="proto-revoke-other-sessions-btn"
+                  type="button"
+                  class="pset-btn pset-btn--secondary pset-btn--compact"
+                  :disabled="isRevokingOtherSessions"
+                  @click="handleRevokeOtherSessions"
+                >
+                  <LogOut :size="15" aria-hidden="true" />
+                  <span>{{ isRevokingOtherSessions ? 'Signing out…' : 'Sign out other devices' }}</span>
+                </button>
+              </div>
+
+              <p v-if="isAccountGuest" class="pset-muted">
+                This session runs locally in guest mode on this device.
+              </p>
+              <div v-else-if="accountSecurityLoading && !accountSecurityLoaded" class="pset-muted">
+                Loading active devices…
+              </div>
+              <div v-else-if="accountSecurityLoaded && accountSessions.length === 0" class="pset-empty-card">
+                <span>No active server sessions found.</span>
+              </div>
+              <ul v-else-if="accountSecurityLoaded" class="pset-security-list" aria-label="Active signed-in devices">
+                <li v-for="sess in accountSessions" :key="sess.id" class="pset-security-card">
+                  <div class="pset-security-card__icon" aria-hidden="true">
+                    <Smartphone v-if="sess.client_type === 'android'" :size="16" />
+                    <Laptop v-else :size="16" />
+                  </div>
+                  <div class="pset-security-card__meta">
+                    <div class="pset-security-card__title-row">
+                      <span class="pset-security-card__title">{{ sess.device_label }}</span>
+                      <span v-if="sess.is_current" class="pset-tag pset-tag--current">This device</span>
+                      <span class="pset-tag">{{ formatAuthMethod(sess.auth_method) }}</span>
+                    </div>
+                    <p class="pset-security-card__sub">
+                      {{ sess.client_type === 'android' ? 'Android app' : 'Web browser' }} · Active {{ formatSecurityTimestamp(sess.last_used_at || sess.session_started_at) }}
+                    </p>
+                  </div>
+                  <div class="pset-security-card__actions">
+                    <button
+                      type="button"
+                      class="pset-btn pset-btn--secondary pset-btn--compact"
+                      :disabled="revokingSessionId === sess.id"
+                      @click="handleRevokeSession(sess)"
+                    >
+                      {{ revokingSessionId === sess.id ? 'Signing out…' : sess.is_current ? 'Sign out' : 'Revoke' }}
+                    </button>
+                  </div>
+                </li>
+              </ul>
             </div>
 
             <div class="pset-panel pset-panel--danger">
@@ -3553,6 +4156,135 @@ watch(
   outline-offset: 2px;
 }
 
+.pset-sr-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.pset-inline-form {
+  display: grid;
+  gap: 8px;
+}
+
+.pset-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pset-empty-card {
+  padding: 12px 14px;
+  border-radius: var(--ps-radius-md);
+  border: 1px dashed var(--ps-line-strong);
+  background: var(--ps-surface);
+  color: var(--ps-muted);
+  font-size: 0.875rem;
+}
+
+.pset-security-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.pset-security-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border-radius: var(--ps-radius-md);
+  border: 1px solid var(--ps-line);
+  background: var(--ps-surface);
+}
+
+.pset-security-card__icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--ps-accent) 28%, var(--ps-card));
+  border: 1px solid var(--ps-line);
+  color: var(--ps-ink);
+}
+
+.pset-security-card__meta {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.pset-security-card__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.pset-security-card__title {
+  font-size: 0.92rem;
+  font-weight: 650;
+  color: var(--ps-ink);
+  overflow-wrap: anywhere;
+}
+
+.pset-security-card__sub {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--ps-muted);
+  line-height: 1.4;
+}
+
+.pset-security-card__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pset-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ps-line);
+  background: var(--ps-card);
+  color: var(--ps-muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.pset-tag--current {
+  background: color-mix(in srgb, var(--ps-accent) 42%, var(--ps-card));
+  border-color: var(--ps-accent-border);
+  color: var(--ps-ink);
+}
+
+.pset-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 12px 14px;
+  border-radius: var(--ps-radius-md);
+  border: 1px solid var(--ps-line);
+  background: var(--ps-surface);
+}
+
+.pset-stepup-chip {
+  flex-shrink: 0;
+}
+
 @media (max-width: 720px) {
   .pset-backdrop {
     padding: 0;
@@ -3678,6 +4410,22 @@ watch(
   .pset-diagnostics__chevron,
   .pset-btn {
     transition: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .pset-security-card {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .pset-security-card__actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+
+  .pset-toggle-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 </style>

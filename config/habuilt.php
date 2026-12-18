@@ -10,6 +10,15 @@ return [
         'action_secret' => env('WEB_PUSH_ACTION_SECRET', ''),
     ],
 
+    'webauthn' => [
+        'rp_name' => env('WEBAUTHN_RP_NAME', 'Habuilt'),
+        'rp_id' => env('WEBAUTHN_RP_ID', ''),
+        'allowed_origins' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('WEBAUTHN_ALLOWED_ORIGINS', '')),
+        ))),
+    ],
+
     'default_habits' => [
         ['name' => '4:00 AM Wake Up & Hydrate', 'points' => 3],
         ['name' => 'Exercise (HIIT)', 'points' => 2],

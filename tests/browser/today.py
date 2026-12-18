@@ -300,13 +300,13 @@ def check_preview_tabs(browser, url):
         rewards_panel = page.get_by_role("tabpanel", name="Rewards", exact=True)
         expect(rewards_panel.get_by_text("3 pts ready")).to_be_visible()
         rewards_panel.get_by_role("button", name="Claim").first.click()
-        expect(rewards_panel.get_by_role("button", name="Claimed").first).to_be_visible()
-        expect(rewards_panel.get_by_text("1 pts ready")).to_be_visible()
+        expect(rewards_panel.get_by_role("button", name="Undo claim").first).to_be_visible()
+        expect(rewards_panel.get_by_text("1 pt ready")).to_be_visible()
         tabs.get_by_role("tab", name="Today", exact=True).click()
         walk_btn.click()
         tabs.get_by_role("tab", name="Rewards", exact=True).click()
-        expect(rewards_panel.get_by_text("1 pts ready")).to_be_visible()
-        expect(rewards_panel.get_by_role("button", name="Claimed")).to_have_count(0)
+        expect(rewards_panel.get_by_text("1 pt ready")).to_be_visible()
+        expect(rewards_panel.get_by_role("button", name="Undo claim")).to_have_count(0)
         expect(rewards_panel.get_by_role("status")).to_contain_text("A sample claim was undone")
 
         tabs.get_by_role("tab", name="Today", exact=True).click()
@@ -322,12 +322,80 @@ def check_preview_tabs(browser, url):
         tabs.get_by_role("tab", name="Today", exact=True).click()
         sample.get_by_role("button", name="Deep focus sprint").click()
         tabs.get_by_role("tab", name="Rewards", exact=True).click()
-        expect(reading.get_by_role("button", name="Claimed")).to_be_visible()
+        expect(reading.get_by_role("button", name="Undo claim")).to_be_visible()
         expect(espresso.get_by_role("button", name="Claim", exact=True)).to_be_disabled()
         expect(rewards_panel.get_by_text("3 pts ready")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         context.close()
         print(f"PASS {width}px preview tabs, focus, and funded reward claims after undo", flush=True)
+
+
+def check_public_phase5_entry(browser, url):
+    for width in (390, 800, 1440):
+        context = browser.new_context(viewport={"width": width, "height": 900}, service_workers="block", reduced_motion="reduce")
+        context.route("**/*", route_public)
+        page = context.new_page()
+        page.goto(url, wait_until="domcontentloaded")
+        expect(page.get_by_role("heading", name="Keep today’s habits.")).to_be_visible()
+        expect(page.get_by_role("tablist", name="Workspace views")).to_be_in_viewport()
+        assert page.locator(".calm-hero-metrics").count() == 0
+        tabs = page.get_by_role("tablist", name="Workspace views")
+        tabs.get_by_role("tab", name="Focus").click()
+        focus = page.get_by_role("tabpanel", name="Focus")
+        expect(focus.get_by_role("button", name="Silent", exact=True)).to_have_attribute("aria-pressed", "true")
+        focus.get_by_role("button", name="Brown Noise", exact=True).click()
+        expect(focus.get_by_role("button", name="Brown Noise", exact=True)).to_have_attribute("aria-pressed", "true")
+        tabs.get_by_role("tab", name="Review").click()
+        expect(page.get_by_role("img", name=pattern("Sample week:"))).to_be_visible()
+
+        page.evaluate("""() => { window.promptCalls = 0; const event = new Event('beforeinstallprompt', { cancelable:true }); event.prompt = async () => {window.promptCalls++}; event.userChoice = Promise.resolve({outcome:'dismissed'}); dispatchEvent(event); }""")
+        page.get_by_role("button", name="All devices", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Install Habuilt")
+        dialog.get_by_role("button", name="Install Habuilt", exact=True).click()
+        expect(dialog.get_by_role("button", name="Install Habuilt", exact=True)).to_have_count(0)
+        assert page.evaluate("window.promptCalls") == 1
+        dialog.get_by_role("button", name="Close modal").click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+
+        ios = browser.new_context(viewport={"width": width, "height": 900}, user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1", service_workers="block", reduced_motion="reduce")
+        ios.route("**/*", route_public)
+        page = ios.new_page()
+        page.goto(url, wait_until="domcontentloaded")
+        page.locator(".calm-landing__actions").get_by_role("button", name="Install on iPhone or iPad").click()
+        dialog = page.get_by_role("dialog", name="Install Habuilt")
+        expect(dialog.get_by_role("button", name="iPhone / iPad (iOS)")).to_have_attribute("aria-pressed", "true")
+        expect(dialog.get_by_text("Tap Share, then Add to Home Screen.", exact=True)).to_be_visible()
+        expect(dialog.get_by_role("link", name="Download APK")).to_have_count(0)
+        ios.close()
+        print(f"PASS {width}px concise landing preview, sample controls, one-shot install prompt and iPhone instructions", flush=True)
+
+
+def check_privacy_sections(browser, url):
+    for width in (390, 800, 1440):
+        context = browser.new_context(viewport={"width": width, "height": 900}, service_workers="block", reduced_motion="reduce")
+        context.route("**/*", route_public)
+        context.route("**/privacy", lambda route: route.fulfill(path="dist/index.html", content_type="text/html"))
+        page = context.new_page()
+        page.goto(url + "privacy", wait_until="domcontentloaded")
+        expect(page.get_by_role("heading", name="Privacy Policy", exact=True)).to_be_visible()
+        contents = page.locator(".toc-sidebar")
+        if width < 1024:
+            assert contents.get_attribute("open") is None
+            contents.locator("summary").press("Enter")
+        navigation = page.get_by_role("navigation", name="Privacy policy sections")
+        expect(navigation).to_be_visible()
+        expect(page.get_by_text("A connected partner can see only Kept or Not yet for your current local day.", exact=False)).to_be_visible()
+        expect(page.get_by_text("Web Push message content is encrypted", exact=False)).to_be_visible()
+        target = navigation.get_by_role("button", name="6. Delete your account")
+        target.press("Enter")
+        heading = page.get_by_role("heading", name="6. Delete your account")
+        expect(heading).to_be_focused()
+        expect(heading).to_be_in_viewport()
+        expect(target).to_have_attribute("aria-current", "location")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px privacy policy navigation, focus and current-day disclosure", flush=True)
 
 
 def check_review_open_slots(browser, url):
@@ -1280,6 +1348,71 @@ def check_reminder_center_and_habit_overrides(browser, url):
         print(f"PASS {width}px Reminder Center lead offset, quiet hours, privacy masking, and habit override", flush=True)
 
 
+def check_notification_owner_scope(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, HABITS)
+        page.goto(url, wait_until="domcontentloaded")
+        expect(today(page).get_by_role("status")).to_have_text("0 of 6 kept")
+        page.evaluate("""async ({owner, date}) => {
+            const cache = await caches.open('habuilt-action-queue');
+            await cache.put('/queued-completions', new Response(JSON.stringify([
+                { ownerId: 'another-account', habitId: 'tidy', completedOn: date },
+                { habitId: 'walk', day: 7 },
+                { ownerId: owner, habitId: 'read', completedOn: '2026-11-07' },
+                { ownerId: owner, habitId: 'water', completedOn: date }
+            ])));
+            navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {data:{type:'HABIT_COMPLETED_VIA_NOTIFICATION',habitId:'plan',day:7}}));
+            navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {data:{type:'HABIT_CHECKIN_QUEUED',ownerId:owner}}));
+        }""", {"owner": USER["id"], "date": "2026-12-07"})
+        expect(today(page).get_by_role("status")).to_have_text("1 of 6 kept")
+        assert modes["post"] == ["water"]
+        context.close()
+        print(f"PASS {width}px stale and other-account notification actions cannot mark a habit; scoped queued action saves", flush=True)
+
+
+def check_reminder_save_retry(browser, url):
+    for width in (390, 800, 1440):
+        context, page, _ = account_context(browser, width, 900, HABITS)
+        attempts = []
+
+        def save_rules(route):
+            if route.request.method != "POST":
+                route.continue_()
+                return
+            attempts.append(route.request.post_data_json)
+            if len(attempts) == 1:
+                route.fulfill(status=503, json={"error": "Temporarily unavailable"})
+            else:
+                route.fulfill(json={"success": True, "preferences": attempts[-1]})
+
+        page.route("**/api/user-settings/reminders", save_rules)
+        page.goto(url, wait_until="domcontentloaded")
+        open_account_view(page, "Settings")
+        dialog = page.get_by_role("dialog", name="Settings", exact=True)
+        fact = dialog.locator(".pset-reminder-fact").filter(has_text="Next scheduled reminder")
+        expect(fact).to_contain_text("12:30")
+        dialog.get_by_role("button", name="10 min before", exact=True).click()
+        dialog.get_by_role("button", name="Quiet hours off", exact=True).click()
+        dialog.get_by_label("Quiet from").fill("06:00")
+        dialog.get_by_label("Quiet until").fill("06:00")
+        save = dialog.get_by_role("button", name="Save reminder rules", exact=True)
+        expect(save).to_be_disabled()
+        expect(dialog.get_by_text("Choose two different times for quiet hours.", exact=True)).to_be_visible()
+        dialog.get_by_label("Quiet from").fill("22:00")
+        save.click()
+        expect(dialog.get_by_text("Couldn’t save reminder rules to your account. Try again.", exact=True)).to_be_visible()
+        expect(save).to_be_enabled()
+        expect(fact).to_contain_text("12:30")
+        save.click()
+        expect(fact).to_contain_text("12:20")
+        expect(save).to_be_disabled()
+        expect(dialog.get_by_text("Couldn’t save reminder rules to your account. Try again.", exact=True)).to_have_count(0)
+        assert attempts[0] == attempts[1]
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px reminder rules validate, retain failed draft, retry and show actual confirmed alert time", flush=True)
+
+
 def check_coach_sharing(browser, url):
     def open_connection(page):
         page.get_by_role("button", name="Account", exact=True).click()
@@ -1488,6 +1621,241 @@ def check_calendar_export(browser, url):
         print(f"PASS {width}px Calm Calendar export (.ics) uses real timed habits and timezone", flush=True)
 
 
+def check_passkeys_and_active_sessions(browser, url):
+    # 1. Public login card exposes passkey autofill + one-tap sign-in.
+    pub_ctx = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block", reduced_motion="reduce")
+    pub_ctx.add_init_script("""(() => {
+      window.PublicKeyCredential = function PublicKeyCredential() {};
+      const mockAssertion = {
+        id: 'cred-pub-1',
+        rawId: new Uint8Array([1, 2, 3]).buffer,
+        type: 'public-key',
+        authenticatorAttachment: 'platform',
+        response: {
+          clientDataJSON: new Uint8Array([4, 5]).buffer,
+          authenticatorData: new Uint8Array([6, 7]).buffer,
+          signature: new Uint8Array([8, 9]).buffer,
+          userHandle: new Uint8Array([10, 11]).buffer,
+        },
+        getClientExtensionResults: () => ({}),
+      };
+      Object.defineProperty(window.CredentialsContainer.prototype, 'get', {
+        configurable: true,
+        writable: true,
+        value: async () => mockAssertion,
+      });
+      Object.defineProperty(window.CredentialsContainer.prototype, 'create', {
+        configurable: true,
+        writable: true,
+        value: async () => mockAssertion,
+      });
+    })()""")
+    passkey_signed_in = {"ok": False}
+
+    def route_auth(route):
+        target = urlsplit(route.request.url)
+        if target.hostname != "127.0.0.1":
+            route.abort()
+            return
+        if target.path == "/api/auth/session":
+            if passkey_signed_in["ok"]:
+                route.fulfill(json={"access_token": "passkey-jwt", "expires_in": 3600, "user": USER})
+            else:
+                route.fulfill(status=401, json={})
+            return
+        if target.path == "/api/auth/passkey/login/options":
+            route.fulfill(json={"challengeToken": "chal-pub-1", "publicKey": {"challenge": "AQIDBA", "rpId": "127.0.0.1", "allowCredentials": []}})
+            return
+        if target.path == "/api/auth/passkey/login/verify":
+            passkey_signed_in["ok"] = True
+            route.fulfill(json={"access_token": "passkey-jwt", "expires_in": 3600, "user": USER})
+            return
+        if target.path == "/api/user-settings":
+            route.fulfill(json={"custom_habits": HABITS, "weekly_reviews": {"listSaved": True}, "updated_at": "2026-12-06", "habit_schedule_history": [{"from": "2026-12-07", "habits": HABITS}]})
+            return
+        if target.path == "/api/habits/check-ins" or target.path == "/api/partner-connections":
+            route.fulfill(json=[])
+            return
+        if target.path.startswith("/api/"):
+            route.fulfill(json={"success": True})
+            return
+        route.continue_()
+
+    pub_ctx.route("**/*", route_auth)
+    pub_ctx.add_init_script(f"localStorage.setItem('habuilt_onboarding_completed_{USER['id']}', 'true')")
+    pub_page = pub_ctx.new_page()
+    pub_page.clock.set_fixed_time(FIXED_TIME)
+    pub_page.goto(url, wait_until="domcontentloaded")
+    email_input = pub_page.get_by_role("textbox", name="Email", exact=True)
+    expect(email_input).to_have_attribute("autocomplete", "email webauthn")
+    passkey_btn = pub_page.get_by_role("button", name="Sign in with a passkey", exact=True)
+    expect(passkey_btn).to_be_visible()
+    passkey_btn.click()
+    expect(today(pub_page)).to_be_visible()
+    assert passkey_signed_in["ok"]
+    pub_ctx.close()
+    print("PASS 390px Auth page passkey autofill attribute and one-tap sign-in", flush=True)
+
+    # 2. Settings -> Account passkeys CRUD, step-up enforcement, and active devices across viewports.
+    for width in (390, 800, 1440):
+        context, page, _ = account_context(browser, width, 900, HABITS)
+        context.add_init_script("""(() => {
+          window.PublicKeyCredential = function PublicKeyCredential() {};
+          const att = {
+            id: 'cred-set-1',
+            rawId: new Uint8Array([1, 2, 3, 4]).buffer,
+            type: 'public-key',
+            authenticatorAttachment: 'platform',
+            response: {
+              clientDataJSON: new Uint8Array([5, 6]).buffer,
+              attestationObject: new Uint8Array([7, 8]).buffer,
+              getTransports: () => ['internal'],
+            },
+            getClientExtensionResults: () => ({}),
+          };
+          const asrt = {
+            id: 'cred-set-1',
+            rawId: new Uint8Array([1, 2, 3, 4]).buffer,
+            type: 'public-key',
+            authenticatorAttachment: 'platform',
+            response: {
+              clientDataJSON: new Uint8Array([5, 6]).buffer,
+              authenticatorData: new Uint8Array([9, 10]).buffer,
+              signature: new Uint8Array([11, 12]).buffer,
+              userHandle: new Uint8Array([13, 14]).buffer,
+            },
+            getClientExtensionResults: () => ({}),
+          };
+          Object.defineProperty(window.CredentialsContainer.prototype, 'create', {
+            configurable: true,
+            writable: true,
+            value: async () => att,
+          });
+          Object.defineProperty(window.CredentialsContainer.prototype, 'get', {
+            configurable: true,
+            writable: true,
+            value: async () => asrt,
+          });
+        })()""")
+        sec_state = {
+            "passkeys": [],
+            "stepUpEnabled": False,
+            "failSessionLoad": True,
+            "sessions": [
+                {"id": "fam-current", "device_label": "Chrome on Windows", "client_type": "web", "auth_method": "password", "is_current": True, "session_started_at": "2026-12-07T03:00:00Z", "last_used_at": "2026-12-07T03:45:00Z"},
+                {"id": "fam-android", "device_label": "Habuilt Android", "client_type": "android", "auth_method": "passkey", "is_current": False, "session_started_at": "2026-12-06T12:00:00Z", "last_used_at": "2026-12-07T01:00:00Z"},
+            ],
+            "stepUpTokens": [],
+        }
+
+        def sec_route(route):
+            target = urlsplit(route.request.url)
+            path = target.path
+            method = route.request.method
+            if path == "/api/auth/passkeys" and method == "GET":
+                route.fulfill(json={"passkeys": sec_state["passkeys"], "stepUpEnabled": sec_state["stepUpEnabled"], "hasPassword": True, "hasGoogle": False})
+                return
+            if path == "/api/auth/sessions" and method == "GET":
+                if sec_state["failSessionLoad"]:
+                    sec_state["failSessionLoad"] = False
+                    route.fulfill(status=503, json={"error": "Could not load active devices."})
+                    return
+                route.fulfill(json={"sessions": sec_state["sessions"]})
+                return
+            if path == "/api/auth/passkeys/register/options" and method == "POST":
+                route.fulfill(json={"challengeToken": "reg-chal", "publicKey": {"challenge": "AQID", "rp": {"name": "Habuilt", "id": "127.0.0.1"}, "user": {"id": "dXNlcg", "name": USER["email"], "displayName": "Beta"}, "pubKeyCredParams": [{"type": "public-key", "alg": -7}]}})
+                return
+            if path == "/api/auth/passkeys/register/verify" and method == "POST":
+                body = route.request.post_data_json
+                pk = {"id": "pk-1", "label": body.get("label") or "Desk Key", "transports": ["internal"], "backedUp": True, "created_at": "2026-12-07T03:45:00Z", "last_used_at": None}
+                sec_state["passkeys"] = [pk]
+                route.fulfill(status=201, json={"success": True, "passkey": pk, "passkeys": sec_state["passkeys"], "stepUpEnabled": sec_state["stepUpEnabled"]})
+                return
+            if path.startswith("/api/auth/passkeys/pk-") and method == "PATCH":
+                body = route.request.post_data_json
+                sec_state["passkeys"][0]["label"] = body["label"]
+                route.fulfill(json={"success": True, "passkeys": sec_state["passkeys"]})
+                return
+            if path == "/api/auth/passkeys/step-up-policy" and method == "POST":
+                body = route.request.post_data_json
+                enabled = bool(body.get("enabled"))
+                if not enabled and sec_state["stepUpEnabled"]:
+                    hdr = route.request.headers.get("x-habuilt-step-up", "")
+                    if hdr not in sec_state["stepUpTokens"]:
+                        route.fulfill(status=403, json={"code": "step_up_required", "error": "Passkey verification required."})
+                        return
+                sec_state["stepUpEnabled"] = enabled
+                route.fulfill(json={"success": True, "passkeys": sec_state["passkeys"], "stepUpEnabled": sec_state["stepUpEnabled"]})
+                return
+            if path == "/api/auth/passkeys/step-up/options" and method == "POST":
+                route.fulfill(json={"challengeToken": "su-chal", "publicKey": {"challenge": "AQID", "rpId": "127.0.0.1", "allowCredentials": [{"type": "public-key", "id": "Y3JlZA"}]}})
+                return
+            if path == "/api/auth/passkeys/step-up/verify" and method == "POST":
+                tok = f"su-tok-{len(sec_state['stepUpTokens']) + 1}"
+                sec_state["stepUpTokens"].append(tok)
+                route.fulfill(json={"success": True, "stepUpToken": tok, "expiresIn": 300})
+                return
+            if path == "/api/auth/sessions/revoke-others" and method == "POST":
+                hdr = route.request.headers.get("x-habuilt-step-up", "")
+                if sec_state["stepUpEnabled"] and hdr not in sec_state["stepUpTokens"]:
+                    route.fulfill(status=403, json={"code": "step_up_required", "error": "Verify with passkey."})
+                    return
+                sec_state["sessions"] = [s for s in sec_state["sessions"] if s["is_current"]]
+                route.fulfill(json={"success": True, "revokedCount": 1, "sessions": sec_state["sessions"]})
+                return
+            if path.startswith("/api/auth/passkeys/pk-") and method == "DELETE":
+                sec_state["passkeys"] = []
+                sec_state["stepUpEnabled"] = False
+                route.fulfill(json={"success": True, "passkeys": [], "stepUpEnabled": False})
+                return
+            route.fallback()
+
+        page.route("**/api/auth/**", sec_route)
+        page.goto(url, wait_until="domcontentloaded")
+        open_account_view(page, "Settings")
+        settings = page.get_by_role("dialog", name="Settings", exact=True)
+        settings.get_by_role("button", name="Account", exact=True).click()
+
+        expect(settings.get_by_role("alert")).to_have_text("Could not load active devices.")
+        expect(settings.get_by_text("No active server sessions found.", exact=True)).to_have_count(0)
+        settings.get_by_role("button", name="Try again", exact=True).click()
+
+        expect(settings.get_by_text("No passkeys saved yet.", exact=True)).to_be_visible()
+        expect(settings.get_by_text("Chrome on Windows", exact=True)).to_be_visible()
+        expect(settings.get_by_text("Habuilt Android", exact=True)).to_be_visible()
+        expect(settings.get_by_text("This device", exact=True)).to_be_visible()
+
+        settings.get_by_role("button", name="Add passkey", exact=True).click()
+        settings.get_by_role("textbox", name="Passkey name", exact=True).fill("Desk Key")
+        settings.get_by_role("button", name="Create passkey", exact=True).click()
+        expect(settings.get_by_text("Desk Key", exact=True)).to_be_visible()
+
+        settings.get_by_role("button", name="Rename passkey Desk Key", exact=True).click()
+        settings.get_by_role("textbox", name="Passkey name", exact=True).fill("Studio Key")
+        settings.get_by_role("button", name="Save", exact=True).click()
+        expect(settings.get_by_text("Studio Key", exact=True)).to_be_visible()
+
+        step_switch = settings.get_by_role("switch").first
+        step_switch.click()
+        expect(step_switch).to_have_attribute("aria-checked", "true")
+
+        # Sign out other devices triggers step-up verification seamlessly.
+        settings.get_by_role("button", name="Sign out other devices", exact=True).click()
+        expect(settings.get_by_text("Habuilt Android", exact=True)).to_have_count(0)
+        expect(settings.get_by_text("Chrome on Windows", exact=True)).to_be_visible()
+
+        step_switch.click()
+        expect(step_switch).to_have_attribute("aria-checked", "false")
+
+        settings.get_by_role("button", name="Remove passkey Studio Key", exact=True).click()
+        expect(settings.get_by_text("No passkeys saved yet.", exact=True)).to_be_visible()
+
+        assert settings.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Settings Account passkeys, step-up challenge, and active devices flow cleanly", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -1501,6 +1869,8 @@ def check():
             check_public_copy(browser, url)
             check_signup_entry(browser, url)
             check_preview_tabs(browser, url)
+            check_public_phase5_entry(browser, url)
+            check_privacy_sections(browser, url)
             context, page, modes = account_context(browser, 390, 844, HABITS, [
                 {"habit_id": "water", "month_key": MONTH, "day": DAY, "points": 1},
             ])
@@ -1617,11 +1987,14 @@ def check():
             check_install_entry(browser, url)
             check_reminder_delivery(browser, url)
             check_reminder_center_and_habit_overrides(browser, url)
+            check_notification_owner_scope(browser, url)
+            check_reminder_save_retry(browser, url)
             check_coach_sharing(browser, url)
             check_calendar_focus(browser, url)
             check_internal_tab_links(browser, url)
             check_calendar_accuracy(browser, url)
             check_calendar_export(browser, url)
+            check_passkeys_and_active_sessions(browser, url)
             browser.close()
     finally:
         server.shutdown()

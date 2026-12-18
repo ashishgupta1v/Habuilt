@@ -1,17 +1,19 @@
 <script setup>
 import { ref } from 'vue';
-import { ArrowLeft, Shield, Lock, Eye, Download, Trash2, FileText, CheckCircle2, Globe, HeartHandshake } from 'lucide-vue-next';
+import { ArrowLeft, Lock, Eye, Download, Trash2, FileText, CheckCircle2, Globe, HeartHandshake } from 'lucide-vue-next';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 import CookieConsentBanner from '@/Components/Legal/CookieConsentBanner.vue';
 
-const lastUpdated = 'November 2, 2026';
+const lastUpdated = 'December 18, 2026';
 const activeSection = ref('data-collection');
+const showContents = typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches;
 
 const scrollToSection = (id) => {
   activeSection.value = id;
   const el = document.getElementById(id);
   if (el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    el.querySelector('h2')?.focus({ preventScroll: true });
   }
 };
 </script>
@@ -43,16 +45,12 @@ const scrollToSection = (id) => {
     <main class="legal-main">
       <!-- Title Banner -->
       <div class="hero-intro">
-        <div class="pill-badge emerald-pill">
-          <Shield class="icon-14" />
-          <span>Sovereign Privacy &amp; Data Security</span>
-        </div>
         <h1 class="legal-title">Privacy Policy</h1>
         <p class="legal-desc">
-          At Habuilt, your personal routines, habit completions, and biometric logs belong solely to you. We believe high-performance software must respect user sovereignty without intrusive ad tracking or data brokers.
+          Habuilt stores your personal routines, check-ins and optional observations so you can track your progress. This policy describes how that data is used, shared and managed.
         </p>
         <div class="legal-meta">
-          <span>Effective Date: {{ lastUpdated }}</span>
+          <span>Last updated {{ lastUpdated }}</span>
           <span>•</span>
           <span>Version: 2.2</span>
         </div>
@@ -60,9 +58,9 @@ const scrollToSection = (id) => {
 
       <div class="legal-grid">
         <!-- Sticky Navigation Sidebar -->
-        <aside class="toc-sidebar">
-          <div class="toc-title">Table of Contents</div>
-          <nav class="toc-nav">
+        <details class="toc-sidebar" :open="showContents">
+          <summary class="toc-title">Table of contents</summary>
+          <nav class="toc-nav" aria-label="Privacy policy sections">
             <button
               v-for="item in [
                 { id: 'data-collection', label: '1. Information We Collect' },
@@ -70,7 +68,7 @@ const scrollToSection = (id) => {
                 { id: 'how-we-use', label: '3. How Your Data is Used' },
                 { id: 'sharing-processors', label: '4. Third-Party Processors' },
                 { id: 'user-rights', label: '5. Your Rights (GDPR & CCPA)' },
-                { id: 'account-deletion', label: '6. Self-Service Account Deletion' },
+                { id: 'account-deletion', label: '6. Delete your account' },
                 { id: 'security-retention', label: '7. Data Security & Storage' },
                 { id: 'contact', label: '8. Contact & Data Officer' }
               ]"
@@ -79,18 +77,19 @@ const scrollToSection = (id) => {
               @click="scrollToSection(item.id)"
               class="toc-btn"
               :class="{ 'active': activeSection === item.id }"
+              :aria-current="activeSection === item.id ? 'location' : undefined"
             >
               {{ item.label }}
             </button>
           </nav>
-        </aside>
+        </details>
 
         <!-- Document Content -->
         <article class="legal-content">
           <CookieConsentBanner editable />
           <!-- Section 1 -->
           <section id="data-collection" class="legal-card">
-            <h2 class="card-heading">
+            <h2 class="card-heading" tabindex="-1">
               <FileText class="icon-18 amber-icon" />
               <span>1. Information We Collect</span>
             </h2>
@@ -98,21 +97,23 @@ const scrollToSection = (id) => {
               We collect information to sync your habits and record streaks. If you connect ZoetiCoach in Insights, Habuilt also shares habit events with that service:
             </p>
             <ul class="styled-list">
-              <li><strong>Account Credentials:</strong> An email address and password, or Google. Passwords are not stored in the app.</li>
+              <li><strong>Account Credentials:</strong> An email address and password, Google, or a passkey public key stored for your account. Passwords are not stored in the app, and passkey biometric templates never leave your device.</li>
+              <li><strong>Active Device Sessions:</strong> Signed-in session family identifiers, browser or Android client type, non-identifying device labels (such as "Chrome on Windows"), sign-in method, and last active timestamps so you can view and revoke signed-in devices. Habuilt does not retain your IP address in session records.</li>
               <li><strong>Habit &amp; Activity Ledger:</strong> Custom habits created, category classifications, check-in timestamps, milestone points, and streak counters.</li>
-              <li><strong>Partner Pairing Information:</strong> When utilizing Universal Partner Pairing, pairing invite codes and shared anchor completion records are synchronized between mutual consent accounts.</li>
+              <li><strong>Partner pairing:</strong> Pairing codes and connection status. A connected partner can see only Kept or Not yet for your current local day. Habit names and notes stay private.</li>
+              <li><strong>Browser reminders:</strong> If you opt in to background Web Push, we store the browser subscription endpoint, encryption keys, device label, signed-in session identifier and delivery metadata. Signing out the associated device stops server-delivered reminders and invalidates their check-in actions.</li>
               <li><strong>Technical Device Data:</strong> Client device type, operating system version (for Capacitor native notifications and widgets), and local timezone to properly schedule daily resets.</li>
             </ul>
           </section>
 
           <!-- Section 2 -->
           <section id="biometric-privacy" class="legal-card">
-            <h2 class="card-heading">
+            <h2 class="card-heading" tabindex="-1">
               <HeartHandshake class="icon-18 emerald-icon" />
               <span>2. Optional Health &amp; Biometric Telemetry</span>
             </h2>
             <p>
-              Habuilt includes longitudinal wellness tracking (e.g., morning joint stiffness minutes, daily hydration volume in milliliters, subjective sleep hours, and energy ratings).
+              Habuilt includes optional observations such as joint stiffness and hydration.
             </p>
             <div class="callout-box emerald-box">
               <strong>Explicit Consent:</strong> Health telemetry is strictly optional. You can track pure daily habits without ever logging biomarkers. Biomarker records are never sold, leased, or disclosed to advertising networks, insurance providers, or health analytics brokers.
@@ -121,14 +122,14 @@ const scrollToSection = (id) => {
 
           <!-- Section 3 -->
           <section id="how-we-use" class="legal-card">
-            <h2 class="card-heading">
+            <h2 class="card-heading" tabindex="-1">
               <CheckCircle2 class="icon-18 sky-icon" />
               <span>3. How Your Data is Used</span>
             </h2>
-            <p>Your data is used solely to provide and improve the Habuilt Operating System:</p>
+            <p>Habuilt uses your data to provide and improve the app.</p>
             <ul class="styled-list">
               <li>Keeping today's checklist, the weekly review, and the points already stored on each check-in.</li>
-              <li>Scheduling reminders on this device or via optional opt-in browser Web Push (end-to-end encrypted via VAPID) at your chosen lead time. You can pause Web Push or mask habit names in Reminders at any time.</li>
+              <li>Scheduling reminders on this device or via optional browser Web Push at your chosen lead time. Web Push message content is encrypted, and VAPID authenticates the sender. You can pause Web Push or hide habit names in Reminders.</li>
               <li>With your opt-in, forwarding new habit events to ZoetiCoach and reading back your adherence. Disconnect in Insights to stop future sharing.</li>
               <li>Syncing progress across multiple devices (phone, desktop web, tablet).</li>
             </ul>
@@ -136,11 +137,11 @@ const scrollToSection = (id) => {
 
           <!-- Section 4 -->
           <section id="sharing-processors" class="legal-card">
-            <h2 class="card-heading">
+            <h2 class="card-heading" tabindex="-1">
               <Globe class="icon-18 indigo-icon" />
               <span>4. Third-Party Infrastructure &amp; Data Processors</span>
             </h2>
-            <p>We work with trusted enterprise-grade infrastructure providers under strict Data Processing Agreements (DPAs):</p>
+            <p>Habuilt uses the following infrastructure and optional integrations.</p>
             <div class="proc-grid">
               <div class="proc-card">
                 <div class="proc-name">Hostinger VPS (KVM 2)</div>
@@ -151,6 +152,10 @@ const scrollToSection = (id) => {
                 <div class="proc-desc">Google confirms the account. Habuilt does not receive the Google password.</div>
               </div>
               <div class="proc-card">
+                <div class="proc-name">Browser push services</div>
+                <div class="proc-desc">If you enable Web Push, your browser's push provider delivers encrypted reminder content to your device.</div>
+              </div>
+              <div class="proc-card">
                 <div class="proc-name">ZoetiCoach</div>
                 <div class="proc-desc">Optional integration. If you connect it, Habuilt shares new habit events and reads your adherence. ZoetiCoach may retain information already sent after you disconnect.</div>
               </div>
@@ -159,14 +164,14 @@ const scrollToSection = (id) => {
 
           <!-- Section 5 -->
           <section id="user-rights" class="legal-card">
-            <h2 class="card-heading">
+            <h2 class="card-heading" tabindex="-1">
               <Download class="icon-18 amber-icon" />
               <span>5. Your Rights Under GDPR &amp; CCPA</span>
             </h2>
             <p>Depending on your location, you have statutory rights regarding your personal information:</p>
             <ul class="styled-list">
               <li><strong>Right to Access:</strong> Request a complete copy of your habit check-ins, custom protocols, and account metadata.</li>
-              <li><strong>Right to Portability:</strong> Download a JSON file of your check-ins, settings, protocols, biomarkers, push subscription metadata, and monthly state from Protocol Settings. The file contains the signed-in account only.</li>
+              <li><strong>Right to Portability:</strong> Download a JSON file of your check-ins, settings, protocols, biomarkers, passkey metadata, active sessions, push subscription metadata, and monthly state from Protocol Settings. The file contains the signed-in account only.</li>
               <li><strong>Right to Rectification:</strong> Edit or correct any inaccurate habit details directly in the interface.</li>
               <li><strong>Right to Erasure:</strong> Delete your account identity, refresh sessions, and all app rows tied to your account.</li>
             </ul>
@@ -174,30 +179,30 @@ const scrollToSection = (id) => {
 
           <!-- Section 6 -->
           <section id="account-deletion" class="legal-card">
-            <h2 class="card-heading">
+            <h2 class="card-heading" tabindex="-1">
               <Trash2 class="icon-18 rose-icon" />
               <span>6. Delete your account</span>
             </h2>
             <p>
-              Signed-in people can delete their own account from Protocol Settings. Deletion atomically removes that person's account identity, active refresh tokens, push subscriptions, push dispatch logs, habit check-ins, settings, protocols, biomarkers, household days, rewards, and partner rows where that person is a party on the Hostinger PostgreSQL database. Browser storage and the phone widget snapshot are not encrypted. Points are not cash.
+              Signed-in people can delete their own account from Protocol Settings. Deletion atomically removes that person's account identity, saved passkeys, active refresh tokens, push subscriptions, push dispatch logs, habit check-ins, settings, protocols, biomarkers, household days, rewards, and partner rows where that person is a party on the Hostinger PostgreSQL database. Browser storage and the phone widget snapshot are not encrypted. Points are not cash.
             </p>
             <div class="callout-box rose-box">
               <div class="callout-title">How to delete your app data:</div>
               <ol class="styled-ol">
-                <li>Open Habuilt and tap <strong>Protocol Settings</strong>.</li>
+                <li>Open Habuilt, then open <strong>Account</strong> and <strong>Settings</strong>.</li>
                 <li>Open the account section.</li>
                 <li>Choose <strong>Delete Account...</strong>.</li>
                 <li>Confirm by typing <code>DELETE</code>.</li>
               </ol>
               <p style="margin-top: 10px; font-size: 16px; opacity: 0.9;">
-                The login identity is removed when the server service-role key is set. Browser storage and widget preferences are cleared in the app after a successful delete, and they are not an encrypted copy of the account.
+                After successful deletion, Habuilt removes your signed-in local session and widget display from this device. Local storage on other devices may need to be cleared separately.
               </p>
             </div>
           </section>
 
           <!-- Section 7 -->
           <section id="security-retention" class="legal-card">
-            <h2 class="card-heading">
+            <h2 class="card-heading" tabindex="-1">
               <Lock class="icon-18 emerald-icon" />
               <span>7. Data Security &amp; Storage Architecture</span>
             </h2>
@@ -211,18 +216,17 @@ const scrollToSection = (id) => {
 
           <!-- Section 8 -->
           <section id="contact" class="legal-card">
-            <h2 class="card-heading">
+            <h2 class="card-heading" tabindex="-1">
               <Eye class="icon-18 amber-icon" />
               <span>8. Contact Us &amp; Data Protection Inquiries</span>
             </h2>
             <p>
-              If you have any questions about this Privacy Policy or wish to contact our Data Protection Officer, please reach out:
+              For questions about this Privacy Policy or your personal information, contact Habuilt.
             </p>
             <div class="contact-box">
               <div><strong style="color: #0C110D;">Data Controller:</strong> Habuilt Inc.</div>
               <div><strong style="color: #0C110D;">Email:</strong> <a href="mailto:privacy@habuilt.com" class="accent-link">privacy@habuilt.com</a></div>
               <div><strong style="color: #0C110D;">Platform:</strong> Habuilt Operating System (habuilt.com)</div>
-              <div><strong style="color: #0C110D;">Response SLA:</strong> Within 48 business hours</div>
             </div>
           </section>
         </article>
@@ -417,7 +421,11 @@ const scrollToSection = (id) => {
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: #3A4338;
-  padding: 0 8px 10px;
+  padding: 12px 8px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.toc-sidebar[open] .toc-title {
   border-bottom: 1px solid #E4E6DC;
   margin-bottom: 10px;
 }
@@ -459,6 +467,7 @@ const scrollToSection = (id) => {
   gap: 32px;
 }
 .legal-card {
+  scroll-margin-top: 100px;
   background: #FFFFFF;
   border: 1px solid #E4E6DC;
   border-radius: 22px;

@@ -100,7 +100,7 @@ import { useDueNowNotifications } from '@/Composables/useDueNowNotifications';
 import { useNativeWidget } from '@/Composables/useNativeWidget';
 import { widgetConfirmedDays, mergeGuestWidgetDays } from '@/lib/widgetSnapshot';
 import { normalizeHabuiltTab } from '@/lib/habuiltDeepLink';
-import { defaultReminderPreferences, normalizeReminderPreferences } from '@/lib/reminderPreferences';
+import { defaultReminderPreferences, normalizeReminderPreferences, effectiveHabitOffsetMinutes, scheduleAlertWithOffset, isTimestampInQuietHours } from '@/lib/reminderPreferences';
 import { useAppBadging } from '@/Composables/useAppBadging';
 import { useCircadianAtmosphere } from '@/Composables/useCircadianAtmosphere';
 import {
@@ -2167,103 +2167,13 @@ if (typeof window !== 'undefined') {
   window.addEventListener(CHECK_IN_SAVED_EVENT, handleCheckInSaved);
 }
 
-// Direct complete habit handler from background notification action
+// Notification check-ins use the same owned-list mutation and confirmation path as Today.
 const markHabitCompletedDirectly = async (habitId, day) => {
+  const target = visibleHabits.value.find(habit => String(habit.id) === String(habitId));
   const numDay = Number(day);
-  const key = keyFor(habitId, numDay);
-  delete pendingCells.value[key];
-
-  const targetHabit = (localHabits.value || []).find(h => String(h.id) === String(habitId))
-    || (allHistoricalHabits.value || []).find(h => String(h.id) === String(habitId));
-  const canonKey = targetHabit ? getCanonicalHabitKey(targetHabit.name) : '';
-
-  localHabits.value = (localHabits.value || []).map(h => {
-    const matchId = String(h.id) === String(habitId);
-    const matchCanon = canonKey && getCanonicalHabitKey(h.name) === canonKey;
-    if (matchId || matchCanon) {
-      const cd = Array.isArray(h.completed_days) ? h.completed_days.map(Number) : [];
-      if (!cd.includes(numDay)) {
-        return { ...h, completed_days: [...cd, numDay] };
-      }
-    }
-    return h;
-  });
-
-  let histFound = false;
-  allHistoricalHabits.value = (allHistoricalHabits.value || []).map(h => {
-    const matchId = String(h.id) === String(habitId);
-    const matchCanon = canonKey && getCanonicalHabitKey(h.name) === canonKey;
-    if (matchId || matchCanon) {
-      histFound = true;
-      const cd = Array.isArray(h.completed_days) ? h.completed_days.map(Number) : [];
-      if (!cd.includes(numDay)) {
-        return { ...h, completed_days: [...cd, numDay] };
-      }
-    }
-    return h;
-  });
-
-  if (!histFound && targetHabit) {
-    allHistoricalHabits.value.push({
-      id: targetHabit.id,
-      name: targetHabit.name,
-      points: Number(targetHabit.points) || 1,
-      completed_days: [numDay],
-      canonicalKey: canonKey,
-    });
-  }
-
-  // Direct fallback patch to localStorage for offline persistence
-  try {
-    const raw = localStorage.getItem(localStateKey.value);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed.habits)) {
-        parsed.habits = parsed.habits.map(h => {
-          const matchId = String(h.id) === String(habitId);
-          const matchCanon = canonKey && getCanonicalHabitKey(h.name) === canonKey;
-          if (matchId || matchCanon) {
-            const cd = Array.isArray(h.completed_days) ? h.completed_days.map(Number) : [];
-            if (!cd.includes(numDay)) {
-              return { ...h, completed_days: [...cd, numDay] };
-            }
-          }
-          return h;
-        });
-        parsed.allHistoricalHabits = allHistoricalHabits.value;
-        localStorage.setItem(localStateKey.value, JSON.stringify(parsed));
-      }
-    }
-  } catch { /* ignore */ }
-
-  saveState();
-  noteStoredCheckIn(habitId, numDay, targetHabit ? (Number(targetHabit.points) || 1) : 1);
-  syncDueNowNotification?.();
-
-  let saved = true;
-  if (effectiveUserId.value && effectiveUserId.value !== 'guest') {
-    const checkInDate = `${props.year}-${String(props.month).padStart(2, '0')}-${String(numDay).padStart(2, '0')}`;
-    saved = await recordHabitCheckIn({
-      userId: effectiveUserId.value,
-      habitId: habitId,
-      habitName: targetHabit ? targetHabit.name : '',
-      monthKey: monthScope.value,
-      day: numDay,
-      completedOn: checkInDate,
-      canonicalKey: canonKey,
-      source: 'notification_or_widget',
-    });
-  }
-
-  if (saved && typeof saved === 'object' && saved.rejected) return;
-
-  const habitName = targetHabit ? targetHabit.name : 'Habit';
-  showToast(`"${habitName}" marked done.`);
-  if (typeof navigator !== 'undefined' && navigator.vibrate) {
-    try {
-      navigator.vibrate([12]);
-    } catch (_) {}
-  }
+  if (!target || !Number.isInteger(numDay) || numDay < 1 || isFutureDay(numDay) || !props.isCurrentMonth) return false;
+  if (hasCompletedDay(target, numDay)) return true;
+  return toggleHabitForDay(target, numDay, true, true);
 };
 
 // ── Milestone 3: 1-Tap Batch Routine Quick Action ──
@@ -2400,6 +2310,7 @@ const writeLocalReminderPreferences = (ownerId, prefs) => {
 
 const reminderPreferences = ref(readLocalReminderPreferences(effectiveUserId.value));
 const reminderPrefsSaving = ref(false);
+const reminderPrefsError = ref('');
 
 watch(effectiveUserId, (ownerId) => {
   reminderPreferences.value = readLocalReminderPreferences(ownerId);
@@ -2434,10 +2345,12 @@ const {
   isCurrentMonth: computed(() => props.isCurrentMonth),
   hasCompletedDay,
   onCompleteHabit: markHabitCompletedDirectly,
+  onRemoteCompletion: () => syncCloudState(true),
   habitTimeSchedule,
   reminderPreferences,
   userId: effectiveUserId,
   onPreferencesLoaded: (prefs) => {
+    if (reminderPrefsSaving.value) return;
     const normalized = normalizeReminderPreferences(prefs);
     reminderPreferences.value = normalized;
     writeLocalReminderPreferences(effectiveUserId.value, normalized);
@@ -2446,38 +2359,42 @@ const {
 
 const handleToggleWebPush = async () => {
   const active = await toggleWebPush();
-  if (active) {
-    showToast('Background Web Push enabled on this browser.');
-  } else if (webPushState.error) {
+  if (webPushState.error) {
     showToast(webPushState.error);
+  } else if (active) {
+    showToast('Background Web Push enabled on this browser.');
   } else {
     showToast('Background Web Push paused on this browser.');
   }
 };
 
 const handleSaveReminderPreferences = async (nextPrefs) => {
+  if (reminderPrefsSaving.value) return;
   const normalized = normalizeReminderPreferences(nextPrefs);
-  reminderPreferences.value = normalized;
-  writeLocalReminderPreferences(effectiveUserId.value, normalized);
-  scheduleDailyHabitAlerts?.(true);
-  pushToNativeWidget();
-
+  reminderPrefsError.value = '';
   if (!signedInPoints()) {
+    reminderPreferences.value = normalized;
+    writeLocalReminderPreferences(effectiveUserId.value, normalized);
+    scheduleDailyHabitAlerts?.(true);
+    pushToNativeWidget();
     showToast('Reminder rules saved on this device.');
     return;
   }
 
   reminderPrefsSaving.value = true;
+  const owner = effectiveUserId.value;
   try {
-    const res = await callLocalApi('/api/user-settings/reminders', 'POST', normalized, { returnError: true });
+    const res = await callLocalApi('/api/user-settings/reminders', 'POST', normalized, { returnError: true, expectedUserId: owner });
+    if (owner !== effectiveUserId.value) return;
     if (res?.success && res.preferences) {
       const serverNormalized = normalizeReminderPreferences(res.preferences);
       reminderPreferences.value = serverNormalized;
       writeLocalReminderPreferences(effectiveUserId.value, serverNormalized);
+      scheduleDailyHabitAlerts?.(true);
       pushToNativeWidget();
       showToast('Reminder rules saved.');
-    } else if (res?.offline || res?.error) {
-      showToast('Reminder rules saved on this device.');
+    } else {
+      reminderPrefsError.value = 'Couldn’t save reminder rules to your account. Try again.';
     }
   } finally {
     reminderPrefsSaving.value = false;
@@ -2518,22 +2435,22 @@ const handleRecheckNotificationPermission = async () => {
 
 const todayReminderSlots = computed(() => {
   const timed = [];
+  const now = currentClock.value;
   for (const { habit } of todayChecklist.value.remaining) {
-    if (habit?.reminderMuted === true) continue;
-    const start = getScheduleForHabit(habit)?.start || habit?.startTime || '';
-    if (start) {
-      const cleanName = String(habit?.name || 'Habit').replace(/^\d{1,2}:\d{2}\s*/, '').trim() || 'Habit';
-      timed.push({ habitId: String(habit.id), time: start, name: cleanName });
-    }
+    const offset = effectiveHabitOffsetMinutes(habit, reminderPreferences.value);
+    const start = getScheduleForHabit(habit)?.start || '';
+    const alert = offset === null ? null : scheduleAlertWithOffset(start, now, offset);
+    if (!alert || alert.triggerTimestamp < now.getTime() || isTimestampInQuietHours(alert.triggerTimestamp, reminderPreferences.value)) continue;
+    const time = `${String(alert.at.getHours()).padStart(2, '0')}:${String(alert.at.getMinutes()).padStart(2, '0')}`;
+    const cleanName = String(habit?.name || 'Habit').replace(/^\d{1,2}:\d{2}\s*/, '').trim() || 'Habit';
+    timed.push({ habitId: String(habit.id), time, name: cleanName, at: alert.triggerTimestamp });
   }
-  timed.sort((a, b) => a.time.localeCompare(b.time));
+  timed.sort((a, b) => a.at - b.at);
   return timed;
 });
 
 const todayNextAlertPreview = computed(() => {
-  const now = currentClock.value;
-  const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  const upcoming = todayReminderSlots.value.find((slot) => slot.time >= clock) || null;
+  const upcoming = todayReminderSlots.value[0] || null;
   const timedCount = todayScheduledHabits.value.filter((habit) => Boolean(getScheduleForHabit(habit)?.start || habit?.startTime)).length;
   return {
     habitId: upcoming?.habitId || '',
@@ -2554,14 +2471,15 @@ const deferredInstallPrompt = ref(null);
 const canInstallPwa = ref(false);
 
 const handleTriggerInstallPwa = async () => {
-  if (deferredInstallPrompt.value) {
+  const prompt = deferredInstallPrompt.value;
+  if (prompt) {
+    deferredInstallPrompt.value = null;
+    canInstallPwa.value = false;
     try {
-      deferredInstallPrompt.value.prompt();
-      const choiceResult = await deferredInstallPrompt.value.userChoice;
+      await prompt.prompt();
+      const choiceResult = await prompt.userChoice;
       if (choiceResult.outcome === 'accepted') {
         showToast('Habuilt is installed.');
-        canInstallPwa.value = false;
-        deferredInstallPrompt.value = null;
       }
     } catch (e) {
       console.warn('Install prompt error:', e);
@@ -3394,7 +3312,7 @@ const syncCloudState = async (force = false) => {
         if (settingsData.enhanced_state) enhancedState.value = { ...enhancedState.value, ...settingsData.enhanced_state };
         if (settingsData.biomarkers && typeof settingsData.biomarkers === 'object') biomarkersState.value = { ...biomarkersState.value, ...settingsData.biomarkers };
         if (settingsData.hydration_ml !== undefined) hydrationMlState.value = Number(settingsData.hydration_ml) || 0;
-        if (settingsData.reminder_preferences && typeof settingsData.reminder_preferences === 'object') {
+        if (!reminderPrefsSaving.value && settingsData.reminder_preferences && typeof settingsData.reminder_preferences === 'object') {
           reminderPreferences.value = normalizeReminderPreferences(settingsData.reminder_preferences);
           writeLocalReminderPreferences(effectiveUserId.value, reminderPreferences.value);
         }
@@ -4902,6 +4820,7 @@ onBeforeUnmount(() => {
         :notifications-enabled="dueNowNotificationsEnabled"
         :permission-state="notificationPermission"
         :can-install-pwa="canInstallPwa"
+        :background-push-enabled="webPushState.subscribed"
         @close="isAppInstallModalOpen = false"
         @toast="msg => showToast(msg)"
         @trigger-install-pwa="handleTriggerInstallPwa"
@@ -5013,6 +4932,7 @@ onBeforeUnmount(() => {
         :reminder-test-pending="reminderTestStatus === 'pending'"
         :reminder-preferences="reminderPreferences"
         :reminder-prefs-saving="reminderPrefsSaving"
+        :reminder-prefs-error="reminderPrefsError"
         :web-push-state="webPushState"
         :progressive-settings="progressiveSettings"
         :tier-thresholds="tierThresholds"

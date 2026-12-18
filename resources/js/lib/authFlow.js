@@ -4,6 +4,7 @@ import {
   getMemoryAccessToken,
   isNativeApp,
 } from './browserSession.js';
+import { getPasskeyAssertion } from './webauthn.js';
 
 export const PASSWORD_RESET_PATH = '/auth/reset-password';
 export const FORGOT_PASSWORD_HASH = '#forgot-password';
@@ -118,6 +119,45 @@ export async function exchangeOAuthCode({ code }) {
     throw new Error('Sign-in did not start a session.');
   }
   return user;
+}
+
+export async function startPasskeySignIn() {
+  const { response, data } = await postAuth('/api/auth/passkey/login/options', {});
+  if (!response.ok || !data?.challengeToken || !data?.publicKey) {
+    throw makeAuthError(data, response.status, 'Passkey sign-in is temporarily unavailable.');
+  }
+  return data;
+}
+
+export async function finishPasskeySignIn({ challengeToken, credential, native = false }) {
+  const { response, data } = await postAuth('/api/auth/passkey/login/verify', {
+    challengeToken,
+    credential,
+    native: Boolean(native),
+  });
+  if (response.redirected || !response.ok) {
+    throw makeAuthError(data, response.status, 'Passkey verification failed. Try again, or use email or Google.');
+  }
+  if (native) {
+    if (typeof data?.redirectUrl !== 'string' || !data.redirectUrl) {
+      throw new Error('Passkey sign-in could not return to Habuilt.');
+    }
+    return { redirectUrl: data.redirectUrl };
+  }
+  const user = await adoptSessionResponse(new Response(JSON.stringify(data), {
+    status: response.status,
+    headers: { 'content-type': 'application/json' },
+  }));
+  if (!user) {
+    throw new Error('Sign-in did not start a session.');
+  }
+  return user;
+}
+
+export async function loginWithPasskey(options = {}) {
+  const { challengeToken, publicKey } = await startPasskeySignIn();
+  const credential = await getPasskeyAssertion(publicKey, options);
+  return finishPasskeySignIn({ challengeToken, credential, native: false });
 }
 
 export async function updateAccountProfile(metadata) {
