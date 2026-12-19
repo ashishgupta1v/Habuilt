@@ -1,4 +1,4 @@
-import { isHabitScheduledOnDate, scheduleDateKey } from './habitSchedule.js';
+import { habitWeeklyTarget, isHabitScheduledOnDate, isIsoDateKey, scheduleDateKey } from './habitSchedule.js';
 import { readHabitSchedule } from './habitEditing.js';
 
 const BYDAY_CODES = {
@@ -89,14 +89,25 @@ export function cleanCalendarHabitName(rawName) {
 
 export function habitRrule(habit) {
   const { type, days } = readHabitSchedule(habit);
-  if (type === 'all') return 'RRULE:FREQ=DAILY';
-  const codes = days.map(day => BYDAY_CODES[day]).filter(Boolean);
-  if (!codes.length) return '';
-  return `RRULE:FREQ=WEEKLY;BYDAY=${codes.join(',')}`;
+  if (type === 'weekly') return '';
+  let base = '';
+  if (type === 'all') {
+    base = 'RRULE:FREQ=DAILY';
+  } else {
+    const codes = days.map(day => BYDAY_CODES[day]).filter(Boolean);
+    if (!codes.length) return '';
+    base = `RRULE:FREQ=WEEKLY;BYDAY=${codes.join(',')}`;
+  }
+  const endsOn = String(habit?.endsOn || '').trim();
+  if (isIsoDateKey(endsOn)) {
+    return `${base};UNTIL=${endsOn.replace(/-/g, '')}T235959Z`;
+  }
+  return base;
 }
 
 export function habitScheduleSummary(habit) {
-  const { type, days } = readHabitSchedule(habit);
+  const { type, days, weeklyTarget } = readHabitSchedule(habit);
+  if (type === 'weekly') return `${weeklyTarget || 3}× per week`;
   if (type === 'all') return 'Every day';
   if (type === 'weekdays') return 'Weekdays';
   if (type === 'weekends') return 'Weekends';
@@ -107,15 +118,21 @@ export function habitScheduleSummary(habit) {
 function firstActiveDateKey(habit, todayKey) {
   const today = parseDateKey(todayKey);
   const paused = String(habit?.pausedUntil || '').trim();
-  const base = /^\d{4}-\d{2}-\d{2}$/.test(paused) && paused > scheduleDateKey(today)
-    ? parseDateKey(paused)
-    : today;
+  const startsOn = String(habit?.startsOn || '').trim();
+  const endsOn = String(habit?.endsOn || '').trim();
+  let baseKey = scheduleDateKey(today);
+  if (isIsoDateKey(paused) && paused > baseKey) baseKey = paused;
+  if (isIsoDateKey(startsOn) && startsOn > baseKey) baseKey = startsOn;
+  if (isIsoDateKey(endsOn) && baseKey > endsOn) return null;
+  const base = parseDateKey(baseKey);
 
   const skipCount = Array.isArray(habit.skippedDates) ? habit.skippedDates.length : 0;
   for (let offset = 0; offset <= 7 * (skipCount + 1); offset += 1) {
     const candidate = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset);
+    const key = scheduleDateKey(candidate);
+    if (isIsoDateKey(endsOn) && key > endsOn) return null;
     if (isHabitScheduledOnDate(habit, candidate)) {
-      return scheduleDateKey(candidate);
+      return key;
     }
   }
   return null;
@@ -129,6 +146,7 @@ export function buildCalendarBlocks({ habits = [], timeScheduleMap = {}, todayKe
   const blocks = [];
   for (const habit of Array.isArray(habits) ? habits : []) {
     if (!habit || !habit.id || habit.archived || habit.isTimed === false) continue;
+    if (habitWeeklyTarget(habit) !== null) continue;
     const mapped = timeScheduleMap?.[habit.id] || null;
     const nameClockMatch = String(habit.name || '').trim().match(/^(\d{1,2}:\d{2})/);
     const rawStart = habit.startTime || mapped?.start || (parseClockMinutes(habit.time) !== null ? habit.time : '') || nameClockMatch?.[1] || '';
@@ -159,6 +177,7 @@ export function buildCalendarBlocks({ habits = [], timeScheduleMap = {}, todayKe
       ? String(habit.pausedUntil).trim()
       : '';
 
+    const endsOn = isIsoDateKey(String(habit.endsOn || '').trim()) ? String(habit.endsOn).trim() : '';
     blocks.push({
       id: String(habit.id),
       title: cleanCalendarHabitName(habit.name),
@@ -171,6 +190,7 @@ export function buildCalendarBlocks({ habits = [], timeScheduleMap = {}, todayKe
       rrule,
       startDateKey,
       endDateKey: addDays(startDateKey, Math.floor(endMins / 1440)),
+      endsOn,
       overnight: endMins >= 1440,
       skippedDates,
       pausedUntil,

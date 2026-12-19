@@ -37,7 +37,7 @@ import {
   settingsColumns,
   unmarkedEmptyList,
 } from '@/lib/savedHabitList';
-import { isHabitScheduledOnDate, scheduleDateKey } from '@/lib/habitSchedule';
+import { habitWeeklyProgress, isHabitDueOnDate, isHabitScheduledOnDate, scheduleDateKey, weekDateKeysForDate } from '@/lib/habitSchedule';
 import { checkInDayCounts, checkInsFromHabits, scheduleDefinitionsOnDate, summarizeSundayReview, summarizeWeekByHabit } from '@/lib/sundayReview';
 import { buildTodayChecklist, todayMutationIds } from '@/lib/todaySummary';
 import { CHECKLIST_REPLACE_COPY, starterListReplacesChecklist } from '@/lib/protocolChecklist';
@@ -1181,14 +1181,46 @@ const visibleHabits = computed(() => (localHabits.value || []).filter(h => !isHa
 const totalHabits = computed(() => visibleHabits.value.length); // MASTER count — every habit the user has, used for the "Master Checklist" toggle only
 
 // Schedule Filtering Engine
+const completedDatesByHabit = computed(() => {
+  const map = new Map();
+  const add = (rawId, dateStr) => {
+    const id = String(rawId ?? '').trim().toLowerCase();
+    if (!id || !dateStr) return;
+    if (!map.has(id)) map.set(id, new Set());
+    map.get(id).add(dateStr);
+  };
+  for (const row of sundayReviewCheckIns.value || []) {
+    add(row?.habit_id, String(row?.completed_on || '').slice(0, 10));
+  }
+  if (!signedInPoints()) {
+    for (const habit of localHabits.value || []) {
+      for (const day of habit.completed_days || []) {
+        const d = Number(day);
+        if (d >= 1 && d <= 31) {
+          add(habit.id, `${monthScope.value}-${String(d).padStart(2, '0')}`);
+        }
+      }
+    }
+  }
+  return map;
+});
+
+const completedDatesForHabit = (habit) => (
+  completedDatesByHabit.value.get(String(habit?.id ?? '').trim().toLowerCase()) || new Set()
+);
+
+const weeklyProgressForHabit = (habit, dayKey = props.today || scheduleDateKey(new Date())) => (
+  habitWeeklyProgress(habit, dayKey, completedDatesForHabit(habit))
+);
+
 const isHabitScheduledForDay = (habit, dayNum) => {
   const date = new Date(props.year, props.month - 1, dayNum);
   const key = scheduleDateKey(date);
   const today = props.today || scheduleDateKey(new Date());
-  if (key >= today) return isHabitScheduledOnDate(habit, date);
+  if (key >= today) return isHabitDueOnDate(habit, date, completedDatesForHabit(habit));
   const historical = scheduleDefinitionsOnDate(key, today, [], habitScheduleHistory.value);
   const definition = historical?.find(entry => String(typeof entry === 'object' ? entry?.id : entry) === String(habit.id));
-  return Boolean(definition && isHabitScheduledOnDate(definition, date))
+  return Boolean(definition && isHabitDueOnDate(definition, date, completedDatesForHabit(habit)))
     || Boolean(habit.completed_days?.some(day => Number(day) === Number(dayNum)));
 };
 
@@ -2532,20 +2564,26 @@ const pushToNativeWidget = () => {
     const snapshotDate = scheduleDateKey(new Date());
     if (snapshotDate.slice(0, 7) !== monthScope.value) return;
     const scheduleMap = buildHabitScheduleMap();
+    const weekKeys = new Set(weekDateKeysForDate(snapshotDate));
     const enrichedHabits = (localHabits.value || []).map(h => {
       const s = scheduleMap[String(h.id)] || getScheduleForHabit(h);
       const recurring = readHabitSchedule(h);
+      const weekCompletedDates = [...completedDatesForHabit(h)].filter(key => weekKeys.has(key)).sort();
       return {
         id: String(h.id),
         name: h.name,
         points: h.points ?? 1,
         completed_days: widgetConfirmedDays(h, monthScope.value, signedInPoints() ? storedCheckInRows.value : null),
+        weekCompletedDates,
         startTime: h.startTime || s?.start || null,
         endTime: h.endTime || s?.end || null,
         archived: isHabitArchived(h),
         scheduleType: recurring.type,
-        daysOfWeek: recurring.days.map(day => day % 7),
+        weeklyTarget: recurring.type === 'weekly' ? (recurring.weeklyTarget || 3) : null,
+        daysOfWeek: recurring.type === 'weekly' ? [] : recurring.days.map(day => day % 7),
         customDays: recurring.type === 'custom' ? recurring.days : null,
+        startsOn: h.startsOn || null,
+        endsOn: h.endsOn || null,
         pausedUntil: h.pausedUntil || null,
         skippedDates: Array.isArray(h.skippedDates) ? h.skippedDates : [],
         reminderOffsetMinutes: h.reminderOffsetMinutes ?? null,
@@ -3691,6 +3729,9 @@ async function submitSingleHabit(habitId, next) {
 function cleanUpdatedHabit(existing, patch) {
   const merged = existing ? { ...existing, ...patch } : { ...patch };
   if (patch.pausedUntil === null) delete merged.pausedUntil;
+  if (patch.startsOn === null) delete merged.startsOn;
+  if (patch.endsOn === null) delete merged.endsOn;
+  if (patch.weeklyTarget === null) delete merged.weeklyTarget;
   if (patch.skippedDates === null) delete merged.skippedDates;
   if (patch.reminderOffsetMinutes === null) delete merged.reminderOffsetMinutes;
   if (patch.reminderMuted === false) delete merged.reminderMuted;
@@ -4324,6 +4365,7 @@ onBeforeUnmount(() => {
         :thresholds="tierThresholds"
         :habit-start="(habit) => getScheduleForHabit(habit)?.start || ''"
         :habit-phase="todayPhaseForHabit"
+        :weekly-progress="weeklyProgressForHabit"
         :category-for="getHabitCategory"
         :category-meta-for="getTaxonomyCategoryMeta"
         @toggle="toggleTodayHabit"
@@ -4485,6 +4527,7 @@ onBeforeUnmount(() => {
             :timeline-grouped-habits="timelineGroupedHabits"
             :schedule-filter-mode="scheduleFilterMode"
             :today-date="reviewDate"
+            :weekly-progress="(habit) => weeklyProgressForHabit(habit, `${props.year}-${String(props.month).padStart(2, '0')}-${String(mobileDay).padStart(2, '0')}`)"
             :scheduled-habits-count="scheduledHabitsCount"
             :total-master-habits-count="totalHabits"
             :is-slot-collapsed="isSlotCollapsed"
@@ -4681,6 +4724,7 @@ onBeforeUnmount(() => {
           :streak-days="sundaySummary.streak"
           :week-days="sundayWeekDays"
           :week-habits="sundayWeekHabits"
+          :weekly-goals="sundaySummary.weekly_goals || []"
           @save-review="saveReviewDraft"
           @edit-habit="handleEditHabitById"
           @toast="msg => showToast(msg)"

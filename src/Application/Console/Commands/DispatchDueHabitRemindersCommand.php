@@ -110,7 +110,9 @@ final class DispatchDueHabitRemindersCommand extends Command
         if (!Schema::hasTable('habit_check_ins')) {
             return [];
         }
-        $from = $localNow->sub(new DateInterval('P1D'))->format('Y-m-d');
+        $yesterday = $localNow->sub(new DateInterval('P1D'))->format('Y-m-d');
+        $monday = $localNow->modify('monday this week')->format('Y-m-d');
+        $from = min($yesterday, $monday);
         $to = $localNow->add(new DateInterval('P1D'))->format('Y-m-d');
         $rows = DB::table('habit_check_ins')
             ->where('user_id', $userId)

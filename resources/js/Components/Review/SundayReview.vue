@@ -29,6 +29,7 @@ const props = defineProps({
   streakDays: { type: Number, default: 0 },
   weekDays: { type: Array, default: () => [] },
   weekHabits: { type: Array, default: () => [] },
+  weeklyGoals: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits([
@@ -265,6 +266,19 @@ const copyWhatsAppDebrief = async () => {
         {{ dayAriaLabel(selectedDay) }}
       </p>
 
+      <div v-if="weeklyGoals.length" class="week-weekly-goals" role="group" aria-label="Weekly goals">
+        <span
+          v-for="goal in weeklyGoals"
+          :key="`wg-${goal.id}`"
+          class="week-weekly-goal-pill"
+          :class="{ 'is-met': goal.met }"
+        >
+          <span>{{ goal.name }}</span>
+          <span class="mono-num">{{ goal.kept }}/{{ goal.effective_target }}</span>
+          <span>{{ goal.met ? 'met' : goal.missed > 0 ? `${goal.missed} missed` : `${goal.remaining} left` }}</span>
+        </span>
+      </div>
+
       <details v-if="weekHabits.length" class="week-checklist-disclosure week-habits-disclosure">
         <summary class="week-checklist-disclosure__trigger">
           <span class="week-checklist-disclosure__title">Week by habit</span>
@@ -278,7 +292,7 @@ const copyWhatsAppDebrief = async () => {
             <div class="week-habit-row__meta">
               <span class="week-habit-row__name">{{ entry.name }}</span>
               <span class="week-habit-row__count mono-num">
-                {{ entry.kept }}/{{ entry.scheduled }} kept<span v-if="entry.missed"> · {{ entry.missed }} missed</span><span v-if="entry.openToday"> · {{ entry.openToday }} open today</span>
+                {{ entry.kept }}/{{ entry.scheduled }} {{ entry.isWeeklyQuota ? 'this week' : 'kept' }}<span v-if="entry.missed"> · {{ entry.missed }} missed</span><span v-if="entry.openToday"> · {{ entry.openToday }} open{{ entry.isWeeklyQuota ? '' : ' today' }}</span>
               </span>
             </div>
             <button
@@ -836,6 +850,31 @@ const copyWhatsAppDebrief = async () => {
   font-size: 0.85rem;
   font-weight: 650;
   color: var(--wr-ink);
+}
+
+.week-weekly-goals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.week-weekly-goal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tier-solid) 40%, var(--wr-summary-border));
+  background: color-mix(in srgb, var(--tier-solid) 10%, var(--surface-card));
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--wr-ink);
+}
+
+.week-weekly-goal-pill.is-met {
+  border-color: color-mix(in srgb, var(--tier-full) 52%, var(--wr-summary-border));
+  background: color-mix(in srgb, var(--tier-full) 16%, var(--surface-card));
 }
 
 .week-summary__day-ratio {

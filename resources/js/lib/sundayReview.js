@@ -4,7 +4,7 @@
  * Historical schedules and saved check-ins are independent.
  */
 
-import { isHabitScheduledOnDate } from './habitSchedule.js';
+import { habitWeeklyTarget, isHabitActiveOnDate, isHabitScheduledOnDate } from './habitSchedule.js';
 
 function parseDay(value) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
@@ -56,7 +56,9 @@ export function checkInDayCounts(date, definitions, keptIds) {
   for (const habit of definitions || []) {
     const rawId = typeof habit === 'object' ? habit?.id ?? habit?.habit_id : habit;
     const id = String(rawId ?? '').trim();
-    if (id && habit?.archived !== true && isHabitScheduledOnDate(habit, date)) scheduled.add(id);
+    if (id && habit?.archived !== true && habitWeeklyTarget(habit) === null && isHabitScheduledOnDate(habit, date)) {
+      scheduled.add(id);
+    }
   }
   return {
     scheduled: scheduled.size,
@@ -86,6 +88,7 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
   let open = 0;
   let missed = 0;
   const days = [];
+  const weeklyTrackers = new Map();
   for (let offset = 0; offset < 7; offset += 1) {
     const dayDate = new Date(weekStart);
     dayDate.setDate(dayDate.getDate() + offset);
@@ -93,6 +96,26 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
     const isToday = key === todayText;
     const isFuture = key > todayText;
     const definitions = scheduleDefinitionsOnDate(key, currentDate || todayText, habits ?? habitIds, history);
+    for (const habit of definitions || []) {
+      if (!habit || typeof habit !== 'object' || habit.archived === true) continue;
+      const target = habitWeeklyTarget(habit);
+      if (target === null) continue;
+      const id = String(habit.id ?? habit.habit_id ?? '').trim();
+      if (!id) continue;
+      if (!weeklyTrackers.has(id)) {
+        weeklyTrackers.set(id, { id, name: String(habit.name || id), target, activeDays: 0, activeDaysLeft: 0 });
+      } else {
+        const current = weeklyTrackers.get(id);
+        current.target = target;
+        if (habit.name) current.name = String(habit.name);
+      }
+      const tracker = weeklyTrackers.get(id);
+      if (isHabitActiveOnDate(habit, dayDate)) {
+        tracker.activeDays += 1;
+        const keptOnDay = !isFuture && Boolean(done.get(key)?.has(id));
+        if ((isFuture || isToday) && !keptOnDay) tracker.activeDaysLeft += 1;
+      }
+    }
     const counts = checkInDayCounts(dayDate, definitions, done.get(key) ?? new Set());
     if (!isFuture) {
       completed += counts.completed;
@@ -111,6 +134,38 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
       isToday,
       isFuture,
     });
+  }
+
+  const weeklyGoals = [];
+  for (const tracker of weeklyTrackers.values()) {
+    let keptThisWeek = 0;
+    for (let offset = 0; offset < 7; offset += 1) {
+      const d = new Date(weekStart);
+      d.setDate(d.getDate() + offset);
+      const k = dayKey(d);
+      if (k <= todayText && done.get(k)?.has(tracker.id)) keptThisWeek += 1;
+    }
+    const effectiveTarget = Math.min(tracker.target, Math.max(tracker.activeDays, Math.min(tracker.target, keptThisWeek)));
+    const remaining = Math.max(0, effectiveTarget - keptThisWeek);
+    const openForHabit = Math.min(remaining, tracker.activeDaysLeft);
+    const missedForHabit = Math.max(0, remaining - tracker.activeDaysLeft);
+    scheduledCompleted += Math.min(keptThisWeek, effectiveTarget);
+    open += openForHabit;
+    missed += missedForHabit;
+    if (effectiveTarget > 0 || keptThisWeek > 0) {
+      weeklyGoals.push({
+        id: tracker.id,
+        name: tracker.name,
+        target: tracker.target,
+        effective_target: effectiveTarget,
+        kept: keptThisWeek,
+        remaining,
+        open: openForHabit,
+        missed: missedForHabit,
+        met: remaining === 0,
+        active_days_left: tracker.activeDaysLeft,
+      });
+    }
   }
 
   let streak = 0;
@@ -135,6 +190,7 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
     missed_slots: missed,
     streak,
     days,
+    weekly_goals: weeklyGoals,
     share_text: `${title}\nCompleted: ${completed}\nOpen today: ${open}\nMissed: ${missed}\nStreak: ${streak} days${coverage}`,
   };
 }
@@ -173,6 +229,7 @@ export function summarizeWeekByHabit({ checkIns = [], habits = [], today, histor
   }
 
   const byHabit = new Map();
+  const weeklyTrackers = new Map();
   for (const habit of habits || []) {
     const id = String(habit?.id ?? '').trim();
     if (!id || habit?.archived === true) continue;
@@ -183,17 +240,43 @@ export function summarizeWeekByHabit({ checkIns = [], habits = [], today, histor
     const dayDate = new Date(weekStart);
     dayDate.setDate(dayDate.getDate() + offset);
     const key = dayKey(dayDate);
-    if (key > todayText) break;
+    const isFuture = key > todayText;
     const definitions = scheduleDefinitionsOnDate(key, currentDate || todayText, habits, history) || [];
     for (const def of definitions) {
       const id = String(typeof def === 'object' ? def?.id ?? def?.habit_id : def).trim();
       const target = byHabit.get(id);
-      if (!target || def?.archived === true || !isHabitScheduledOnDate(def, dayDate)) continue;
+      if (!target || def?.archived === true) continue;
+      const wTarget = habitWeeklyTarget(def);
+      if (wTarget !== null) {
+        if (!weeklyTrackers.has(id)) weeklyTrackers.set(id, { target: wTarget, activeDays: 0, activeDaysLeft: 0 });
+        else weeklyTrackers.get(id).target = wTarget;
+        const tr = weeklyTrackers.get(id);
+        if (isHabitActiveOnDate(def, dayDate)) {
+          tr.activeDays += 1;
+          const keptOnDay = !isFuture && Boolean(doneByHabit.get(id)?.has(key));
+          if ((isFuture || key === todayText) && !keptOnDay) tr.activeDaysLeft += 1;
+        }
+        continue;
+      }
+      if (isFuture || !isHabitScheduledOnDate(def, dayDate)) continue;
       target.scheduled += 1;
       if (doneByHabit.get(id)?.has(key)) target.kept += 1;
       else if (key === todayText) target.openToday += 1;
       else target.missed += 1;
     }
+  }
+
+  for (const [id, tr] of weeklyTrackers.entries()) {
+    const target = byHabit.get(id);
+    if (!target) continue;
+    const kept = doneByHabit.get(id)?.size || 0;
+    const effectiveTarget = Math.min(tr.target, Math.max(tr.activeDays, Math.min(tr.target, kept)));
+    const remaining = Math.max(0, effectiveTarget - kept);
+    target.kept = kept;
+    target.scheduled = effectiveTarget;
+    target.openToday = Math.min(remaining, tr.activeDaysLeft);
+    target.missed = Math.max(0, remaining - tr.activeDaysLeft);
+    target.isWeeklyQuota = true;
   }
 
   return [...byHabit.values()]

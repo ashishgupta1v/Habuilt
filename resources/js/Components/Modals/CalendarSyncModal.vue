@@ -9,6 +9,7 @@ import {
   buildOutlookCalendarUrl,
   resolveCalendarTimeZone,
 } from '@/lib/calendarExport';
+import { habitWeeklyTarget } from '@/lib/habitSchedule';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -40,6 +41,10 @@ const calendarEvents = computed(() =>
     todayKey: props.todayDate,
   })
 );
+
+const skippedWeeklyCount = computed(() => (
+  (props.habits || []).filter(h => h && !h.archived && h.isTimed !== false && habitWeeklyTarget(h) !== null).length
+));
 
 const downloadIcsFile = async () => {
   if (!calendarEvents.value.length || downloading.value) return;
@@ -139,6 +144,9 @@ const copyEventDetails = async (evt) => {
           </button>
         </div>
         <p v-if="hasListDraft" class="calm-cal-draft">This export uses your saved habit list. Save your draft to include changes.</p>
+        <p v-if="skippedWeeklyCount > 0" class="calm-cal-draft">
+          {{ skippedWeeklyCount }} flexible weekly {{ skippedWeeklyCount === 1 ? 'habit stays' : 'habits stay' }} out of calendar exports because {{ skippedWeeklyCount === 1 ? 'it has' : 'they have' }} no fixed weekdays.
+        </p>
         <p v-if="exportError" class="calm-cal-error" role="alert">{{ exportError }}</p>
 
         <div class="calm-cal-body">
@@ -174,6 +182,9 @@ const copyEventDetails = async (evt) => {
                   <span class="calm-cal-badge">{{ evt.scheduleSummary }}</span>
                   <span v-if="evt.startDateKey > todayDate" class="calm-cal-badge calm-cal-badge--paused">
                     Starts {{ evt.startDateKey }}
+                  </span>
+                  <span v-if="evt.endsOn" class="calm-cal-badge">
+                    Ends {{ evt.endsOn }}
                   </span>
                 </div>
                 <p v-if="evt.description" class="calm-cal-desc">{{ evt.description }}</p>

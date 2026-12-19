@@ -176,4 +176,32 @@ class HabitScheduleFilterTest {
         assertEquals(10, next?.leadMinutes)
         assertEquals(cal(2026, Calendar.DECEMBER, 7, 6, 50).timeInMillis, next?.atMillis)
     }
+
+    @Test
+    fun respectsDateBoundsAndCrossMonthWeeklyQuotas() {
+        val dec03Thu = cal(2026, Calendar.DECEMBER, 3) // Thu in week 2026-11-30..2026-12-06
+        val dec04Fri = cal(2026, Calendar.DECEMBER, 4)
+        val dec07Mon = cal(2026, Calendar.DECEMBER, 7)
+
+        val bounded = JSONObject()
+            .put("id", "sprint")
+            .put("startsOn", "2026-12-04")
+            .put("endsOn", "2026-12-06")
+        assertFalse(HabitScheduleFilter.isScheduledOnDate(bounded, dec03Thu))
+        assertTrue(HabitScheduleFilter.isScheduledOnDate(bounded, dec04Fri))
+        assertFalse(HabitScheduleFilter.isScheduledOnDate(bounded, dec07Mon))
+
+        val weekly = JSONObject()
+            .put("id", "gym")
+            .put("scheduleType", "weekly")
+            .put("weeklyTarget", 3)
+            .put(
+                "weekCompletedDates",
+                JSONArray().put("2026-11-30").put("2026-12-02").put("2026-12-03")
+            )
+        // Kept on Thursday (still true on that day), rest on Friday, resets next Monday
+        assertTrue(HabitScheduleFilter.isScheduledOnDate(weekly, dec03Thu))
+        assertFalse(HabitScheduleFilter.isScheduledOnDate(weekly, dec04Fri))
+        assertTrue(HabitScheduleFilter.isScheduledOnDate(weekly, dec07Mon))
+    }
 }

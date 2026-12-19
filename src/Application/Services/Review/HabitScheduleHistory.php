@@ -8,7 +8,18 @@ use DateTimeZone;
 
 final class HabitScheduleHistory
 {
-    private const SCHEDULE_FIELDS = ['scheduleType', 'schedule', 'daysOfWeek', 'customDays', 'days', 'pausedUntil', 'skippedDates'];
+    private const SCHEDULE_FIELDS = [
+        'scheduleType',
+        'schedule',
+        'daysOfWeek',
+        'customDays',
+        'days',
+        'weeklyTarget',
+        'startsOn',
+        'endsOn',
+        'pausedUntil',
+        'skippedDates',
+    ];
 
     public static function read(?object $settings): array
     {
@@ -47,10 +58,19 @@ final class HabitScheduleHistory
                 if (!isset($habit[$field])) {
                     continue;
                 }
-                if ($field === 'pausedUntil') {
-                    $paused = is_string($habit[$field]) ? trim($habit[$field]) : '';
-                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $paused) === 1) {
-                        $schedule[$field] = $paused;
+                if (in_array($field, ['pausedUntil', 'startsOn', 'endsOn'], true)) {
+                    $dateValue = is_string($habit[$field]) ? trim($habit[$field]) : '';
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateValue) === 1) {
+                        $schedule[$field] = $dateValue;
+                    }
+                    continue;
+                }
+                if ($field === 'weeklyTarget') {
+                    if (is_int($habit[$field]) || (is_string($habit[$field]) && is_numeric($habit[$field]))) {
+                        $target = (int) $habit[$field];
+                        if ($target >= 1 && $target <= 6) {
+                            $schedule[$field] = $target;
+                        }
                     }
                     continue;
                 }

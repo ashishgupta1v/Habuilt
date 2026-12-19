@@ -12,7 +12,7 @@ import {
 } from 'lucide-vue-next';
 import { useCategoryTaxonomy } from '@/Composables/useCategoryTaxonomy';
 import { readHabitSchedule } from '@/lib/habitEditing';
-import { scheduleDateKey } from '@/lib/habitSchedule';
+import { isIsoDateKey, scheduleDateKey } from '@/lib/habitSchedule';
 import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 import { normalizeHabitReminderMode, applyHabitReminderMode } from '@/lib/reminderPreferences';
 
@@ -38,8 +38,11 @@ const endTime = ref('06:30');
 const timeSlot = ref('morning'); // 'morning' | 'work' | 'evening' | 'anytime' | 'weekly'
 const category = ref('fitness'); // 'fitness' | 'nutrition' | 'work' | 'family' | 'rest' | 'ops'
 const points = ref(1);
-const scheduleType = ref('all'); // 'all' | 'weekdays' | 'weekends' | 'custom'
+const scheduleType = ref('all'); // 'all' | 'weekdays' | 'weekends' | 'custom' | 'weekly'
 const customDays = ref([1, 2, 3, 4, 5, 6, 7]); // 1=Mon .. 7=Sun
+const weeklyTarget = ref(3); // 1..6 times per Mon-Sun week
+const startsOn = ref('');
+const endsOn = ref('');
 const hint = ref('');
 const pausedUntil = ref('');
 const skippedDates = ref([]);
@@ -247,7 +250,10 @@ watch(() => props.isOpen, (newVal) => {
       }
       const schedule = readHabitSchedule(props.habit);
       scheduleType.value = schedule.type;
-      customDays.value = schedule.days;
+      customDays.value = schedule.days.length ? schedule.days : [1, 2, 3, 4, 5, 6, 7];
+      weeklyTarget.value = schedule.weeklyTarget || 3;
+      startsOn.value = isIsoDateKey(props.habit.startsOn) ? props.habit.startsOn.trim() : '';
+      endsOn.value = isIsoDateKey(props.habit.endsOn) ? props.habit.endsOn.trim() : '';
     } else {
       // Add mode default
       name.value = '';
@@ -260,6 +266,9 @@ watch(() => props.isOpen, (newVal) => {
       isTimed.value = true;
       scheduleType.value = 'all';
       customDays.value = [1, 2, 3, 4, 5, 6, 7];
+      weeklyTarget.value = 3;
+      startsOn.value = '';
+      endsOn.value = '';
 
       if (props.defaultSlot === 'work') {
         startTime.value = '09:00';
@@ -291,12 +300,16 @@ function formValues() {
   const skipped = buildSkippedDates();
   return {
     name: name.value.trim(), points: Number(points.value), category: category.value, hint: hint.value.trim(),
-    pausedUntil: /^\d{4}-\d{2}-\d{2}$/.test(pausedUntil.value.trim()) && pausedUntil.value > effectiveTodayKey.value
+    pausedUntil: isIsoDateKey(pausedUntil.value) && pausedUntil.value > effectiveTodayKey.value
       ? pausedUntil.value.trim() : null,
+    startsOn: isIsoDateKey(startsOn.value) ? startsOn.value.trim() : null,
+    endsOn: isIsoDateKey(endsOn.value) ? endsOn.value.trim() : null,
     skippedDates: skipped.length > 0 ? skipped : null,
     reminder: reminderMode.value,
     timing: isTimed.value ? [true, startTime.value, endTime.value] : [false, timeSlot.value],
-    schedule: [scheduleType.value, ...(scheduleType.value === 'custom' ? customDays.value : [])],
+    schedule: scheduleType.value === 'weekly'
+      ? ['weekly', Number(weeklyTarget.value)]
+      : [scheduleType.value, ...(scheduleType.value === 'custom' ? customDays.value : [])],
   };
 }
 
@@ -329,14 +342,29 @@ function validateHabit(values, changed) {
     invalid('days', 'Choose at least one day.');
     return false;
   }
+  if (changed('schedule') && scheduleType.value === 'weekly') {
+    const target = Number(weeklyTarget.value);
+    if (!Number.isInteger(target) || target < 1 || target > 6) {
+      invalid('weekly-target', 'Choose between 1 and 6 times per week.');
+      return false;
+    }
+  }
+  if ((changed('startsOn') || changed('endsOn')) && values.startsOn && values.endsOn && values.endsOn < values.startsOn) {
+    invalid('ends-on', 'End date must be on or after the start date.');
+    return false;
+  }
   return true;
 }
 
 function scheduleFields() {
   const type = scheduleType.value;
+  if (type === 'weekly') {
+    const target = Math.max(1, Math.min(6, Math.round(Number(weeklyTarget.value) || 3)));
+    return { schedule: 'weekly', scheduleType: 'weekly', weeklyTarget: target, days: [], daysOfWeek: [], customDays: null };
+  }
   const selected = type === 'custom' ? customDays.value : type === 'weekdays' ? [1, 2, 3, 4, 5] : type === 'weekends' ? [6, 7] : [1, 2, 3, 4, 5, 6, 7];
   const days = selected.map(day => day % 7).sort((a, b) => a - b);
-  return { schedule: type, scheduleType: type, days, daysOfWeek: days, customDays: type === 'custom' ? [...selected] : null };
+  return { schedule: type, scheduleType: type, weeklyTarget: null, days, daysOfWeek: days, customDays: type === 'custom' ? [...selected] : null };
 }
 
 function handleSave() {
@@ -346,7 +374,7 @@ function handleSave() {
   if (!validateHabit(values, changed)) return;
 
   const payload = { id: props.habit?.id ?? `c-${crypto.randomUUID?.() || Date.now()}` };
-  for (const field of ['points', 'category', 'hint', 'pausedUntil', 'skippedDates']) {
+  for (const field of ['points', 'category', 'hint', 'pausedUntil', 'startsOn', 'endsOn', 'skippedDates']) {
     if (changed(field)) payload[field] = values[field];
   }
   if (changed('name') || changed('timing')) {
@@ -396,6 +424,8 @@ function duplicateCurrentHabit() {
     timeSlot: isTimed.value ? computedSlot.value : timeSlot.value,
     time: isTimed.value ? startTime.value : timeSlot.value,
     ...scheduleFields(),
+    ...(values.startsOn ? { startsOn: values.startsOn } : {}),
+    ...(values.endsOn ? { endsOn: values.endsOn } : {}),
     archived: false,
   };
   if (reminderMode.value !== 'default') {
@@ -625,6 +655,15 @@ function duplicateCurrentHabit() {
             >
               Custom days
             </button>
+            <button
+              type="button"
+              class="schedule-pill"
+              :class="{ 'schedule-pill--active': scheduleType === 'weekly' }"
+              :aria-pressed="scheduleType === 'weekly'"
+              @click="scheduleType = 'weekly'; clearError()"
+            >
+              Times per week
+            </button>
           </div>
 
           <!-- Custom Days Selector -->
@@ -641,11 +680,31 @@ function duplicateCurrentHabit() {
               {{ day.label }}
             </button>
           </div>
+
+          <!-- Weekly Quota Selector -->
+          <div v-else-if="scheduleType === 'weekly'" id="habit-weekly-target" tabindex="-1" class="habit-weekly-quota">
+            <div class="habit-weekly-quota__row" role="group" aria-label="Times per week">
+              <button
+                v-for="count in [1, 2, 3, 4, 5, 6]"
+                :key="'wqty-' + count"
+                type="button"
+                class="custom-day-btn"
+                :class="{ 'custom-day-btn--active': Number(weeklyTarget) === count }"
+                :aria-pressed="Number(weeklyTarget) === count"
+                @click="weeklyTarget = count; clearError()"
+              >
+                {{ count }}×
+              </button>
+            </div>
+            <p class="habit-pause-hint">
+              Shows on Today until you keep it {{ weeklyTarget }} {{ Number(weeklyTarget) === 1 ? 'time' : 'times' }} each Monday–Sunday week.
+            </p>
+          </div>
         </div>
 
         <details class="habit-form-options">
           <summary>
-            <span>{{ pausedUntil ? `More options (paused until ${pausedUntil})` : 'More options' }}</span>
+            <span>{{ pausedUntil ? `More options (paused until ${pausedUntil})` : (startsOn || endsOn) ? 'More options (date bounds set)' : 'More options' }}</span>
             <ChevronDown class="habit-form-options__chevron icon-xs" aria-hidden="true" />
           </summary>
           <div class="habit-form-options__body">
@@ -676,6 +735,40 @@ function duplicateCurrentHabit() {
                 </button>
               </div>
               <p v-if="!isTimed" class="habit-pause-hint">Applies if you set a start time for this habit.</p>
+            </div>
+            <div class="habit-form-group">
+              <span class="habit-form-label">Active dates <small>(optional)</small></span>
+              <div class="habit-dates-grid">
+                <label class="habit-date-field" for="habit-starts-on">
+                  <span class="time-field-caption">Starts on</span>
+                  <input
+                    id="habit-starts-on"
+                    v-model="startsOn"
+                    type="date"
+                    class="habit-form-input"
+                    @input="clearError()"
+                  />
+                </label>
+                <label class="habit-date-field" for="habit-ends-on">
+                  <span class="time-field-caption">Ends on</span>
+                  <input
+                    id="habit-ends-on"
+                    v-model="endsOn"
+                    type="date"
+                    :min="startsOn || undefined"
+                    class="habit-form-input"
+                    :aria-invalid="invalidField === 'ends-on'"
+                    :aria-describedby="invalidField === 'ends-on' ? 'habit-form-error' : undefined"
+                    @input="clearError()"
+                  />
+                </label>
+              </div>
+              <p v-if="startsOn || endsOn" class="habit-pause-hint">
+                <template v-if="startsOn && endsOn">Active from {{ startsOn }} through {{ endsOn }}.</template>
+                <template v-else-if="startsOn">Starts {{ startsOn }}.</template>
+                <template v-else>Ends after {{ endsOn }}.</template>
+                Past check-ins stay intact.
+              </p>
             </div>
             <div class="habit-form-group">
               <label class="habit-form-label" for="habit-pause-until">Pause with auto-resume</label>
@@ -1280,6 +1373,29 @@ function duplicateCurrentHabit() {
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
   margin-top: 4px;
+}
+
+.habit-weekly-quota {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.habit-weekly-quota__row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.habit-dates-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+.habit-date-field {
+  display: grid;
+  gap: 4px;
 }
 
 .custom-day-btn {

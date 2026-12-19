@@ -36,6 +36,7 @@ const props = defineProps({
   thresholds: { type: Object, default: null },
   habitStart: { type: Function, required: true },
   habitPhase: { type: Function, required: true },
+  weeklyProgress: { type: Function, default: null },
   categoryFor: { type: Function, default: null },
   categoryMetaFor: { type: Function, default: null },
 });
@@ -176,6 +177,13 @@ function displayHabitName(habit) {
 function habitPointsLabel(habit) {
   const pts = Math.max(1, Number(habit?.points) || 1);
   return `+${pts} ${pts === 1 ? 'pt' : 'pts'}`;
+}
+
+function habitWeeklyBadge(habit) {
+  const progress = typeof props.weeklyProgress === 'function' ? props.weeklyProgress(habit) : null;
+  if (!progress) return '';
+  if (progress.quotaMet) return `Goal met (${progress.keptThisWeek}/${progress.effectiveTarget})`;
+  return `${progress.keptThisWeek}/${progress.effectiveTarget} this week`;
 }
 
 function habitHint(habit) {
@@ -336,6 +344,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
                       <span class="today-plan__habit-meta">
                         <span class="today-plan__habit-cat">{{ resolveHabitVisual(habit).label }}</span>
                         <span v-if="habitStart(habit)" class="today-plan__habit-time">{{ habitStart(habit) }}</span>
+                        <span v-if="habitWeeklyBadge(habit)" class="today-plan__habit-weekly">{{ habitWeeklyBadge(habit) }}</span>
                         <span class="today-plan__habit-pts">{{ habitPointsLabel(habit) }}</span>
                         <span
                           v-if="checklist.nextHabitId === habit.id"
@@ -972,11 +981,21 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
 }
 
 .today-plan__habit-time,
+.today-plan__habit-weekly,
 .today-plan__habit-pts {
   color: var(--tp-muted);
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.today-plan__habit-weekly {
+  padding: 0.14rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--tier-solid) 42%, var(--tp-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tier-solid) 12%, var(--tp-surface));
+  color: var(--tp-ink);
+  font-weight: 600;
 }
 
 .today-plan__habit-pts {

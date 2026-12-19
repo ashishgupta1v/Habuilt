@@ -32,6 +32,7 @@ const props = defineProps({
   noteValue: { type: String, default: '' },
   scheduleFilterMode: { type: String, default: 'scheduled' },
   todayDate: { type: String, default: '' },
+  weeklyProgress: { type: Function, default: null },
 });
 
 const emit = defineEmits([
@@ -252,7 +253,18 @@ const cardDynamicStyle = computed(() => ({
           <span v-if="habit.scheduleLabel && scheduleFilterMode === 'all'" class="habit-schedule-badge">
             {{ habit.scheduleLabel }}
           </span>
-          <span v-if="mobileDayIsToday && scheduleFilterMode === 'all' && habit.pausedUntil > todayDate" class="habit-schedule-badge">
+          <span v-if="weeklyProgress?.(habit)" class="habit-schedule-badge habit-schedule-badge--weekly">
+            {{ weeklyProgress(habit).quotaMet
+              ? `Goal met (${weeklyProgress(habit).keptThisWeek}/${weeklyProgress(habit).effectiveTarget})`
+              : `${weeklyProgress(habit).keptThisWeek}/${weeklyProgress(habit).effectiveTarget} this week` }}
+          </span>
+          <span v-if="scheduleFilterMode === 'all' && habit.startsOn && todayDate && habit.startsOn > todayDate" class="habit-schedule-badge">
+            Starts {{ habit.startsOn }}
+          </span>
+          <span v-else-if="scheduleFilterMode === 'all' && habit.endsOn && todayDate && habit.endsOn < todayDate" class="habit-schedule-badge">
+            Ended {{ habit.endsOn }}
+          </span>
+          <span v-else-if="mobileDayIsToday && scheduleFilterMode === 'all' && habit.pausedUntil > todayDate" class="habit-schedule-badge">
             Paused until {{ habit.pausedUntil }}
           </span>
           <span v-else-if="mobileDayIsToday && scheduleFilterMode === 'all' && habit.skippedDates?.includes(todayDate)" class="habit-schedule-badge">
@@ -486,6 +498,12 @@ const cardDynamicStyle = computed(() => ({
   color: var(--text-secondary);
   font-size: 0.72rem;
   font-weight: 650;
+}
+
+.habit-schedule-badge--weekly {
+  background: color-mix(in srgb, var(--tier-solid) 14%, var(--surface-card));
+  border: 1px solid color-mix(in srgb, var(--tier-solid) 38%, var(--surface-border));
+  color: var(--text-primary);
 }
 
 .mobile-daily__card-right {

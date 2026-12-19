@@ -1,4 +1,4 @@
-import { isHabitScheduledOnDate } from './habitSchedule.js';
+import { habitWeeklyTarget, isHabitScheduledOnDate } from './habitSchedule.js';
 import { habitDefinition } from './savedHabitList.js';
 
 export function editDefinitions(habits) {
@@ -13,7 +13,11 @@ export function sameEditDefinitions(left, right) {
 }
 
 export function readHabitSchedule(habit) {
-  const { pausedUntil, skippedDates, ...recurring } = habit || {};
+  const weeklyTarget = habitWeeklyTarget(habit);
+  if (weeklyTarget !== null) {
+    return { type: 'weekly', days: [], weeklyTarget };
+  }
+  const { pausedUntil, skippedDates, startsOn, endsOn, ...recurring } = habit || {};
   const days = [1, 2, 3, 4, 5, 6, 7].filter(day =>
     isHabitScheduledOnDate(recurring, new Date(2024, 0, day))
   );

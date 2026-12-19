@@ -1856,6 +1856,72 @@ def check_passkeys_and_active_sessions(browser, url):
         print(f"PASS {width}px Settings Account passkeys, step-up challenge, and active devices flow cleanly", flush=True)
 
 
+def check_flexible_goals_and_date_bounds(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, [
+            {"id": "daily-walk", "name": "Walk outside", "startTime": "09:00", "endTime": "09:30", "scheduleType": "daily", "points": 1},
+        ])
+        page.goto(url, wait_until="domcontentloaded")
+        expect(today(page).get_by_text("Walk outside", exact=True)).to_be_visible()
+        today(page).get_by_role("button", name="Add habit", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Add a habit", exact=True)
+        dialog.get_by_role("textbox", name="Habit name", exact=True).fill("Strength training")
+        dialog.get_by_role("button", name="Times per week", exact=True).click()
+        dialog.get_by_role("button", name="3×", exact=True).click()
+        dialog.locator("summary").filter(has_text="More options").click()
+        dialog.get_by_label("Starts on", exact=True).fill("2026-12-10")
+        dialog.get_by_label("Ends on", exact=True).fill("2026-12-05")
+        dialog.get_by_role("button", name="Create habit", exact=True).click()
+        expect(dialog.get_by_role("alert")).to_contain_text("End date must be on or after the start date")
+        dialog.get_by_label("Starts on", exact=True).fill("2026-12-07")
+        dialog.get_by_label("Ends on", exact=True).fill("2026-12-31")
+        dialog.get_by_role("button", name="Create habit", exact=True).click()
+        expect(dialog).to_have_count(0)
+
+        expect(today(page).get_by_text("0/3 this week", exact=True)).to_be_visible()
+        saved = next(h for h in modes["settings"]["custom_habits"] if h["name"] == "Strength training")
+        assert saved["scheduleType"] == "weekly" and saved["weeklyTarget"] == 3
+        assert saved["startsOn"] == "2026-12-07" and saved["endsOn"] == "2026-12-31"
+        today(page).get_by_role("button", name="Strength training", exact=False).click()
+        expect(today(page).get_by_role("status")).to_have_text("1 of 2 kept")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+
+        # Verify met quota leaves Today on subsequent day and surfaces in Review & Calendar note.
+        met_habit = {"id": "gym", "name": "Gym session", "startTime": "18:00", "endTime": "19:00", "scheduleType": "weekly", "weeklyTarget": 3, "points": 2}
+        # FIXED_TIME is Monday 2026-12-07 — shift clock to Thursday 2026-12-10 with Mon/Tue/Wed already kept!
+        met_ctx, met_page, _ = account_context(browser, width, 900, [
+            met_habit,
+            {"id": "water", "name": "Drink water", "startTime": "08:00", "endTime": "08:15", "scheduleType": "daily", "points": 1},
+        ], rows=[
+            {"habit_id": "gym", "month_key": "2026-12", "day": 7, "points": 2, "completed_on": "2026-12-07"},
+            {"habit_id": "gym", "month_key": "2026-12", "day": 8, "points": 2, "completed_on": "2026-12-08"},
+            {"habit_id": "gym", "month_key": "2026-12", "day": 9, "points": 2, "completed_on": "2026-12-09"},
+        ])
+        met_page.clock.set_fixed_time(datetime(2026, 12, 10, 3, 45, tzinfo=timezone.utc))
+        met_page.goto(url, wait_until="domcontentloaded")
+        expect(today(met_page).get_by_text("Drink water", exact=True)).to_be_visible()
+        expect(today(met_page).get_by_text("Gym session", exact=True)).to_have_count(0)
+
+        met_page.get_by_role("navigation", name="Habuilt", exact=True).get_by_role("button", name="Review", exact=True).click()
+        goals = met_page.get_by_role("group", name="Weekly goals", exact=True)
+        expect(goals).to_be_visible()
+        expect(goals).to_contain_text("Gym session")
+        expect(goals).to_contain_text("3/3")
+        expect(goals).to_contain_text("met")
+
+        open_account_view(met_page, "Settings")
+        settings = met_page.get_by_role("dialog", name="Settings", exact=True)
+        settings.get_by_role("button", name="Account", exact=True).click()
+        settings.get_by_role("button", name="Calendar export (.ics)", exact=True).click()
+        cal_dialog = met_page.get_by_role("dialog", name="Calendar export (.ics)", exact=True)
+        expect(cal_dialog).to_contain_text("1 flexible weekly habit stays out of calendar exports")
+        expect(cal_dialog.get_by_text("Gym session", exact=True)).to_have_count(0)
+        assert met_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        met_ctx.close()
+        print(f"PASS {width}px flexible weekly quota, date bounds validation, met-goal rest day, Review pill, and Calendar exclusion", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -1995,6 +2061,7 @@ def check():
             check_calendar_accuracy(browser, url)
             check_calendar_export(browser, url)
             check_passkeys_and_active_sessions(browser, url)
+            check_flexible_goals_and_date_bounds(browser, url)
             browser.close()
     finally:
         server.shutdown()

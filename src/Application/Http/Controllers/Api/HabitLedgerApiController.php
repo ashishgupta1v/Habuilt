@@ -1119,6 +1119,29 @@ final class HabitLedgerApiController
                 $points = $habit['points'] + 0;
                 $habit['points'] = (float) $points === (float) (int) $points ? (int) $points : $points;
             }
+            foreach (['startsOn', 'endsOn', 'pausedUntil'] as $dateField) {
+                if (array_key_exists($dateField, $habit)) {
+                    $dateVal = is_string($habit[$dateField]) ? trim($habit[$dateField]) : '';
+                    if ($dateVal === '' || preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateVal) !== 1) {
+                        unset($habit[$dateField]);
+                    } else {
+                        $habit[$dateField] = $dateVal;
+                    }
+                }
+            }
+            $schedType = $habit['scheduleType'] ?? $habit['schedule'] ?? null;
+            if ($schedType === 'weekly') {
+                $rawTarget = $habit['weeklyTarget'] ?? 3;
+                $target = is_numeric($rawTarget) ? (int) $rawTarget : 3;
+                $habit['schedule'] = 'weekly';
+                $habit['scheduleType'] = 'weekly';
+                $habit['weeklyTarget'] = max(1, min(6, $target));
+                $habit['days'] = [];
+                $habit['daysOfWeek'] = [];
+                unset($habit['customDays']);
+            } elseif (array_key_exists('weeklyTarget', $habit)) {
+                unset($habit['weeklyTarget']);
+            }
             $definitions[] = $habit;
         }
 

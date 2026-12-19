@@ -85,6 +85,7 @@ class HabitActionReceiver : BroadcastReceiver() {
                     try {
                         val habitsArr = JSONArray(rawHabits)
                         var habitUpdated = false
+                        var pointsAdded = false
 
                         for (i in 0 until habitsArr.length()) {
                             val h = habitsArr.getJSONObject(i)
@@ -102,12 +103,26 @@ class HabitActionReceiver : BroadcastReceiver() {
                                     cd.put(day)
                                     h.put("completed_days", cd)
                                     habitUpdated = true
+                                    pointsAdded = true
+                                }
+                                val weekDates = h.optJSONArray("weekCompletedDates") ?: JSONArray()
+                                var weekHasDate = false
+                                for (j in 0 until weekDates.length()) {
+                                    if (weekDates.optString(j) == date) {
+                                        weekHasDate = true
+                                        break
+                                    }
+                                }
+                                if (!weekHasDate) {
+                                    weekDates.put(date)
+                                    h.put("weekCompletedDates", weekDates)
+                                    habitUpdated = true
                                 }
                             }
                         }
 
                         if (habitUpdated) {
-                            currentPoints += points
+                            if (pointsAdded) currentPoints += points
                             prefs.edit()
                                 .putString("habits_json", habitsArr.toString())
                                 .putInt("today_points", currentPoints)

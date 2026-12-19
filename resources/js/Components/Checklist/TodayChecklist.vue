@@ -50,6 +50,7 @@ const props = defineProps({
   onTouchEnd: { type: Function, required: true },
   scheduleFilterMode: { type: String, default: 'scheduled' },
   todayDate: { type: String, default: '' },
+  weeklyProgress: { type: Function, default: null },
   scheduledHabitsCount: { type: Number, default: 0 },
   totalMasterHabitsCount: { type: Number, default: 0 },
   currentDay: { type: Number, default: null },
@@ -413,6 +414,7 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
             :note-value="getHabitNote(habit.id, mobileDay)"
             :schedule-filter-mode="scheduleFilterMode"
             :today-date="todayDate"
+            :weekly-progress="weeklyProgress"
             @toggle-check="emit('toggle-habit', habit, mobileDay)"
             @toggle-tier-detail="emit('toggle-tier-detail', habit.id)"
             @set-tier="(t) => emit('set-tier', habit.id, t)"

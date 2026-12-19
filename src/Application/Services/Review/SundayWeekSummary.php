@@ -32,6 +32,8 @@ final class SundayWeekSummary
         $open = 0;
         $missed = 0;
         $days = [];
+        $weeklyTrackers = [];
+
         for ($offset = 0; $offset < 7; $offset++) {
             $dayDate = $weekStart->add(new DateInterval('P'.$offset.'D'));
             $key = $dayDate->format('Y-m-d');
@@ -40,7 +42,36 @@ final class SundayWeekSummary
             $definitions = $key >= $currentDate ? $habitIds : HabitScheduleHistory::onDate($history, $key);
             $scheduled = [];
             foreach ($this->habitEntries($definitions ?? []) as $entry) {
-                if (!$entry['archived'] && $this->scheduledOn($entry['definition'], $dayDate)) {
+                if ($entry['archived']) {
+                    continue;
+                }
+                $target = $this->weeklyTarget($entry['definition']);
+                if ($target !== null) {
+                    $id = $entry['id'];
+                    if (!isset($weeklyTrackers[$id])) {
+                        $weeklyTrackers[$id] = [
+                            'id' => $id,
+                            'name' => (string) ($entry['definition']['name'] ?? $id),
+                            'target' => $target,
+                            'activeDays' => 0,
+                            'activeDaysLeft' => 0,
+                        ];
+                    } else {
+                        $weeklyTrackers[$id]['target'] = $target;
+                        if (isset($entry['definition']['name']) && is_string($entry['definition']['name']) && $entry['definition']['name'] !== '') {
+                            $weeklyTrackers[$id]['name'] = $entry['definition']['name'];
+                        }
+                    }
+                    if ($this->activeOn($entry['definition'], $dayDate)) {
+                        $weeklyTrackers[$id]['activeDays']++;
+                        $keptOnThisDay = !$isFuture && isset($done[$key][$id]);
+                        if (($isFuture || $isToday) && !$keptOnThisDay) {
+                            $weeklyTrackers[$id]['activeDaysLeft']++;
+                        }
+                    }
+                    continue;
+                }
+                if ($this->scheduledOn($entry['definition'], $dayDate)) {
                     $scheduled[$entry['id']] = true;
                 }
             }
@@ -72,6 +103,41 @@ final class SundayWeekSummary
             ];
         }
 
+        $weeklyGoals = [];
+        foreach ($weeklyTrackers as $id => $tracker) {
+            $keptThisWeek = 0;
+            for ($offset = 0; $offset < 7; $offset++) {
+                $key = $weekStart->add(new DateInterval('P'.$offset.'D'))->format('Y-m-d');
+                if ($key <= $today && isset($done[$key][$id])) {
+                    $keptThisWeek++;
+                }
+            }
+            $target = $tracker['target'];
+            $effectiveTarget = min($target, max($tracker['activeDays'], min($target, $keptThisWeek)));
+            $remaining = max(0, $effectiveTarget - $keptThisWeek);
+            $openForHabit = min($remaining, $tracker['activeDaysLeft']);
+            $missedForHabit = max(0, $remaining - $tracker['activeDaysLeft']);
+
+            $scheduledCompleted += min($keptThisWeek, $effectiveTarget);
+            $open += $openForHabit;
+            $missed += $missedForHabit;
+
+            if ($effectiveTarget > 0 || $keptThisWeek > 0) {
+                $weeklyGoals[] = [
+                    'id' => $id,
+                    'name' => $tracker['name'],
+                    'target' => $target,
+                    'effective_target' => $effectiveTarget,
+                    'kept' => $keptThisWeek,
+                    'remaining' => $remaining,
+                    'open' => $openForHabit,
+                    'missed' => $missedForHabit,
+                    'met' => $remaining === 0,
+                    'active_days_left' => $tracker['activeDaysLeft'],
+                ];
+            }
+        }
+
         $streak = 0;
         $cursor = isset($done[$today]) ? $todayDate : $todayDate->sub(new DateInterval('P1D'));
         while (isset($done[$cursor->format('Y-m-d')])) {
@@ -100,6 +166,7 @@ final class SundayWeekSummary
             'missed_slots' => $missed,
             'streak' => $streak,
             'days' => $days,
+            'weekly_goals' => $weeklyGoals,
             'share_text' => $share,
         ];
     }
@@ -107,9 +174,32 @@ final class SundayWeekSummary
     /**
      * @param array<string, mixed> $habit
      */
-    public function scheduledOn(array $habit, DateTimeImmutable $date): bool
+    public function weeklyTarget(array $habit): ?int
+    {
+        $type = $habit['scheduleType'] ?? $habit['schedule'] ?? null;
+        if ($type !== 'weekly') {
+            return null;
+        }
+        $raw = $habit['weeklyTarget'] ?? 3;
+        $num = is_int($raw) || (is_string($raw) && is_numeric($raw)) ? (int) $raw : 3;
+
+        return max(1, min(6, $num));
+    }
+
+    /**
+     * @param array<string, mixed> $habit
+     */
+    public function activeOn(array $habit, DateTimeImmutable $date): bool
     {
         $dateKey = $date->format('Y-m-d');
+        $startsOn = is_string($habit['startsOn'] ?? null) ? trim($habit['startsOn']) : '';
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $startsOn) === 1 && $dateKey < $startsOn) {
+            return false;
+        }
+        $endsOn = is_string($habit['endsOn'] ?? null) ? trim($habit['endsOn']) : '';
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $endsOn) === 1 && $dateKey > $endsOn) {
+            return false;
+        }
         $pausedUntil = is_string($habit['pausedUntil'] ?? null) ? trim($habit['pausedUntil']) : '';
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $pausedUntil) === 1 && $dateKey < $pausedUntil) {
             return false;
@@ -117,6 +207,57 @@ final class SundayWeekSummary
         $skipped = $habit['skippedDates'] ?? null;
         if (is_array($skipped) && in_array($dateKey, $skipped, true)) {
             return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<string, mixed> $habit
+     * @param array<string, array<string, true>> $completedByDate
+     */
+    public function isDueOnDateWithQuota(array $habit, DateTimeImmutable $date, array $completedByDate): bool
+    {
+        if (!$this->scheduledOn($habit, $date)) {
+            return false;
+        }
+        $target = $this->weeklyTarget($habit);
+        if ($target === null) {
+            return true;
+        }
+        $habitId = strtolower(trim((string) ($habit['id'] ?? $habit['habit_id'] ?? '')));
+        $dateKey = $date->format('Y-m-d');
+        if ($habitId !== '' && isset($completedByDate[$dateKey][$habitId])) {
+            return true;
+        }
+        $monday = $date->modify('monday this week');
+        $kept = 0;
+        $activeDays = 0;
+        for ($offset = 0; $offset < 7; $offset++) {
+            $day = $monday->add(new DateInterval('P'.$offset.'D'));
+            $k = $day->format('Y-m-d');
+            if ($this->activeOn($habit, $day)) {
+                $activeDays++;
+            }
+            if ($habitId !== '' && isset($completedByDate[$k][$habitId])) {
+                $kept++;
+            }
+        }
+        $effectiveTarget = min($target, max($activeDays, min($target, $kept)));
+
+        return $effectiveTarget > 0 && $kept < $effectiveTarget;
+    }
+
+    /**
+     * @param array<string, mixed> $habit
+     */
+    public function scheduledOn(array $habit, DateTimeImmutable $date): bool
+    {
+        if (!$this->activeOn($habit, $date)) {
+            return false;
+        }
+        if ($this->weeklyTarget($habit) !== null) {
+            return true;
         }
         $dow = (int) $date->format('w');
         $scheduleType = $habit['scheduleType'] ?? $habit['schedule'] ?? null;
