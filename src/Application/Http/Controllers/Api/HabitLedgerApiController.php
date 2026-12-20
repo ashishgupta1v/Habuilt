@@ -214,6 +214,7 @@ final class HabitLedgerApiController
             'themeMode' => ['sometimes', 'string', 'in:light,dark,system'],
             'highContrast' => ['sometimes', 'boolean'],
             'textSize' => ['sometimes', 'string', 'in:md,lg,xl'],
+            'weekStart' => ['sometimes', 'string', 'in:mon,sun'],
         ]);
 
         if (!Schema::hasTable('user_settings') || !Schema::hasColumn('user_settings', 'appearance_preferences')) {

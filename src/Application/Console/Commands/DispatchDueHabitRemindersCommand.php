@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Jobs\SendWebPushNotification;
+use App\Services\Product\AppearancePreferences;
 use App\Services\Push\ReminderPreferences;
 use App\Services\Push\WebPushService;
 use Carbon\CarbonImmutable;
@@ -73,9 +74,10 @@ final class DispatchDueHabitRemindersCommand extends Command
         $tz = ReminderPreferences::resolveTimeZone($settings->time_zone ?? null);
         $localNow = $nowUtc->setTimezone($tz);
         $prefs = ReminderPreferences::normalize($settings->reminder_preferences ?? null);
-        $completedByDate = $this->completedByDate($userId, $localNow);
+        $weekStartDay = AppearancePreferences::readWeekStart($settings->appearance_preferences ?? null);
+        $completedByDate = $this->completedByDate($userId, $localNow, $weekStartDay);
 
-        $due = ReminderPreferences::dueItemsForMinute($habits, $prefs, $completedByDate, $localNow, $nowEpochMs);
+        $due = ReminderPreferences::dueItemsForMinute($habits, $prefs, $completedByDate, $localNow, $nowEpochMs, $weekStartDay);
         if ($due === []) {
             $this->pruneExpiredSnoozes($userId, $prefs, $nowEpochMs);
 
@@ -105,14 +107,14 @@ final class DispatchDueHabitRemindersCommand extends Command
     /**
      * @return array<string, array<string, true>>
      */
-    private function completedByDate(string $userId, DateTimeImmutable $localNow): array
+    private function completedByDate(string $userId, DateTimeImmutable $localNow, string $weekStartDay = 'mon'): array
     {
         if (!Schema::hasTable('habit_check_ins')) {
             return [];
         }
         $yesterday = $localNow->sub(new DateInterval('P1D'))->format('Y-m-d');
-        $monday = $localNow->modify('monday this week')->format('Y-m-d');
-        $from = min($yesterday, $monday);
+        $weekStart = AppearancePreferences::startOfWeek($localNow, $weekStartDay)->format('Y-m-d');
+        $from = min($yesterday, $weekStart);
         $to = $localNow->add(new DateInterval('P1D'))->format('Y-m-d');
         $query = DB::table('habit_check_ins')
             ->where('user_id', $userId)

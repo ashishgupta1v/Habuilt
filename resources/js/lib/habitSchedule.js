@@ -99,27 +99,27 @@ export function isHabitScheduledForDayNumber(habit, dayNum, year, month) {
   return isHabitScheduledOnDate(habit, new Date(y, m - 1, day));
 }
 
-export function weekDateKeysForDate(date) {
+export function weekDateKeysForDate(date, weekStart = 'mon') {
   const base = date instanceof Date ? new Date(date.getFullYear(), date.getMonth(), date.getDate()) : parseScheduleDate(date);
   if (!base || Number.isNaN(base.getTime())) return [];
-  const weekday = base.getDay();
-  const distance = weekday === 0 ? 6 : weekday - 1;
-  const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() - distance);
+  const weekday = base.getDay(); // Sun=0..Sat=6
+  const distance = String(weekStart).toLowerCase() === 'sun' ? weekday : (weekday === 0 ? 6 : weekday - 1);
+  const start = new Date(base.getFullYear(), base.getMonth(), base.getDate() - distance);
   const keys = [];
   for (let offset = 0; offset < 7; offset += 1) {
-    const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset);
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset);
     keys.push(scheduleDateKey(d));
   }
   return keys;
 }
 
-export function habitWeeklyProgress(habit, date, completedDates) {
+export function habitWeeklyProgress(habit, date, completedDates, weekStart = 'mon') {
   const target = habitWeeklyTarget(habit);
   if (target === null) return null;
   const targetDate = date instanceof Date ? date : parseScheduleDate(date);
   if (!targetDate) return null;
   const dateKey = scheduleDateKey(targetDate);
-  const weekKeys = weekDateKeysForDate(targetDate);
+  const weekKeys = weekDateKeysForDate(targetDate, weekStart);
   const doneSet = completedDates instanceof Set ? completedDates : new Set(completedDates || []);
 
   let keptThisWeek = 0;
@@ -147,10 +147,10 @@ export function habitWeeklyProgress(habit, date, completedDates) {
   };
 }
 
-export function isHabitDueOnDate(habit, date, completedDates) {
+export function isHabitDueOnDate(habit, date, completedDates, weekStart = 'mon') {
   if (!isHabitScheduledOnDate(habit, date)) return false;
   if (!isWeeklyQuotaHabit(habit)) return true;
-  const progress = habitWeeklyProgress(habit, date, completedDates);
+  const progress = habitWeeklyProgress(habit, date, completedDates, weekStart);
   if (!progress) return true;
   return progress.keptOnDate || !progress.quotaMet;
 }

@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Services\Product\AppearancePreferences;
+use App\Services\Push\ReminderPreferences;
+use App\Services\Review\SundayWeekSummary;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -57,6 +62,7 @@ final class AppearancePreferencesTest extends TestCase
                     'themeMode' => 'light',
                     'highContrast' => false,
                     'textSize' => 'md',
+                    'weekStart' => 'mon',
                 ],
             ]);
 
@@ -76,6 +82,9 @@ final class AppearancePreferencesTest extends TestCase
         $this->withHeader('Authorization', 'Bearer '.$token)
             ->postJson('/api/user-settings/appearance', ['textSize' => 'xxl'])
             ->assertStatus(422);
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/user-settings/appearance', ['weekStart' => 'sat'])
+            ->assertStatus(422);
 
         // Save valid preferences
         $this->withHeader('Authorization', 'Bearer '.$token)
@@ -83,6 +92,7 @@ final class AppearancePreferencesTest extends TestCase
                 'themeMode' => 'dark',
                 'highContrast' => true,
                 'textSize' => 'xl',
+                'weekStart' => 'sun',
             ])
             ->assertOk()
             ->assertJson([
@@ -91,6 +101,7 @@ final class AppearancePreferencesTest extends TestCase
                     'themeMode' => 'dark',
                     'highContrast' => true,
                     'textSize' => 'xl',
+                    'weekStart' => 'sun',
                 ],
             ]);
 
@@ -106,6 +117,7 @@ final class AppearancePreferencesTest extends TestCase
                     'themeMode' => 'dark',
                     'highContrast' => true,
                     'textSize' => 'lg',
+                    'weekStart' => 'sun',
                 ],
             ]);
 
@@ -119,19 +131,82 @@ final class AppearancePreferencesTest extends TestCase
             ->assertOk()
             ->assertJson([
                 'configured' => true,
-                'preferences' => ['themeMode' => 'dark', 'highContrast' => true, 'textSize' => 'lg'],
+                'preferences' => ['themeMode' => 'dark', 'highContrast' => true, 'textSize' => 'lg', 'weekStart' => 'sun'],
             ]);
 
         $settings = $this->withHeader('Authorization', 'Bearer '.$token)
             ->getJson('/api/user-settings')
             ->assertOk()
             ->json();
-        $this->assertSame(['themeMode' => 'dark', 'highContrast' => true, 'textSize' => 'lg'], $settings['appearance_preferences']);
+        $this->assertSame(['themeMode' => 'dark', 'highContrast' => true, 'textSize' => 'lg', 'weekStart' => 'sun'], $settings['appearance_preferences']);
 
         $export = $this->withHeader('Authorization', 'Bearer '.$token)
             ->getJson('/api/account-export')
             ->assertOk()
             ->json();
         $this->assertStringContainsString('"themeMode":"dark"', (string) ($export['app']['user_settings']['appearance_preferences'] ?? ''));
+    }
+
+    public function test_week_start_sunday_aligns_summary_api_and_reminders_without_monday_jump_bug(): void
+    {
+        $monday = new DateTimeImmutable('2026-12-07 09:00:00', new DateTimeZone('UTC'));
+        $sunday = new DateTimeImmutable('2026-12-06 09:00:00', new DateTimeZone('UTC'));
+        $this->assertSame('2026-12-06', AppearancePreferences::startOfWeek($monday, 'sun')->format('Y-m-d'));
+        $this->assertSame('2026-12-07', AppearancePreferences::startOfWeek($monday, 'mon')->format('Y-m-d'));
+        $this->assertSame('2026-11-30', AppearancePreferences::startOfWeek($sunday, 'mon')->format('Y-m-d'));
+        $this->assertSame('2026-12-06', AppearancePreferences::startOfWeek($sunday, 'sun')->format('Y-m-d'));
+
+        $gym = [
+            'id' => 'gym',
+            'name' => 'Gym',
+            'startTime' => '09:00',
+            'isTimed' => true,
+            'scheduleType' => 'weekly',
+            'weeklyTarget' => 2,
+        ];
+        $completed = [
+            '2026-12-06' => ['gym' => true],
+            '2026-12-07' => ['gym' => true],
+        ];
+        $tue9 = new DateTimeImmutable('2026-12-08 09:00:00', new DateTimeZone('UTC'));
+        $prefs = ReminderPreferences::normalize(['leadMinutes' => 0]);
+
+        // Monday-first: only Mon Dec 7 counted -> Tue Dec 8 alert still fires!
+        $dueMon = ReminderPreferences::dueItemsForMinute([$gym], $prefs, $completed, $tue9, null, 'mon');
+        $this->assertSame(['gym'], array_column($dueMon, 'habitId'));
+
+        // Sunday-first: Sun Dec 6 + Mon Dec 7 met 2/2 quota -> Tue Dec 8 alert suppressed!
+        $dueSun = ReminderPreferences::dueItemsForMinute([$gym], $prefs, $completed, $tue9, null, 'sun');
+        $this->assertSame([], $dueSun);
+
+        $summary = new SundayWeekSummary();
+        $rows = [
+            ['habit_id' => 'gym', 'completed_on' => '2026-12-06'],
+            ['habit_id' => 'gym', 'completed_on' => '2026-12-07'],
+        ];
+        $history = [['from' => '2026-11-30', 'habits' => [$gym]]];
+        $this->assertSame('2026-12-07', $summary->summarize($rows, [$gym], '2026-12-08', $history, '2026-12-08', 'mon')['week_start']);
+        $this->assertSame(1, $summary->summarize($rows, [$gym], '2026-12-08', $history, '2026-12-08', 'mon')['weekly_goals'][0]['kept']);
+        $this->assertSame('2026-12-06', $summary->summarize($rows, [$gym], '2026-12-08', $history, '2026-12-08', 'sun')['week_start']);
+        $this->assertSame(2, $summary->summarize($rows, [$gym], '2026-12-08', $history, '2026-12-08', 'sun')['weekly_goals'][0]['kept']);
+
+        // End-to-end GET /api/sunday-review honors saved weekStart = 'sun'
+        $userId = '22222222-8888-4888-8888-222222222222';
+        $token = $this->seedUserAndToken($userId, 'weekstart@example.com');
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/user-settings', [
+                'user_id' => $userId,
+                'custom_habits' => [$gym],
+                'weekly_reviews' => ['listSaved' => true],
+            ])->assertOk();
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/user-settings/appearance', ['weekStart' => 'sun'])
+            ->assertOk();
+        $review = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/sunday-review?date=2026-12-08')
+            ->assertOk()
+            ->json();
+        $this->assertSame('2026-12-06', $review['week_start']);
+        $this->assertSame('sun', $review['week_start_day']);
     }
 }

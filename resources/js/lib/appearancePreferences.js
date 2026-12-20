@@ -3,12 +3,18 @@ export const APPEARANCE_CHANGED_EVENT = 'habuilt:appearance-changed';
 
 export const THEME_MODES = ['light', 'dark', 'system'];
 export const TEXT_SIZES = ['md', 'lg', 'xl'];
+export const WEEK_STARTS = ['mon', 'sun'];
 
 export const DEFAULT_APPEARANCE = Object.freeze({
   themeMode: 'light',
   highContrast: false,
   textSize: 'md',
+  weekStart: 'mon',
 });
+
+export function normalizeWeekStart(raw) {
+  return String(raw ?? 'mon').trim().toLowerCase() === 'sun' ? 'sun' : 'mon';
+}
 
 export function normalizeAppearancePreferences(raw) {
   const input = raw && typeof raw === 'object' ? raw : {};
@@ -16,8 +22,9 @@ export function normalizeAppearancePreferences(raw) {
   const themeMode = THEME_MODES.includes(rawMode) ? rawMode : 'light';
   const rawSize = String(input.textSize ?? input.text_size ?? 'md').trim().toLowerCase();
   const textSize = TEXT_SIZES.includes(rawSize) ? rawSize : 'md';
+  const weekStart = normalizeWeekStart(input.weekStart ?? input.week_start);
   const highContrast = Boolean(input.highContrast ?? input.high_contrast ?? false);
-  return { themeMode, highContrast, textSize };
+  return { themeMode, highContrast, textSize, weekStart };
 }
 
 export function readStoredAppearance(storage = typeof localStorage !== 'undefined' ? localStorage : null) {

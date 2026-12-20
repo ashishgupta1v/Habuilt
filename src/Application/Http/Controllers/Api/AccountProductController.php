@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Services\Review\HabitScheduleHistory;
 
 use App\Services\Product\ProductTables;
+use App\Services\Product\AppearancePreferences;
 use App\Services\Product\PartnerDay;
 use App\Services\Review\SundayWeekSummary;
 use App\Support\CurrentUserResolver;
@@ -99,7 +100,11 @@ final class AccountProductController
         }
 
         $today = $this->dayKey($request);
-        $weekStart = (new \DateTimeImmutable($today))->modify('monday this week')->format('Y-m-d');
+        $settings = Schema::hasTable('user_settings')
+            ? DB::table('user_settings')->where('user_id', $userId)->first()
+            : null;
+        $weekStartDay = AppearancePreferences::readWeekStart($settings->appearance_preferences ?? null);
+        $weekStart = AppearancePreferences::startOfWeek(new \DateTimeImmutable($today), $weekStartDay)->format('Y-m-d');
 
         $checkIns = [];
         if (Schema::hasTable('habit_check_ins')) {
@@ -118,17 +123,16 @@ final class AccountProductController
             }
         }
 
-        $settings = Schema::hasTable('user_settings')
-            ? DB::table('user_settings')->where('user_id', $userId)->first()
-            : null;
         $summary = $this->sunday->summarize(
             $checkIns,
             $this->savedHabitDefinitions($settings),
             $today,
             HabitScheduleHistory::read($settings),
             HabitScheduleHistory::localDate($settings),
+            $weekStartDay,
         );
         $summary['week_start'] = $summary['week_start'] ?: $weekStart;
+        $summary['week_start_day'] = $weekStartDay;
 
         return response()->json($summary);
     }

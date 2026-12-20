@@ -234,4 +234,28 @@ class HabitScheduleFilterTest {
         assertEquals(2, sel.targetPoints)
         assertEquals("20 min", HabitScheduleFilter.formatTargetSummary(habits.getJSONObject(1)))
     }
+
+    @Test
+    fun weeklyQuotaRespectsMondayVsSundayWeekStartBoundary() {
+        val tueDec08 = cal(2026, Calendar.DECEMBER, 8, 9, 0)
+        val completed = JSONArray().put("2026-12-06").put("2026-12-07")
+
+        val monHabit = JSONObject()
+            .put("id", "gym")
+            .put("scheduleType", "weekly")
+            .put("weeklyTarget", 2)
+            .put("weekStart", "mon")
+            .put("weekCompletedDates", completed)
+
+        val sunHabit = JSONObject()
+            .put("id", "gym")
+            .put("scheduleType", "weekly")
+            .put("weeklyTarget", 2)
+            .put("weekStart", "sun")
+            .put("weekCompletedDates", completed)
+
+        // Tue 2026-12-08: Mon-first sees only Mon (1/2 -> still scheduled); Sun-first sees Sun+Mon (2/2 -> met!)
+        assertTrue(HabitScheduleFilter.isScheduledOnDate(monHabit, tueDec08))
+        assertFalse(HabitScheduleFilter.isScheduledOnDate(sunHabit, tueDec08))
+    }
 }

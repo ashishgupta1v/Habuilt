@@ -21,10 +21,10 @@ function dayKey(date) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-function mondayOf(date) {
+function weekStartOf(date, weekStart = 'mon') {
   const copy = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const weekday = copy.getDay();
-  const distance = weekday === 0 ? 6 : weekday - 1;
+  const weekday = copy.getDay(); // Sun=0..Sat=6
+  const distance = String(weekStart).toLowerCase() === 'sun' ? weekday : (weekday === 0 ? 6 : weekday - 1);
   copy.setDate(copy.getDate() - distance);
   return copy;
 }
@@ -68,10 +68,10 @@ export function checkInDayCounts(date, definitions, keptIds) {
   };
 }
 
-export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = null, today, history = [], currentDate = today }) {
+export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = null, today, history = [], currentDate = today, weekStart: weekStartPref = 'mon' }) {
   const todayDate = parseDay(today) || new Date();
   const todayText = dayKey(todayDate);
-  const weekStart = mondayOf(todayDate);
+  const weekStart = weekStartOf(todayDate, weekStartPref);
   const start = dayKey(weekStart);
   const done = new Map();
   for (const row of checkIns) {
@@ -214,10 +214,10 @@ export function checkInsFromHabits(habits, year, month) {
   return rows;
 }
 
-export function summarizeWeekByHabit({ checkIns = [], habits = [], today, history = [], currentDate = today }) {
+export function summarizeWeekByHabit({ checkIns = [], habits = [], today, history = [], currentDate = today, weekStart: weekStartPref = 'mon' }) {
   const todayDate = parseDay(today) || new Date();
   const todayText = dayKey(todayDate);
-  const weekStart = mondayOf(todayDate);
+  const weekStart = weekStartOf(todayDate, weekStartPref);
   const doneByHabit = new Map();
   const cutoffDate = dayKey(weekStart);
 

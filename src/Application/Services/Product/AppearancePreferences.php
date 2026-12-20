@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Product;
 
+use DateInterval;
+use DateTimeImmutable;
+
 final class AppearancePreferences
 {
     /** @var list<string> */
@@ -12,17 +15,21 @@ final class AppearancePreferences
     /** @var list<string> */
     public const TEXT_SIZES = ['md', 'lg', 'xl'];
 
-    /** @return array{themeMode: string, highContrast: bool, textSize: string} */
+    /** @var list<string> */
+    public const WEEK_STARTS = ['mon', 'sun'];
+
+    /** @return array{themeMode: string, highContrast: bool, textSize: string, weekStart: string} */
     public static function defaults(): array
     {
         return [
             'themeMode' => 'light',
             'highContrast' => false,
             'textSize' => 'md',
+            'weekStart' => 'mon',
         ];
     }
 
-    /** @return array{themeMode: string, highContrast: bool, textSize: string} */
+    /** @return array{themeMode: string, highContrast: bool, textSize: string, weekStart: string} */
     public static function normalize(mixed $raw): array
     {
         if (is_string($raw)) {
@@ -41,6 +48,11 @@ final class AppearancePreferences
             $textSize = 'md';
         }
 
+        $weekStart = strtolower(trim((string) ($input['weekStart'] ?? $input['week_start'] ?? 'mon')));
+        if (!in_array($weekStart, self::WEEK_STARTS, true)) {
+            $weekStart = 'mon';
+        }
+
         $highContrastRaw = $input['highContrast'] ?? $input['high_contrast'] ?? false;
         $highContrast = filter_var($highContrastRaw, FILTER_VALIDATE_BOOLEAN);
 
@@ -48,6 +60,23 @@ final class AppearancePreferences
             'themeMode' => $themeMode,
             'highContrast' => $highContrast,
             'textSize' => $textSize,
+            'weekStart' => $weekStart,
         ];
+    }
+
+    public static function readWeekStart(mixed $raw): string
+    {
+        return self::normalize($raw)['weekStart'];
+    }
+
+    /**
+     * Explicit day-of-week arithmetic avoids PHP's `modify('sunday this week')` jump on Mondays.
+     */
+    public static function startOfWeek(DateTimeImmutable $date, string $weekStart = 'mon'): DateTimeImmutable
+    {
+        $dow = (int) $date->format('w'); // Sunday=0 .. Saturday=6
+        $offset = $weekStart === 'sun' ? $dow : (($dow + 6) % 7);
+
+        return $offset > 0 ? $date->sub(new DateInterval('P'.$offset.'D')) : $date;
     }
 }

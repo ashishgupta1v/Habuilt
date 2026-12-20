@@ -25,16 +25,20 @@ test('appearancePreferences normalizes, persists, resolves system theme, and app
     themeMode: 'light',
     highContrast: true,
     textSize: 'md',
+    weekStart: 'mon',
   });
+  assert.equal(normalizeAppearancePreferences({ weekStart: 'sun' }).weekStart, 'sun');
+  assert.equal(normalizeAppearancePreferences({ weekStart: 'sat' }).weekStart, 'mon');
 
   const storage = memoryStorage();
   assert.deepEqual(readStoredAppearance(storage), DEFAULT_APPEARANCE);
 
-  writeStoredAppearance({ themeMode: 'system', highContrast: true, textSize: 'xl' }, storage);
+  writeStoredAppearance({ themeMode: 'system', highContrast: true, textSize: 'xl', weekStart: 'sun' }, storage);
   assert.deepEqual(readStoredAppearance(storage), {
     themeMode: 'system',
     highContrast: true,
     textSize: 'xl',
+    weekStart: 'sun',
   });
 
   const darkWin = {

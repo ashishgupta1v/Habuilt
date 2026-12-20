@@ -882,6 +882,7 @@ const weeklyReview = ref(createDefaultWeeklyReview());
 const appearancePreferences = ref(readStoredAppearance());
 const appearanceSaving = ref(false);
 const appearanceError = ref('');
+const weekStart = computed(() => (appearancePreferences.value.weekStart === 'sun' ? 'sun' : 'mon'));
 const darkMode = computed(() => resolveEffectiveTheme(appearancePreferences.value.themeMode) === 'dark');
 
 const applyTheme = () => {
@@ -1232,17 +1233,17 @@ const completedDatesForHabit = (habit) => (
 );
 
 const weeklyProgressForHabit = (habit, dayKey = props.today || scheduleDateKey(new Date())) => (
-  habitWeeklyProgress(habit, dayKey, completedDatesForHabit(habit))
+  habitWeeklyProgress(habit, dayKey, completedDatesForHabit(habit), weekStart.value)
 );
 
 const isHabitScheduledForDay = (habit, dayNum) => {
   const date = new Date(props.year, props.month - 1, dayNum);
   const key = scheduleDateKey(date);
   const today = props.today || scheduleDateKey(new Date());
-  if (key >= today) return isHabitDueOnDate(habit, date, completedDatesForHabit(habit));
+  if (key >= today) return isHabitDueOnDate(habit, date, completedDatesForHabit(habit), weekStart.value);
   const historical = scheduleDefinitionsOnDate(key, today, [], habitScheduleHistory.value);
   const definition = historical?.find(entry => String(typeof entry === 'object' ? entry?.id : entry) === String(habit.id));
-  return Boolean(definition && isHabitDueOnDate(definition, date, completedDatesForHabit(habit)))
+  return Boolean(definition && isHabitDueOnDate(definition, date, completedDatesForHabit(habit), weekStart.value))
     || Boolean(habit.completed_days?.some(day => Number(day) === Number(dayNum)));
 };
 
@@ -1790,6 +1791,7 @@ const localSundaySummary = computed(() => summarizeSundayReview({
   habits: visibleHabits.value,
   history: habitScheduleHistory.value,
   checkIns: sundayReviewCheckIns.value,
+  weekStart: weekStart.value,
 }));
 
 const sundayWeekHabits = computed(() => summarizeWeekByHabit({
@@ -1797,10 +1799,12 @@ const sundayWeekHabits = computed(() => summarizeWeekByHabit({
   habits: visibleHabits.value,
   history: habitScheduleHistory.value,
   checkIns: sundayReviewCheckIns.value,
+  weekStart: weekStart.value,
 }));
 
 const sundaySummary = computed(() => (
   serverSundaySummary.value?.week_end === reviewDate.value
+  && (!serverSundaySummary.value?.week_start_day || serverSundaySummary.value.week_start_day === weekStart.value)
     ? serverSundaySummary.value
     : localSundaySummary.value
 ));
@@ -2544,12 +2548,18 @@ const handleToggleWebPush = async () => {
 };
 
 const handleSaveAppearancePreferences = async (nextPrefs) => {
+  const prevWeekStart = weekStart.value;
   const normalized = normalizeAppearancePreferences(nextPrefs ?? DEFAULT_APPEARANCE);
+  const weekStartChanged = normalized.weekStart !== prevWeekStart;
   appearanceError.value = '';
   appearancePreferences.value = normalized;
   writeStoredAppearance(normalized);
   applyAppearance(normalized, { broadcast: true });
   setCircadianMode(activeCircadianMode.value);
+  if (weekStartChanged) {
+    serverSundaySummary.value = null;
+    pushToNativeWidget();
+  }
 
   if (!signedInPoints()) {
     return;
@@ -2569,6 +2579,10 @@ const handleSaveAppearancePreferences = async (nextPrefs) => {
       writeStoredAppearance(serverNormalized);
       applyAppearance(serverNormalized, { broadcast: true });
       setCircadianMode(activeCircadianMode.value);
+      if (weekStartChanged || serverNormalized.weekStart !== prevWeekStart) {
+        pushToNativeWidget();
+        void refreshSundayReview();
+      }
     } else if (res?.offline) {
       appearanceError.value = 'Saved on this device. Will sync when you reconnect.';
     } else {
@@ -2743,7 +2757,7 @@ const pushToNativeWidget = () => {
     const snapshotDate = scheduleDateKey(new Date());
     if (snapshotDate.slice(0, 7) !== monthScope.value) return;
     const scheduleMap = buildHabitScheduleMap();
-    const weekKeys = new Set(weekDateKeysForDate(snapshotDate));
+    const weekKeys = new Set(weekDateKeysForDate(snapshotDate, weekStart.value));
     const enrichedHabits = (localHabits.value || []).map(h => {
       const s = scheduleMap[String(h.id)] || getScheduleForHabit(h);
       const recurring = readHabitSchedule(h);
@@ -2754,6 +2768,7 @@ const pushToNativeWidget = () => {
         points: h.points ?? 1,
         completed_days: widgetConfirmedDays(h, monthScope.value, signedInPoints() ? storedCheckInRows.value : null),
         weekCompletedDates,
+        weekStart: weekStart.value,
         startTime: h.startTime || s?.start || null,
         endTime: h.endTime || s?.end || null,
         archived: isHabitArchived(h),
@@ -4775,6 +4790,7 @@ onBeforeUnmount(() => {
           :month="props.month"
           :year="props.year"
           :selected-day="mobileDay"
+          :week-start="weekStart"
           :can-go-back="props.canNavigatePrevMonth"
           :can-go-forward="props.canNavigateNextMonth && !props.isCurrentMonth && !props.isFutureMonth"
           @previous-month="emit('navigate-month', props.previousMonth)"
@@ -4816,6 +4832,7 @@ onBeforeUnmount(() => {
           :current-day="props.currentDay"
           :habits="localHabits"
           :display-name="displayName"
+          :week-start="weekStart"
           @update:hovered-heatmap-day="val => hoveredHeatmapDay = val"
           @select-heatmap-day="showHabitDay"
           @open-habits="shellTab = 'habits'"
@@ -5048,6 +5065,7 @@ onBeforeUnmount(() => {
         :habit="editingHabitTarget"
         :habit-timing="getScheduleForHabit(editingHabitTarget)"
         :today-date="reviewDate"
+        :week-start="weekStart"
         :saving="habitEditSaving"
         :recovering="recoveringHabitEdit"
         :default-slot="defaultSlotForNewHabit"

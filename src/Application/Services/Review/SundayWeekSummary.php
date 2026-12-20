@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Review;
 
+use App\Services\Product\AppearancePreferences;
 use DateInterval;
 use DateTimeImmutable;
 
@@ -13,10 +14,16 @@ final class SundayWeekSummary
      * @param array<int, array{habit_id?: string, completed_on?: string}> $checkIns
      * @param array<int, string|array<string, mixed>> $habitIds
      */
-    public function summarize(array $checkIns, array $habitIds, string $today, array $history, string $currentDate): array
-    {
+    public function summarize(
+        array $checkIns,
+        array $habitIds,
+        string $today,
+        array $history,
+        string $currentDate,
+        string $weekStartDay = 'mon',
+    ): array {
         $todayDate = new DateTimeImmutable($today);
-        $weekStart = $todayDate->modify('monday this week');
+        $weekStart = AppearancePreferences::startOfWeek($todayDate, $weekStartDay);
         $done = [];
         foreach ($checkIns as $row) {
             $date = substr((string) ($row['completed_on'] ?? ''), 0, 10);
@@ -216,7 +223,7 @@ final class SundayWeekSummary
      * @param array<string, mixed> $habit
      * @param array<string, array<string, true>> $completedByDate
      */
-    public function isDueOnDateWithQuota(array $habit, DateTimeImmutable $date, array $completedByDate): bool
+    public function isDueOnDateWithQuota(array $habit, DateTimeImmutable $date, array $completedByDate, string $weekStartDay = 'mon'): bool
     {
         if (!$this->scheduledOn($habit, $date)) {
             return false;
@@ -230,11 +237,11 @@ final class SundayWeekSummary
         if ($habitId !== '' && isset($completedByDate[$dateKey][$habitId])) {
             return true;
         }
-        $monday = $date->modify('monday this week');
+        $weekStart = AppearancePreferences::startOfWeek($date, $weekStartDay);
         $kept = 0;
         $activeDays = 0;
         for ($offset = 0; $offset < 7; $offset++) {
-            $day = $monday->add(new DateInterval('P'.$offset.'D'));
+            $day = $weekStart->add(new DateInterval('P'.$offset.'D'));
             $k = $day->format('Y-m-d');
             if ($this->activeOn($habit, $day)) {
                 $activeDays++;

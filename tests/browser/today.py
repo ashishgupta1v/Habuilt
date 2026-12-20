@@ -83,13 +83,13 @@ def account_context(browser, width, height, habits, rows=(), *, schedule_history
         if path == "/api/user-settings/appearance":
             if route.request.method == "POST":
                 payload = route.request.post_data_json or {}
-                current = dict(settings.get("appearance_preferences") or {"themeMode": "light", "highContrast": False, "textSize": "md"})
+                current = dict(settings.get("appearance_preferences") or {"themeMode": "light", "highContrast": False, "textSize": "md", "weekStart": "mon"})
                 current.update(payload)
                 settings["appearance_preferences"] = current
                 route.fulfill(json={"success": True, "preferences": current})
             else:
                 prefs = settings.get("appearance_preferences")
-                route.fulfill(json={"configured": prefs is not None, "preferences": prefs or {"themeMode": "light", "highContrast": False, "textSize": "md"}})
+                route.fulfill(json={"configured": prefs is not None, "preferences": prefs or {"themeMode": "light", "highContrast": False, "textSize": "md", "weekStart": "mon"}})
             return
         if path == "/api/user-settings" and route.request.method == "GET":
             route.fulfill(json=settings)
@@ -2055,11 +2055,15 @@ def check_appearance_and_accessibility(browser, url):
         expect(page.locator("html")).to_have_css("font-size", "20px")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
+        # Set Week starts on = Sunday and verify Reset to default leaves weekStart untouched.
+        settings.get_by_role("group", name="Week starts on", exact=True).get_by_role("button", name="Sunday", exact=False).click()
+
         # Confirm server payload received
         assert modes["settings"]["appearance_preferences"] == {
             "themeMode": "dark",
             "highContrast": True,
             "textSize": "xl",
+            "weekStart": "sun",
         }
 
         # Close Settings, check Today contrast & overflow
@@ -2072,7 +2076,7 @@ def check_appearance_and_accessibility(browser, url):
         expect(page.locator("html")).to_have_attribute("data-contrast", "high")
         expect(page.locator("html")).to_have_attribute("data-text-size", "xl")
 
-        # Reset to default restores Calm Ivory Light cleanly
+        # Reset to default restores Calm Ivory Light cleanly WITHOUT resetting weekStart=sun!
         open_account_view(page, "Settings")
         settings = page.get_by_role("dialog", name="Settings", exact=True)
         settings.get_by_role("button", name="Appearance", exact=True).click()
@@ -2081,8 +2085,26 @@ def check_appearance_and_accessibility(browser, url):
         expect(page.locator("html")).to_have_attribute("data-contrast", "normal")
         expect(page.locator("html")).to_have_attribute("data-text-size", "md")
         expect(page.locator("body")).to_have_css("background-color", "rgb(247, 248, 242)")
+        assert modes["settings"]["appearance_preferences"]["weekStart"] == "sun"
+        settings.get_by_role("button", name="Close settings", exact=True).click()
+
+        # Verify HabitFormModal reorders Custom days (Sun first) and updates quota copy
+        today(page).get_by_role("button", name="Add habit", exact=True).click()
+        hform = page.get_by_role("dialog", name="Add a habit", exact=True)
+        hform.get_by_role("button", name="Custom days", exact=True).click()
+        expect(hform.locator("#habit-days button").first).to_have_text("Sun")
+        hform.get_by_role("button", name="Times per week", exact=True).click()
+        expect(hform).to_contain_text("Sunday–Saturday week")
+        hform.get_by_role("button", name="Close habit form", exact=True).click()
+
+        # Verify Habits Calendar grid starts with Sun
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Habits", exact=True).click()
+        page.locator("#habits").get_by_role("button", name="Calendar", exact=True).click()
+        expect(page.locator(".habit-calendar__weekday").first).to_have_text("Sun")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         context.close()
-        print(f"PASS {width}px Appearance Dark, High Contrast AAA, 125% text, reload persistence, and Reset to default", flush=True)
+        print(f"PASS {width}px Appearance Dark, High Contrast AAA, 125% text, weekStart Sunday parity, and Reset to default", flush=True)
 
 
 def check():

@@ -260,6 +260,10 @@ const appearanceTextSizeOptions = [
   { value: 'lg', label: 'Large', detail: '112.5%' },
   { value: 'xl', label: 'Extra large', detail: '125%' },
 ];
+const appearanceWeekStartOptions = [
+  { value: 'mon', label: 'Monday', detail: 'Mon–Sun' },
+  { value: 'sun', label: 'Sunday', detail: 'Sun–Sat' },
+];
 const isAppearanceDefault = computed(() => (
   currentAppearance.value.themeMode === DEFAULT_APPEARANCE.themeMode
   && currentAppearance.value.highContrast === DEFAULT_APPEARANCE.highContrast
@@ -269,7 +273,11 @@ const setAppearanceField = (patch) => {
   emit('save-appearance-preferences', { ...currentAppearance.value, ...patch });
 };
 const resetAppearance = () => {
-  emit('save-appearance-preferences', { ...DEFAULT_APPEARANCE });
+  // Keep Week starts on untouched when resetting visual styling.
+  emit('save-appearance-preferences', {
+    ...DEFAULT_APPEARANCE,
+    weekStart: currentAppearance.value.weekStart,
+  });
 };
 
 const sectionHasBufferedSave = computed(() => activeSection.value === 'scoring' || activeSection.value === 'schedule');
@@ -1903,6 +1911,29 @@ watch(
                 >
                   <strong>{{ opt.label }}</strong>
                   <small class="mono-num">{{ opt.detail }}</small>
+                </button>
+              </div>
+            </div>
+
+            <div class="pset-panel">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 class="pset-h4">Week starts on</h4>
+                  <p class="pset-muted">Updates calendar grids, Review, and weekly goal boundaries immediately. Saved check-ins stay untouched.</p>
+                </div>
+              </div>
+              <div class="pset-choice-grid pset-choice-grid--2" role="group" aria-label="Week starts on">
+                <button
+                  v-for="opt in appearanceWeekStartOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="pset-choice-btn pset-appearance-size"
+                  :class="{ 'is-selected': currentAppearance.weekStart === opt.value }"
+                  :aria-pressed="currentAppearance.weekStart === opt.value"
+                  @click="setAppearanceField({ weekStart: opt.value })"
+                >
+                  <strong>{{ opt.label }}</strong>
+                  <small>{{ opt.detail }}</small>
                 </button>
               </div>
             </div>

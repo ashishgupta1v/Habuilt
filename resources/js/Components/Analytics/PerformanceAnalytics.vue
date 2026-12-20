@@ -23,6 +23,7 @@ const props = defineProps({
   currentDay: { type: Number, default: () => new Date().getDate() },
   habits: { type: Array, default: () => [] },
   displayName: { type: String, default: 'You' },
+  weekStart: { type: String, default: 'mon' },
 });
 
 const emit = defineEmits([
@@ -33,7 +34,12 @@ const emit = defineEmits([
   'toast',
 ]);
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_NAMES_SUN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAYS = computed(() => (
+  props.weekStart === 'sun'
+    ? DAY_NAMES_SUN
+    : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+));
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const savedBiomarkers = ref([]);
@@ -70,13 +76,13 @@ const hasUnknownSchedules = computed(() => props.heatmapData.some((cell) => !cel
 
 const leadingSpacers = computed(() => {
   const firstDow = new Date(props.year, props.month - 1, 1).getDay();
-  return (firstDow + 6) % 7;
+  return props.weekStart === 'sun' ? firstDow : (firstDow + 6) % 7;
 });
 
 function describeDay(cell) {
   if (!cell) return '';
   const dowIndex = new Date(props.year, props.month - 1, cell.day).getDay();
-  const weekday = WEEKDAYS[(dowIndex + 6) % 7];
+  const weekday = DAY_NAMES_SUN[dowIndex];
   const monthName = MONTH_NAMES[(props.month - 1) % 12] || '';
   const dateLabel = `${weekday}, ${cell.day} ${monthName}`;
   if (cell.isFuture) return `${dateLabel}, upcoming`;

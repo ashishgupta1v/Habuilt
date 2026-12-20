@@ -70,15 +70,19 @@ object HabitScheduleFilter {
         return true
     }
 
+    fun weekStart(habit: JSONObject): String =
+        if (habit.optString("weekStart", "mon").trim().lowercase(Locale.US) == "sun") "sun" else "mon"
+
     fun isScheduledOnDate(habit: JSONObject, cal: Calendar): Boolean {
         if (!isActiveOnDate(habit, cal)) return false
 
         val target = weeklyTarget(habit)
         if (target != null) {
-            val completedInWeek = completedDatesInWeek(habit, cal)
+            val startDay = weekStart(habit)
+            val completedInWeek = completedDatesInWeek(habit, cal, startDay)
             val todayKey = dateKey(cal)
             if (completedInWeek.contains(todayKey)) return true
-            val activeDays = activeDaysInWeek(habit, cal)
+            val activeDays = activeDaysInWeek(habit, cal, startDay)
             val effectiveTarget = minOf(target, activeDays.coerceAtLeast(if (completedInWeek.isNotEmpty()) minOf(target, completedInWeek.size) else 0))
             return effectiveTarget > 0 && completedInWeek.size < effectiveTarget
         }
@@ -87,21 +91,25 @@ object HabitScheduleFilter {
         return isScheduledForDow(habit, jsDow)
     }
 
-    private fun weekCalendarDays(cal: Calendar): List<Calendar> {
+    private fun weekCalendarDays(cal: Calendar, weekStartDay: String = "mon"): List<Calendar> {
         val base = cal.clone() as Calendar
         val dow = base.get(Calendar.DAY_OF_WEEK) // Sun=1..Sat=7
-        val diffFromMonday = if (dow == Calendar.SUNDAY) 6 else dow - Calendar.MONDAY
-        base.add(Calendar.DAY_OF_MONTH, -diffFromMonday)
+        val diffFromStart = if (weekStartDay == "sun") {
+            dow - Calendar.SUNDAY
+        } else {
+            if (dow == Calendar.SUNDAY) 6 else dow - Calendar.MONDAY
+        }
+        base.add(Calendar.DAY_OF_MONTH, -diffFromStart)
         return (0 until 7).map { offset ->
             (base.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, offset) }
         }
     }
 
-    private fun activeDaysInWeek(habit: JSONObject, cal: Calendar): Int =
-        weekCalendarDays(cal).count { isActiveOnDate(habit, it) }
+    private fun activeDaysInWeek(habit: JSONObject, cal: Calendar, weekStartDay: String = "mon"): Int =
+        weekCalendarDays(cal, weekStartDay).count { isActiveOnDate(habit, it) }
 
-    private fun completedDatesInWeek(habit: JSONObject, cal: Calendar): Set<String> {
-        val weekKeys = weekCalendarDays(cal).map { dateKey(it) }.toSet()
+    private fun completedDatesInWeek(habit: JSONObject, cal: Calendar, weekStartDay: String = "mon"): Set<String> {
+        val weekKeys = weekCalendarDays(cal, weekStartDay).map { dateKey(it) }.toSet()
         val weekArr = habit.optJSONArray("weekCompletedDates")
         val done = mutableSetOf<String>()
         if (weekArr != null) {

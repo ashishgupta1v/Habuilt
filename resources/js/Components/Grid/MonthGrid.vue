@@ -9,13 +9,20 @@ const props = defineProps({
   selectedDay: { type: Number, required: true },
   canGoBack: Boolean,
   canGoForward: Boolean,
+  weekStart: { type: String, default: 'mon' },
 });
 const emit = defineEmits(['previous-month', 'next-month', 'select-day']);
 const calendar = ref(null);
 const focusedDay = ref(null);
-const daysOfWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const daysOfWeek = computed(() => (
+  props.weekStart === 'sun'
+    ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+    : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+));
 const start = computed(() => new Date(props.year, props.month - 1, 1));
-const leadingDays = computed(() => (start.value.getDay() + 6) % 7);
+const leadingDays = computed(() => (
+  props.weekStart === 'sun' ? start.value.getDay() : (start.value.getDay() + 6) % 7
+));
 const monthLabel = computed(() => start.value.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }));
 const usableDays = computed(() => props.days.filter(day => !day.isFuture));
 const tabDay = computed(() => {

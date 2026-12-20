@@ -26,6 +26,7 @@ const props = defineProps({
   recovering: Boolean,
   habitTiming: { type: Object, default: null },
   todayDate: { type: String, default: '' },
+  weekStart: { type: String, default: 'mon' },
 });
 
 const emit = defineEmits(['close', 'save', 'archive', 'delete', 'duplicate']);
@@ -198,15 +199,28 @@ const selectCategoryOption = (catId) => {
   clearError();
 };
 
-const dayOptions = [
-  { id: 1, label: 'Mon' },
-  { id: 2, label: 'Tue' },
-  { id: 3, label: 'Wed' },
-  { id: 4, label: 'Thu' },
-  { id: 5, label: 'Fri' },
-  { id: 6, label: 'Sat' },
-  { id: 7, label: 'Sun' },
-];
+const dayOptions = computed(() => (
+  props.weekStart === 'sun'
+    ? [
+      { id: 7, label: 'Sun' },
+      { id: 1, label: 'Mon' },
+      { id: 2, label: 'Tue' },
+      { id: 3, label: 'Wed' },
+      { id: 4, label: 'Thu' },
+      { id: 5, label: 'Fri' },
+      { id: 6, label: 'Sat' },
+    ]
+    : [
+      { id: 1, label: 'Mon' },
+      { id: 2, label: 'Tue' },
+      { id: 3, label: 'Wed' },
+      { id: 4, label: 'Thu' },
+      { id: 5, label: 'Fri' },
+      { id: 6, label: 'Sat' },
+      { id: 7, label: 'Sun' },
+    ]
+));
+const weekRangeLabel = computed(() => (props.weekStart === 'sun' ? 'Sunday–Saturday' : 'Monday–Sunday'));
 
 // Helper: parse HH:MM to minutes
 const toMinutes = (timeStr) => {
@@ -812,7 +826,7 @@ function duplicateCurrentHabit() {
               </button>
             </div>
             <p class="habit-pause-hint">
-              Shows on Today until you keep it {{ weeklyTarget }} {{ Number(weeklyTarget) === 1 ? 'time' : 'times' }} each Monday–Sunday week.
+              Shows on Today until you keep it {{ weeklyTarget }} {{ Number(weeklyTarget) === 1 ? 'time' : 'times' }} each {{ weekRangeLabel }} week.
             </p>
           </div>
         </div>

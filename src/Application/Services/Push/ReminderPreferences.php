@@ -208,6 +208,7 @@ final class ReminderPreferences
         array $completedByDate,
         DateTimeImmutable $localNow,
         ?int $nowEpochMs = null,
+        string $weekStartDay = 'mon',
     ): array {
         $localMinute = ((int) $localNow->format('G') * 60) + (int) $localNow->format('i');
         if (self::isMinuteInQuietHours(
@@ -245,7 +246,7 @@ final class ReminderPreferences
             if (is_array($snooze) && intdiv((int) ($snooze['epochMs'] ?? 0), 60000) === $nowMinuteBucket) {
                 $snoozeDate = (string) ($snooze['date'] ?? $localDateKey);
                 if ($snoozeDate === $localDateKey && self::habitStartClock($habit) !== null
-                    && $summary->isDueOnDateWithQuota($habit, $todayMidnight, $completedByDate) && !isset($completedByDate[$snoozeDate][strtolower($habitId)])) {
+                    && $summary->isDueOnDateWithQuota($habit, $todayMidnight, $completedByDate, $weekStartDay) && !isset($completedByDate[$snoozeDate][strtolower($habitId)])) {
                     $due[] = [
                         'habitId' => $habitId,
                         'habitName' => self::cleanHabitName($habit),
@@ -270,7 +271,7 @@ final class ReminderPreferences
                 if (isset($completedByDate[$occDate][strtolower($habitId)])) {
                     continue;
                 }
-                if (!$summary->isDueOnDateWithQuota($habit, $candidateDay, $completedByDate)) {
+                if (!$summary->isDueOnDateWithQuota($habit, $candidateDay, $completedByDate, $weekStartDay)) {
                     continue;
                 }
 
