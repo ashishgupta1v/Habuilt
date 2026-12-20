@@ -75,6 +75,7 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
   const start = dayKey(weekStart);
   const done = new Map();
   for (const row of checkIns) {
+    if (String(row?.completion_tier || 'full').toLowerCase() === 'partial') continue;
     const date = String(row?.completed_on || row?.completedOn || '').slice(0, 10);
     const habitId = String(row?.habit_id || row?.habitId || '').trim();
     if (!date || !habitId || date > todayText) continue;
@@ -221,6 +222,7 @@ export function summarizeWeekByHabit({ checkIns = [], habits = [], today, histor
   const cutoffDate = dayKey(weekStart);
 
   for (const row of checkIns) {
+    if (String(row?.completion_tier || 'full').toLowerCase() === 'partial') continue;
     const date = String(row?.completed_on || row?.completedOn || '').slice(0, 10);
     const habitId = String(row?.habit_id || row?.habitId || '').trim();
     if (!date || !habitId || date < cutoffDate || date > todayText) continue;

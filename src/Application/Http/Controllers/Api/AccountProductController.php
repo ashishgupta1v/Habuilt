@@ -103,10 +103,13 @@ final class AccountProductController
 
         $checkIns = [];
         if (Schema::hasTable('habit_check_ins')) {
-            $rows = DB::table('habit_check_ins')
+            $rowsQuery = DB::table('habit_check_ins')
                 ->where('user_id', $userId)
-                ->where('completed_on', '<=', $today)
-                ->get(['habit_id', 'completed_on']);
+                ->where('completed_on', '<=', $today);
+            if (Schema::hasColumn('habit_check_ins', 'completion_tier')) {
+                $rowsQuery->whereRaw("COALESCE(completion_tier, 'full') <> 'partial'");
+            }
+            $rows = $rowsQuery->get(['habit_id', 'completed_on']);
             foreach ($rows as $row) {
                 $checkIns[] = [
                     'habit_id' => (string) $row->habit_id,
@@ -303,10 +306,13 @@ final class AccountProductController
             return 'not_yet';
         }
 
-        $kept = DB::table('habit_check_ins')
+        $query = DB::table('habit_check_ins')
             ->where('user_id', $userId)
-            ->whereRaw('substr(cast(completed_on as text), 1, 10) = ?', [$date])
-            ->exists();
+            ->whereRaw('substr(cast(completed_on as text), 1, 10) = ?', [$date]);
+        if (Schema::hasColumn('habit_check_ins', 'completion_tier')) {
+            $query->whereRaw("COALESCE(completion_tier, 'full') <> 'partial'");
+        }
+        $kept = $query->exists();
 
         return $kept ? 'kept' : 'not_yet';
     }

@@ -114,11 +114,14 @@ final class DispatchDueHabitRemindersCommand extends Command
         $monday = $localNow->modify('monday this week')->format('Y-m-d');
         $from = min($yesterday, $monday);
         $to = $localNow->add(new DateInterval('P1D'))->format('Y-m-d');
-        $rows = DB::table('habit_check_ins')
+        $query = DB::table('habit_check_ins')
             ->where('user_id', $userId)
             ->whereDate('completed_on', '>=', $from)
-            ->whereDate('completed_on', '<=', $to)
-            ->get(['habit_id', 'completed_on']);
+            ->whereDate('completed_on', '<=', $to);
+        if (Schema::hasColumn('habit_check_ins', 'completion_tier')) {
+            $query->whereRaw("COALESCE(completion_tier, 'full') <> 'partial'");
+        }
+        $rows = $query->get(['habit_id', 'completed_on']);
 
         $byDate = [];
         foreach ($rows as $row) {

@@ -257,6 +257,22 @@ object HabitScheduleFilter {
         return null
     }
 
+    fun formatTargetSummary(habit: JSONObject): String {
+        val mode = habit.optString("trackingMode", "binary").trim().lowercase(Locale.US)
+        if (mode != "count" && mode != "duration") return ""
+        val target = habit.optDouble("targetValue", Double.NaN)
+        if (target.isNaN() || target.isInfinite() || target <= 0.0) return ""
+        val unitRaw = habit.optString("unit", "").trim().take(32)
+        val unit = unitRaw.ifEmpty { if (mode == "duration") "min" else "times" }
+        val formatted = if (kotlin.math.abs(target - kotlin.math.rint(target)) < 1e-6) {
+            target.toLong().toString()
+        } else {
+            val rounded = kotlin.math.round(target * 100.0) / 100.0
+            rounded.toString()
+        }
+        return "$formatted $unit"
+    }
+
     fun selectToday(habitsArr: JSONArray, scheduleObj: JSONObject, cal: Calendar, snapshotDate: String = dateKey(cal)): TodaySelection {
         if (habitsArr.length() == 0) {
             return TodaySelection(
@@ -371,6 +387,10 @@ object HabitScheduleFilter {
             else -> 15
         }
 
+        val baseTimeLabel = chosenSchedule?.label ?: "Anytime today"
+        val targetSummary = chosen?.let { formatTargetSummary(it) }.orEmpty()
+        val timeLabelWithTarget = if (targetSummary.isNotEmpty()) "$baseTimeLabel · $targetSummary" else baseTimeLabel
+
         return TodaySelection(
             hasHabits = true,
             scheduledCount = scheduledCount,
@@ -379,7 +399,7 @@ object HabitScheduleFilter {
             isDueNow = foundDue != null,
             targetHabitId = chosen?.optString("id", "").orEmpty(),
             targetHabitName = nextName,
-            targetTimeLabel = chosenSchedule?.label ?: "Anytime today",
+            targetTimeLabel = timeLabelWithTarget,
             targetPoints = chosen?.optInt("points", 1) ?: 1,
             targetInstruction = hint.ifBlank { "$keptCount of $scheduledCount kept today." },
             nextTransitionMinutes = transition.coerceIn(1, 15),

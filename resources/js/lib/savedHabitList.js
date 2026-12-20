@@ -22,6 +22,13 @@ const HABIT_FIELDS = [
   'weeklyTarget',
   'startsOn',
   'endsOn',
+  'trackingMode',
+  'targetValue',
+  'unit',
+  'stepValue',
+  'floorLabel',
+  'floorValue',
+  'floorPoints',
   'archived',
   'pausedUntil',
   'skippedDates',
@@ -142,6 +149,7 @@ export function overlayCheckIns(habits, rows) {
   const byId = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!row || row.habit_id == null) continue;
+    if (String(row.completion_tier || 'full').trim().toLowerCase() === 'partial') continue;
     const day = Number(row.day);
     if (!Number.isFinite(day)) continue;
     const id = String(row.habit_id);

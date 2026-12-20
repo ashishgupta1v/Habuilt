@@ -137,6 +137,8 @@ export const recordHabitCheckIn = async ({
   canonicalKey = '',
   source = 'web',
   recordedAt = null,
+  progressValue = null,
+  completionTier = null,
 }, skipQueue = false) => {
   if (!userId || !habitId || !monthKey || !day) return false;
 
@@ -148,7 +150,7 @@ export const recordHabitCheckIn = async ({
     return true;
   }
 
-  const localRes = await callLocalApi('/api/habits/check-ins', 'POST', {
+  const body = {
     user_id: userId,
     habit_id: String(habitId),
     habit_name: habitName,
@@ -157,7 +159,15 @@ export const recordHabitCheckIn = async ({
     completed_on: dateStr,
     canonical_key: canonicalKey || null,
     source: source,
-  }, { returnError: true });
+  };
+  if (progressValue !== null && progressValue !== undefined && Number.isFinite(Number(progressValue))) {
+    body.progress_value = Number(progressValue);
+  }
+  if (completionTier === 'partial' || completionTier === 'floor' || completionTier === 'full') {
+    body.completion_tier = completionTier;
+  }
+
+  const localRes = await callLocalApi('/api/habits/check-ins', 'POST', body, { returnError: true });
 
   if (classifyCheckInWrite(localRes) === 'rejected') {
     if (typeof window !== 'undefined') {
@@ -179,14 +189,27 @@ export const recordHabitCheckIn = async ({
   }
 
   if (localRes && localRes.success) {
+    const resolvedTier = localRes.completion_tier || completionTier || 'full';
+    const isKept = resolvedTier !== 'partial';
     window.dispatchEvent(new CustomEvent(CHECK_IN_SAVED_EVENT, {
-      detail: { userId, habitId, monthKey, day, kept: true, points: localRes.points },
+      detail: {
+        userId,
+        habitId,
+        monthKey,
+        day,
+        kept: isKept,
+        points: localRes.points,
+        completionTier: resolvedTier,
+        progressValue: localRes.progress_value ?? (progressValue !== null ? Number(progressValue) : null),
+        targetValue: localRes.target_value ?? null,
+        unit: localRes.unit ?? null,
+      },
     }));
     if (tabSyncChannel) {
       tabSyncChannel.postMessage({ type: 'CHECKINS_CHANGED' });
     }
 
-    if (coachRecordedAt) void dispatchZoetiCoachEvent({
+    if (coachRecordedAt && isKept) void dispatchZoetiCoachEvent({
       externalParticipantId: userId,
       eventType: 'habit_completed',
       eventValue: habitName,
@@ -211,6 +234,8 @@ export const recordHabitCheckIn = async ({
       canonicalKey,
       source,
       recordedAt: coachRecordedAt,
+      ...(progressValue !== null && progressValue !== undefined ? { progressValue: Number(progressValue) } : {}),
+      ...(completionTier ? { completionTier } : {}),
     });
   }
   return false;

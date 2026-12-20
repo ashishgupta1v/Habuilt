@@ -17,10 +17,13 @@ final class PartnerDay
             $zone = 'UTC';
         }
         $date = now($zone)->toDateString();
-        $kept = DB::table('habit_check_ins')
+        $query = DB::table('habit_check_ins')
             ->where('user_id', $partnerId)
-            ->where('completed_on', $date)
-            ->exists();
+            ->where('completed_on', $date);
+        if (\Illuminate\Support\Facades\Schema::hasColumn('habit_check_ins', 'completion_tier')) {
+            $query->whereRaw("COALESCE(completion_tier, 'full') <> 'partial'");
+        }
+        $kept = $query->exists();
 
         return ['date' => $date, 'status' => $kept ? 'kept' : 'not_yet'];
     }

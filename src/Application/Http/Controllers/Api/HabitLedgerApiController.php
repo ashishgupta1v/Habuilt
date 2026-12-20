@@ -77,8 +77,24 @@ final class HabitLedgerApiController
         $habitName = (string) $request->input('habit_name', '');
         $canonicalKey = $request->input('canonical_key');
         $source = (string) $request->input('source', 'web');
+        $rawProgress = $request->input('progress_value');
+        $progressValue = null;
+        if ($rawProgress !== null && $rawProgress !== '') {
+            if (!is_numeric($rawProgress) || (float) $rawProgress < 0 || (float) $rawProgress > 999999) {
+                return response()->json(['error' => 'Invalid progress value'], 400);
+            }
+            $progressValue = (float) $rawProgress;
+        }
+        $rawTier = $request->input('completion_tier');
+        $completionTier = null;
+        if ($rawTier !== null && $rawTier !== '') {
+            if (!is_string($rawTier) || !in_array($rawTier, ['partial', 'floor', 'full'], true)) {
+                return response()->json(['error' => 'Invalid completion tier'], 400);
+            }
+            $completionTier = $rawTier;
+        }
 
-        $recorded = $this->checkIns->record(
+        $recorded = $this->checkIns->recordDetailed(
             $userId,
             $habitId,
             $monthKey,
@@ -87,12 +103,21 @@ final class HabitLedgerApiController
             $habitName,
             is_string($canonicalKey) ? $canonicalKey : null,
             $source,
+            $progressValue,
+            $completionTier,
         );
         if ($recorded === null) {
             return response()->json(['error' => 'Unknown habit'], 422);
         }
 
-        return response()->json(['success' => true, 'points' => $recorded]);
+        return response()->json([
+            'success' => true,
+            'points' => $recorded['points'],
+            'completion_tier' => $recorded['completion_tier'],
+            'progress_value' => $recorded['progress_value'],
+            'target_value' => $recorded['target_value'],
+            'unit' => $recorded['unit'],
+        ]);
     }
 
     /**
@@ -1141,6 +1166,44 @@ final class HabitLedgerApiController
                 unset($habit['customDays']);
             } elseif (array_key_exists('weeklyTarget', $habit)) {
                 unset($habit['weeklyTarget']);
+            }
+            $rawMode = strtolower(trim((string) ($habit['trackingMode'] ?? 'binary')));
+            if (in_array($rawMode, ['count', 'duration'], true) && is_numeric($habit['targetValue'] ?? null) && (float) $habit['targetValue'] > 0) {
+                $targetVal = round(min(999999.0, (float) $habit['targetValue']), 2);
+                $habit['trackingMode'] = $rawMode;
+                $habit['targetValue'] = (float) $targetVal === (float) (int) $targetVal ? (int) $targetVal : $targetVal;
+                $unit = mb_substr(trim((string) ($habit['unit'] ?? ($rawMode === 'duration' ? 'min' : 'times'))), 0, 32);
+                $habit['unit'] = $unit !== '' ? $unit : ($rawMode === 'duration' ? 'min' : 'times');
+                if (is_numeric($habit['stepValue'] ?? null) && (float) $habit['stepValue'] > 0) {
+                    $stepVal = round(min($targetVal, (float) $habit['stepValue']), 2);
+                    $habit['stepValue'] = (float) $stepVal === (float) (int) $stepVal ? (int) $stepVal : $stepVal;
+                } else {
+                    unset($habit['stepValue']);
+                }
+                if (is_numeric($habit['floorValue'] ?? null) && (float) $habit['floorValue'] > 0) {
+                    $fv = round(min($targetVal, (float) $habit['floorValue']), 2);
+                    $habit['floorValue'] = (float) $fv === (float) (int) $fv ? (int) $fv : $fv;
+                } else {
+                    unset($habit['floorValue']);
+                }
+            } else {
+                unset($habit['trackingMode'], $habit['targetValue'], $habit['unit'], $habit['stepValue'], $habit['floorValue']);
+            }
+            if (array_key_exists('floorLabel', $habit)) {
+                $fl = mb_substr(trim((string) $habit['floorLabel']), 0, 80);
+                if ($fl === '') {
+                    unset($habit['floorLabel']);
+                } else {
+                    $habit['floorLabel'] = $fl;
+                }
+            }
+            if (array_key_exists('floorPoints', $habit)) {
+                if (is_numeric($habit['floorPoints']) && (int) $habit['floorPoints'] >= 1) {
+                    $maxPts = isset($habit['points']) && is_numeric($habit['points']) ? max(1, (int) $habit['points']) : 100;
+                    $habit['floorPoints'] = max(1, min($maxPts, (int) $habit['floorPoints']));
+                } else {
+                    unset($habit['floorPoints']);
+                }
             }
             $definitions[] = $habit;
         }

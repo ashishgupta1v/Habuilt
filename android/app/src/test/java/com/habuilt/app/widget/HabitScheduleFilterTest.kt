@@ -204,4 +204,34 @@ class HabitScheduleFilterTest {
         assertFalse(HabitScheduleFilter.isScheduledOnDate(weekly, dec04Fri))
         assertTrue(HabitScheduleFilter.isScheduledOnDate(weekly, dec07Mon))
     }
+
+    @Test
+    fun selectTodayIncludesQuantitativeTargetSubtitle() {
+        val morning = cal(2026, Calendar.DECEMBER, 7, 8, 30)
+        val habits = JSONArray()
+            .put(
+                JSONObject()
+                    .put("id", "hydrate")
+                    .put("name", "Hydrate")
+                    .put("startTime", "09:00")
+                    .put("endTime", "09:30")
+                    .put("points", 2)
+                    .put("trackingMode", "count")
+                    .put("targetValue", 2000)
+                    .put("unit", "ml")
+            )
+            .put(
+                JSONObject()
+                    .put("id", "read")
+                    .put("name", "Read")
+                    .put("startTime", "10:00")
+                    .put("trackingMode", "duration")
+                    .put("targetValue", 20.0)
+            )
+        val sel = HabitScheduleFilter.selectToday(habits, JSONObject(), morning)
+        assertEquals("Hydrate", sel.targetHabitName)
+        assertEquals("09:00 - 09:30 · 2000 ml", sel.targetTimeLabel)
+        assertEquals(2, sel.targetPoints)
+        assertEquals("20 min", HabitScheduleFilter.formatTargetSummary(habits.getJSONObject(1)))
+    }
 }

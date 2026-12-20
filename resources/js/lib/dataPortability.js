@@ -28,17 +28,25 @@ export function buildHabitHistoryCsv({ checkIns = [], habits = [] }) {
   }
 
   const rows = Array.isArray(checkIns)
-    ? checkIns.filter(row => row && !row.pending).map((row) => ({
-      date: normalizeIsoDate(row),
-      habitId: String(row.habit_id ?? row.habitId ?? ''),
-      habitName: row.habit_name || row.habitName,
-      points: row.points != null && row.points !== '' && Number.isFinite(Number(row.points)) ? Number(row.points) : null,
-    })).filter((entry) => entry.date && entry.habitId)
+    ? checkIns.filter(row => row && !row.pending).map((row) => {
+      const tier = String(row.completion_tier || 'full').trim().toLowerCase();
+      return {
+        date: normalizeIsoDate(row),
+        habitId: String(row.habit_id ?? row.habitId ?? ''),
+        habitName: row.habit_name || row.habitName,
+        points: row.points != null && row.points !== '' && Number.isFinite(Number(row.points)) ? Number(row.points) : null,
+        status: tier === 'partial' ? 'partial' : 'kept',
+        progress: row.progress_value != null && row.progress_value !== '' && Number.isFinite(Number(row.progress_value)) ? Number(row.progress_value) : '',
+        target: row.target_value != null && row.target_value !== '' && Number.isFinite(Number(row.target_value)) ? Number(row.target_value) : '',
+        unit: row.unit || '',
+        tier: tier || 'full',
+      };
+    }).filter((entry) => entry.date && entry.habitId)
     : [];
 
   rows.sort((a, b) => a.date.localeCompare(b.date) || a.habitId.localeCompare(b.habitId));
 
-  const header = ['Date', 'HabitID', 'HabitName', 'Points', 'Status'];
+  const header = ['Date', 'HabitID', 'HabitName', 'Points', 'Status', 'Progress', 'Target', 'Unit', 'Tier'];
   const lines = [header.join(',')];
   for (const row of rows) {
     const def = habitById.get(habitKey(row.habitId));
@@ -47,7 +55,11 @@ export function buildHabitHistoryCsv({ checkIns = [], habits = [] }) {
       csvCell(row.habitId),
       csvCell(row.habitName || def?.name || row.habitId),
       csvCell(row.points),
-      csvCell('kept'),
+      csvCell(row.status),
+      csvCell(row.progress),
+      csvCell(row.target),
+      csvCell(row.unit),
+      csvCell(row.tier),
     ].join(','));
   }
   return lines.join('\r\n');
@@ -101,6 +113,8 @@ function parseCsvRows(rawText, existingHabits) {
   const pointsIdx = headers.indexOf('points');
   const dateIdx = headers.indexOf('date');
   const statusIdx = headers.indexOf('status');
+  const targetIdx = headers.indexOf('target');
+  const unitIdx = headers.indexOf('unit');
   if (idIdx < 0 && nameIdx < 0) {
     throw new Error('CSV header must include HabitID or HabitName columns.');
   }
@@ -125,12 +139,20 @@ function parseCsvRows(rawText, existingHabits) {
         do { newId = `csv-${++sequence}`; } while (allocated.has(habitKey(newId)));
         allocated.add(habitKey(newId));
       }
+      const rawTarget = targetIdx >= 0 ? Number(cols[targetIdx]) : NaN;
+      const rawUnit = unitIdx >= 0 ? cols[unitIdx].trim() : '';
+      const hasTarget = Number.isFinite(rawTarget) && rawTarget > 0;
       map.set(key, habitDefinition({
         id: newId,
         name: name || id,
         points: Number.isFinite(pts) && pts >= 1 ? Math.min(100, Math.round(pts)) : 1,
         timeSlot: 'anytime',
         scheduleType: 'all',
+        ...(hasTarget ? {
+          trackingMode: rawUnit.toLowerCase().startsWith('min') ? 'duration' : 'count',
+          targetValue: rawTarget,
+          unit: rawUnit || 'times',
+        } : {}),
       }));
     }
   }

@@ -102,11 +102,47 @@ def account_context(browser, width, height, habits, rows=(), *, schedule_history
                 route.abort()
             elif method == "POST":
                 modes["post"].append(habit_id)
-                if habit_id in modes["reject"] or not any(str(habit["id"]) == habit_id for habit in settings["custom_habits"]):
+                habit_def = next((h for h in settings["custom_habits"] if str(h["id"]) == habit_id), None)
+                if habit_id in modes["reject"] or habit_def is None:
                     route.fulfill(status=422, json={"error": "Unknown habit"})
                     return
-                ledger[habit_id, DAY] = {"habit_id": habit_id, "month_key": MONTH, "day": DAY, "points": 3}
-                route.fulfill(json={"success": True, "points": 3})
+                if "completion_tier" in data or "progress_value" in data:
+                    tier = data.get("completion_tier") or "full"
+                    full_pts = max(1, int(habit_def.get("points") or 1))
+                    if tier == "partial":
+                        pts = 0
+                    elif tier == "floor":
+                        cfg_fp = habit_def.get("floorPoints")
+                        if cfg_fp is not None and int(cfg_fp) >= 1:
+                            pts = max(1, min(full_pts, int(cfg_fp)))
+                        else:
+                            pts = 1 if full_pts <= 1 else max(1, (full_pts + 1) // 2)
+                    else:
+                        tier = "full"
+                        pts = full_pts
+                    prog = data.get("progress_value")
+                    row = {
+                        "habit_id": habit_id,
+                        "month_key": MONTH,
+                        "day": DAY,
+                        "points": pts,
+                        "completion_tier": tier,
+                        "progress_value": prog,
+                        "target_value": habit_def.get("targetValue"),
+                        "unit": habit_def.get("unit"),
+                    }
+                    ledger[habit_id, DAY] = row
+                    route.fulfill(json={
+                        "success": True,
+                        "points": pts,
+                        "completion_tier": tier,
+                        "progress_value": prog,
+                        "target_value": habit_def.get("targetValue"),
+                        "unit": habit_def.get("unit"),
+                    })
+                else:
+                    ledger[habit_id, DAY] = {"habit_id": habit_id, "month_key": MONTH, "day": DAY, "points": 3}
+                    route.fulfill(json={"success": True, "points": 3})
             elif method == "DELETE":
                 modes["delete"].append(habit_id)
                 ledger.pop((habit_id, DAY), None)
@@ -1922,6 +1958,58 @@ def check_flexible_goals_and_date_bounds(browser, url):
         print(f"PASS {width}px flexible weekly quota, date bounds validation, met-goal rest day, Review pill, and Calendar exclusion", flush=True)
 
 
+def check_quantitative_and_floor_habits(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, [
+            {"id": "daily-walk", "name": "Walk outside", "startTime": "09:00", "endTime": "09:30", "scheduleType": "daily", "points": 1},
+        ])
+        page.goto(url, wait_until="domcontentloaded")
+        expect(today(page).get_by_text("Walk outside", exact=True)).to_be_visible()
+
+        today(page).get_by_role("button", name="Add habit", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Add a habit", exact=True)
+        dialog.get_by_role("textbox", name="Habit name", exact=True).fill("Hydrate well")
+        dialog.locator("#habit-points").fill("4")
+        dialog.locator("summary").filter(has_text="More options").click()
+        dialog.get_by_role("button", name="Count", exact=True).click()
+        dialog.get_by_label("Target", exact=True).fill("2000")
+        dialog.get_by_label("Unit", exact=True).fill("ml")
+        dialog.get_by_label("Quick add step", exact=False).fill("500")
+        dialog.get_by_label("Floor description", exact=True).fill("One glass")
+        dialog.get_by_label("Floor target", exact=True).fill("1000")
+        dialog.get_by_role("button", name="Create habit", exact=True).click()
+        expect(dialog).to_have_count(0)
+
+        saved = next(h for h in modes["settings"]["custom_habits"] if h["name"] == "Hydrate well")
+        assert saved["trackingMode"] == "count" and saved["targetValue"] == 2000 and saved["unit"] == "ml"
+        assert saved["stepValue"] == 500 and saved["floorValue"] == 1000 and saved["floorLabel"] == "One glass"
+
+        # Inline +500 ml logs partial progress (0 pts, stays open on Today).
+        actions = today(page).get_by_role("group", name="Quick actions for Hydrate well", exact=True)
+        expect(actions).to_be_visible()
+        actions.get_by_role("button", name="+500 ml", exact=True).click()
+        expect(today(page).get_by_text("500 / 2000 ml", exact=True)).to_be_visible()
+        expect(today(page).get_by_role("status")).to_have_text("0 of 2 kept")
+        expect(today(page).get_by_text("0 pts earned", exact=True)).to_be_visible()
+
+        # Stepping again hits Floor (1000 ml -> kept, default ceil(4/2) = 2 pts).
+        actions.get_by_role("button", name="+500 ml", exact=True).click()
+        expect(today(page).get_by_role("status")).to_have_text("1 of 2 kept")
+        expect(today(page).get_by_text("2 pts earned", exact=True)).to_be_visible()
+
+        # Expand Kept today and upgrade Floor -> Full (4 pts).
+        today(page).get_by_role("button", name="Kept today", exact=False).click()
+        kept_list = today(page).get_by_role("list", name="Kept habits", exact=True)
+        expect(kept_list).to_contain_text("Floor · 1000 / 2000 ml")
+        kept_list.get_by_role("button", name="Upgrade to full", exact=True).click()
+        expect(today(page).get_by_text("4 pts earned", exact=True)).to_be_visible()
+        expect(kept_list).to_contain_text("2000 / 2000 ml")
+
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px quantitative count, partial progress, floor tier, and full upgrade flow cleanly", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -2062,6 +2150,7 @@ def check():
             check_calendar_export(browser, url)
             check_passkeys_and_active_sessions(browser, url)
             check_flexible_goals_and_date_bounds(browser, url)
+            check_quantitative_and_floor_habits(browser, url)
             browser.close()
     finally:
         server.shutdown()

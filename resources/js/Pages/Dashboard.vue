@@ -38,6 +38,13 @@ import {
   unmarkedEmptyList,
 } from '@/lib/savedHabitList';
 import { habitWeeklyProgress, isHabitDueOnDate, isHabitScheduledOnDate, scheduleDateKey, weekDateKeysForDate } from '@/lib/habitSchedule';
+import {
+  formatProgressValue,
+  isKeptCheckInRow,
+  resolveFloorCheckIn,
+  resolveFullCheckIn,
+  resolveSteppedCheckIn,
+} from '@/lib/habitTracking';
 import { checkInDayCounts, checkInsFromHabits, scheduleDefinitionsOnDate, summarizeSundayReview, summarizeWeekByHabit } from '@/lib/sundayReview';
 import { buildTodayChecklist, todayMutationIds } from '@/lib/todaySummary';
 import { CHECKLIST_REPLACE_COPY, starterListReplacesChecklist } from '@/lib/protocolChecklist';
@@ -1554,7 +1561,7 @@ function replaceStoredCheckIns(rows) {
   if (signedInPoints()) refreshSignedInEarnedTotals();
 }
 
-function noteStoredCheckIn(habitId, day, points, pending = true) {
+function noteStoredCheckIn(habitId, day, points, pending = true, meta = null) {
   if (!signedInPoints()) return;
   const month = monthScope.value;
   const existing = storedCheckInRows.value.find((row) => (
@@ -1562,13 +1569,18 @@ function noteStoredCheckIn(habitId, day, points, pending = true) {
     && Number(row.day) === Number(day)
     && String(row.month_key) === String(month)
   ));
-  if (existing && pending) return;
+  if (existing && pending && !meta) return;
+  const nextPoints = points !== undefined && points !== null ? Number(points) : (existing?.points ?? 1);
   storedCheckInRows.value = [...storedCheckInRows.value.filter((row) => row !== existing), {
     ...existing,
     habit_id: existing?.habit_id ?? String(habitId),
     month_key: month,
     day: Number(day),
-    points: Number(points) || existing?.points || 1,
+    points: Number.isFinite(nextPoints) ? nextPoints : 0,
+    ...(meta?.completionTier !== undefined ? { completion_tier: meta.completionTier } : {}),
+    ...(meta?.progressValue !== undefined ? { progress_value: meta.progressValue } : {}),
+    ...(meta?.targetValue !== undefined ? { target_value: meta.targetValue } : {}),
+    ...(meta?.unit !== undefined ? { unit: meta.unit } : {}),
     pending,
   }];
   latestLedgerRows = storedCheckInRows.value;
@@ -1632,8 +1644,24 @@ const todayPendingIds = computed(() => todayMutationIds(
 const todayStoppedIds = computed(() => todayMutationIds(
   todayStoppedQueue.value, effectiveUserId.value, monthScope.value, props.currentDay,
 ));
+const guestProgressRows = ref({});
+
+function checkInRowForDay(habit, day = props.currentDay) {
+  if (!habit) return null;
+  const id = String(habit.id).toLowerCase();
+  const numDay = Number(day);
+  if (!signedInPoints()) {
+    return guestProgressRows.value[`${monthScope.value}|${numDay}|${id}`] || null;
+  }
+  return storedCheckInRows.value.find((row) => (
+    String(row.habit_id).toLowerCase() === id
+    && Number(row.day) === numDay
+    && String(row.month_key) === String(monthScope.value)
+  )) || null;
+}
+
 const todaySavedIds = computed(() => new Set(storedCheckInRows.value
-  .filter((row) => !row.pending && row.month_key === monthScope.value && Number(row.day) === props.currentDay)
+  .filter((row) => !row.pending && isKeptCheckInRow(row) && row.month_key === monthScope.value && Number(row.day) === props.currentDay)
   .map((row) => String(row.habit_id).toLowerCase())));
 
 function todayCheckInStatus(habit) {
@@ -1724,18 +1752,22 @@ const reviewDate = computed(() => {
 });
 
 const monthReviewCheckIns = computed(() => storedPointsReady.value
-  ? storedCheckInRows.value.map((row) => ({
+  ? storedCheckInRows.value.filter(isKeptCheckInRow).map((row) => ({
     habit_id: row.habit_id,
     completed_on: `${row.month_key}-${String(row.day).padStart(2, '0')}`,
+    completion_tier: row.completion_tier || 'full',
   }))
   : checkInsFromHabits(localHabits.value, props.year, props.month));
 
 const sundayReviewCheckIns = computed(() => [
   ...monthReviewCheckIns.value,
-  ...lifetimeLedgerRows.value.filter((row) => row.month_key !== monthScope.value).map((row) => ({
-    habit_id: row.habit_id,
-    completed_on: `${row.month_key}-${String(row.day).padStart(2, '0')}`,
-  })),
+  ...lifetimeLedgerRows.value
+    .filter((row) => row.month_key !== monthScope.value && isKeptCheckInRow(row))
+    .map((row) => ({
+      habit_id: row.habit_id,
+      completed_on: `${row.month_key}-${String(row.day).padStart(2, '0')}`,
+      completion_tier: row.completion_tier || 'full',
+    })),
 ]);
 
 const localSundaySummary = computed(() => summarizeSundayReview({
@@ -2017,7 +2049,7 @@ const timeGreeting = computed(() => {
 
 
 
-function applyLocalHabitCompletion(habit, numDay, nextDone, matchAliases = true) {
+function applyLocalHabitCompletion(habit, numDay, nextDone, matchAliases = true, syncLedger = true) {
   if (!localHabits.value || localHabits.value.length === 0) {
     localHabits.value = fallbackHabits.value.map(h => ({ ...h, completed_days: [] }));
   }
@@ -2061,8 +2093,10 @@ function applyLocalHabitCompletion(habit, numDay, nextDone, matchAliases = true)
   }
 
   saveState();
-  if (nextDone) noteStoredCheckIn(habit.id, numDay, habit.points || 1);
-  else forgetStoredCheckIn(habit.id, numDay);
+  if (syncLedger) {
+    if (nextDone) noteStoredCheckIn(habit.id, numDay, habit.points || 1);
+    else forgetStoredCheckIn(habit.id, numDay);
+  }
   syncDueNowNotification?.();
   updateOfflineQueueCount();
 }
@@ -2162,13 +2196,107 @@ const toggleTodayHabit = async (habit) => {
   }
 };
 
+const logHabitProgress = async (habit, day, { progressValue = null, completionTier = 'full', points = null } = {}) => {
+  if (!habit) return;
+  const numDay = Number(day || mobileDay.value || props.currentDay || new Date().getDate());
+  if (isFutureDay(numDay)) {
+    mobileGoToday();
+    showToast(`Switched to today (${mobileDayLabel.value}).`, 2500);
+    return;
+  }
+
+  const isKept = completionTier !== 'partial';
+  const rowKey = `${monthScope.value}|${numDay}|${String(habit.id).toLowerCase()}`;
+  const checkInDate = `${props.year}-${String(props.month).padStart(2, '0')}-${String(numDay).padStart(2, '0')}`;
+  const meta = {
+    completionTier,
+    progressValue,
+    targetValue: habit.targetValue ?? null,
+    unit: habit.unit ?? null,
+  };
+  const fallbackPts = isKept ? (Number.isFinite(Number(points)) ? Number(points) : (Number(habit.points) || 1)) : 0;
+
+  if (!signedInPoints()) {
+    guestProgressRows.value = {
+      ...guestProgressRows.value,
+      [rowKey]: {
+        habit_id: String(habit.id),
+        month_key: monthScope.value,
+        day: numDay,
+        points: fallbackPts,
+        completion_tier: completionTier,
+        progress_value: progressValue,
+        target_value: habit.targetValue ?? null,
+        unit: habit.unit ?? null,
+      },
+    };
+    applyLocalHabitCompletion(habit, numDay, isKept, false);
+    if (completionTier === 'floor') showToast(`Floor kept (${fallbackPts} ${fallbackPts === 1 ? 'pt' : 'pts'}).`, 2200);
+    else if (completionTier === 'partial' && progressValue != null) {
+      showToast(`Logged ${formatProgressValue(progressValue)}${habit.unit ? ` ${habit.unit}` : ''}.`, 1800);
+    }
+    return;
+  }
+
+  const key = todayRowKey(habit.id, numDay);
+  todayWriting.value[key] = true;
+  try {
+    applyLocalHabitCompletion(habit, numDay, isKept, false, false);
+    noteStoredCheckIn(habit.id, numDay, fallbackPts, true, meta);
+    const saved = await recordHabitCheckIn({
+      userId: effectiveUserId.value,
+      habitId: habit.id,
+      habitName: habit.name,
+      monthKey: monthScope.value,
+      day: numDay,
+      completedOn: checkInDate,
+      canonicalKey: getCanonicalHabitKey(habit.name),
+      source: 'web',
+      progressValue,
+      completionTier,
+    });
+    if (saved === true) {
+      if (completionTier === 'floor') showToast(`Floor kept (+${fallbackPts} ${fallbackPts === 1 ? 'pt' : 'pts'}).`, 2200);
+      else if (completionTier === 'partial' && progressValue != null) {
+        showToast(`Saved ${formatProgressValue(progressValue)}${habit.unit ? ` ${habit.unit}` : ''}.`, 1800);
+      }
+    }
+  } finally {
+    delete todayWriting.value[key];
+  }
+};
+
+const handleStepHabitProgress = (habit, day = props.currentDay) => {
+  const next = resolveSteppedCheckIn(habit, checkInRowForDay(habit, day));
+  return logHabitProgress(habit, day, next);
+};
+
+const handleLogHabitFloor = (habit, day = props.currentDay) => {
+  const next = resolveFloorCheckIn(habit);
+  return logHabitProgress(habit, day, next);
+};
+
+const handleLogHabitFull = (habit, day = props.currentDay) => {
+  const next = resolveFullCheckIn(habit);
+  return logHabitProgress(habit, day, next);
+};
+
 const handleCheckInSaved = (event) => {
-  const { userId, habitId, monthKey, day, kept, points } = event.detail;
+  const { userId, habitId, monthKey, day, kept, points, completionTier, progressValue, targetValue, unit } = event.detail;
   if (userId !== effectiveUserId.value || monthKey !== monthScope.value) return;
   storedCheckInRevision += 1;
   delete todayRejected.value[todayRowKey(habitId, day)];
-  if (kept) noteStoredCheckIn(habitId, day, points, false);
-  else forgetStoredCheckIn(habitId, day);
+  if (completionTier === 'partial') {
+    noteStoredCheckIn(habitId, day, 0, false, { completionTier, progressValue, targetValue, unit });
+    const target = localHabits.value.find(h => String(h.id).toLowerCase() === String(habitId).toLowerCase());
+    if (target) applyLocalHabitCompletion(target, day, false, false, false);
+  } else if (kept) {
+    noteStoredCheckIn(habitId, day, points, false, completionTier ? { completionTier, progressValue, targetValue, unit } : null);
+    const target = localHabits.value.find(h => String(h.id).toLowerCase() === String(habitId).toLowerCase());
+    if (target && !hasCompletedDay(target, day)) applyLocalHabitCompletion(target, day, true, false, false);
+  } else {
+    forgetStoredCheckIn(habitId, day);
+  }
   if (shellTab.value === 'review') void refreshSundayReview();
 };
 
@@ -2590,6 +2718,9 @@ const pushToNativeWidget = () => {
         reminderMuted: h.reminderMuted === true,
         hint: h.hint || h.instruction || h.description || '',
         isTimed: h.isTimed !== false,
+        trackingMode: h.trackingMode || null,
+        targetValue: h.targetValue ?? null,
+        unit: h.unit || null,
       };
     });
 
@@ -3732,6 +3863,19 @@ function cleanUpdatedHabit(existing, patch) {
   if (patch.startsOn === null) delete merged.startsOn;
   if (patch.endsOn === null) delete merged.endsOn;
   if (patch.weeklyTarget === null) delete merged.weeklyTarget;
+  if (patch.trackingMode === null || patch.trackingMode === 'binary') {
+    delete merged.trackingMode;
+    delete merged.targetValue;
+    delete merged.unit;
+    delete merged.stepValue;
+    delete merged.floorValue;
+  }
+  if (patch.targetValue === null) delete merged.targetValue;
+  if (patch.unit === null) delete merged.unit;
+  if (patch.stepValue === null) delete merged.stepValue;
+  if (patch.floorLabel === null) delete merged.floorLabel;
+  if (patch.floorValue === null) delete merged.floorValue;
+  if (patch.floorPoints === null) delete merged.floorPoints;
   if (patch.skippedDates === null) delete merged.skippedDates;
   if (patch.reminderOffsetMinutes === null) delete merged.reminderOffsetMinutes;
   if (patch.reminderMuted === false) delete merged.reminderMuted;
@@ -4366,9 +4510,13 @@ onBeforeUnmount(() => {
         :habit-start="(habit) => getScheduleForHabit(habit)?.start || ''"
         :habit-phase="todayPhaseForHabit"
         :weekly-progress="weeklyProgressForHabit"
+        :check-in-row-for="(habit) => checkInRowForDay(habit, props.currentDay)"
         :category-for="getHabitCategory"
         :category-meta-for="getTaxonomyCategoryMeta"
         @toggle="toggleTodayHabit"
+        @step-progress="(habit) => handleStepHabitProgress(habit, props.currentDay)"
+        @log-floor="(habit) => handleLogHabitFloor(habit, props.currentDay)"
+        @log-full="(habit) => handleLogHabitFull(habit, props.currentDay)"
         @add="openAddHabitModal('morning')"
         @schedule="shellTab = 'habits'"
         @open-reminders="isProtocolSettingsOpen = true"
@@ -4528,6 +4676,7 @@ onBeforeUnmount(() => {
             :schedule-filter-mode="scheduleFilterMode"
             :today-date="reviewDate"
             :weekly-progress="(habit) => weeklyProgressForHabit(habit, `${props.year}-${String(props.month).padStart(2, '0')}-${String(mobileDay).padStart(2, '0')}`)"
+            :check-in-row-for="checkInRowForDay"
             :scheduled-habits-count="scheduledHabitsCount"
             :total-master-habits-count="totalHabits"
             :is-slot-collapsed="isSlotCollapsed"
@@ -4557,6 +4706,9 @@ onBeforeUnmount(() => {
             @restore-defaults="startEditingHabits(true)"
             @toggle-slot-collapse="toggleSlotCollapse"
             @toggle-habit="toggleHabitForDay"
+            @step-progress="handleStepHabitProgress"
+            @log-floor="handleLogHabitFloor"
+            @log-full="handleLogHabitFull"
             @toggle-tier-detail="toggleTierDetail"
             @set-tier="setHabitTier"
             @toggle-note="toggleHabitNote"

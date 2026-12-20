@@ -65,6 +65,10 @@ final class SpaLedgerGuard
                 $table->unsignedTinyInteger('day');
                 $table->date('completed_on');
                 $table->integer('points')->default(1);
+                $table->decimal('progress_value', 10, 2)->nullable();
+                $table->decimal('target_value', 10, 2)->nullable();
+                $table->string('unit', 32)->nullable();
+                $table->string('completion_tier', 16)->default('full');
                 $table->string('canonical_key')->nullable();
                 $table->string('source')->default('web');
                 $table->timestamps();

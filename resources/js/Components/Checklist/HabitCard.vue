@@ -11,6 +11,19 @@ import {
 import CheckInIndicator from './CheckInIndicator.vue';
 import HabitGuidanceCard from './HabitGuidanceCard.vue';
 import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
+import {
+  formatHabitTargetSummary,
+  formatProgressValue,
+  formatRowProgressText,
+  habitFloorLabel,
+  habitFloorPoints,
+  habitFloorValue,
+  habitHasFloor,
+  habitStepValue,
+  habitTargetValue,
+  habitUnitLabel,
+  isQuantitativeHabit,
+} from '@/lib/habitTracking';
 import { useAudioHapticFeedback } from '../../Composables/useAudioHapticFeedback.js';
 
 const props = defineProps({
@@ -33,6 +46,7 @@ const props = defineProps({
   scheduleFilterMode: { type: String, default: 'scheduled' },
   todayDate: { type: String, default: '' },
   weeklyProgress: { type: Function, default: null },
+  checkInRow: { type: Object, default: null },
 });
 
 const emit = defineEmits([
@@ -42,6 +56,9 @@ const emit = defineEmits([
   'toggle-note',
   'update-note',
   'edit-habit',
+  'step-progress',
+  'log-floor',
+  'log-full',
 ]);
 
 import { gsap } from 'gsap';
@@ -175,6 +192,25 @@ const upNextLabel = computed(() => {
   return badge;
 });
 
+const isQuant = computed(() => isQuantitativeHabit(props.habit));
+const hasFloor = computed(() => habitHasFloor(props.habit));
+const rowTier = computed(() => String(props.checkInRow?.completion_tier || '').toLowerCase());
+const isPartialRow = computed(() => rowTier.value === 'partial' && Number(props.checkInRow?.progress_value) > 0);
+const isFloorRow = computed(() => props.isDone && rowTier.value === 'floor');
+const rowProgressSummary = computed(() => formatRowProgressText(props.habit, props.checkInRow));
+const targetSummary = computed(() => formatHabitTargetSummary(props.habit));
+const displayPoints = computed(() => {
+  if (isFloorRow.value) return Math.max(1, Number(props.checkInRow?.points) || habitFloorPoints(props.habit));
+  return Math.max(1, Number(props.habit?.points) || 1);
+});
+const stepLabel = computed(() => `+${formatProgressValue(habitStepValue(props.habit))} ${habitUnitLabel(props.habit)}`);
+const floorChipLabel = computed(() => {
+  const floorVal = habitFloorValue(props.habit);
+  if (floorVal !== null) return `Floor (${formatProgressValue(floorVal)} ${habitUnitLabel(props.habit)})`;
+  const lbl = habitFloorLabel(props.habit);
+  return lbl ? `Floor · ${lbl}` : 'Floor';
+});
+
 const categoryVisual = computed(() => {
   const catId = props.getHabitCategory(props.habit);
   const meta = typeof props.getCategoryMeta === 'function' ? props.getCategoryMeta(catId) : null;
@@ -212,6 +248,8 @@ const cardDynamicStyle = computed(() => ({
       class="mobile-daily__card"
       :class="{
         'mobile-daily__card--done': isDone,
+        'mobile-daily__card--partial': isPartialRow,
+        'mobile-daily__card--floor': isFloorRow,
         'mobile-daily__card--up-next': mobileDayIsToday && isUpNext && !isDone,
         'mobile-daily__card--future': mobileDayIsFuture,
         'mobile-daily__card--celebrating': celebratingNow,
@@ -253,6 +291,15 @@ const cardDynamicStyle = computed(() => ({
           <span v-if="habit.scheduleLabel && scheduleFilterMode === 'all'" class="habit-schedule-badge">
             {{ habit.scheduleLabel }}
           </span>
+          <span v-if="isFloorRow" class="habit-schedule-badge habit-schedule-badge--floor mono-num">
+            {{ rowProgressSummary || 'Floor kept' }}
+          </span>
+          <span v-else-if="isPartialRow" class="habit-schedule-badge habit-schedule-badge--partial mono-num">
+            {{ rowProgressSummary }}
+          </span>
+          <span v-else-if="isQuant && targetSummary" class="habit-schedule-badge mono-num">
+            {{ rowProgressSummary || targetSummary }}
+          </span>
           <span v-if="weeklyProgress?.(habit)" class="habit-schedule-badge habit-schedule-badge--weekly">
             {{ weeklyProgress(habit).quotaMet
               ? `Goal met (${weeklyProgress(habit).keptThisWeek}/${weeklyProgress(habit).effectiveTarget})`
@@ -271,6 +318,72 @@ const cardDynamicStyle = computed(() => ({
             Skipped today
           </span>
         </span>
+
+        <div
+          v-if="isPartialRow && isQuant"
+          class="habit-progress-wrap"
+        >
+          <progress
+            class="habit-progress-meter"
+            :max="habitTargetValue(habit) || 1"
+            :value="Math.max(0, Number(checkInRow?.progress_value) || 0)"
+            :aria-label="`Progress for ${habit.name}`"
+          />
+        </div>
+
+        <div
+          v-if="!mobileDayIsFuture && ((isQuant || hasFloor) && !isDone || isFloorRow)"
+          class="habit-quick-actions"
+          role="group"
+          :aria-label="`Quick actions for ${parsedHabitLabel.title}`"
+          @click.stop
+        >
+          <template v-if="!isDone && isQuant">
+            <button
+              type="button"
+              class="habit-quick-chip habit-quick-chip--step mono-num"
+              :disabled="isPending"
+              @click.stop="emit('step-progress')"
+            >
+              {{ stepLabel }}
+            </button>
+            <button
+              v-if="hasFloor"
+              type="button"
+              class="habit-quick-chip habit-quick-chip--floor"
+              :disabled="isPending"
+              @click.stop="emit('log-floor')"
+            >
+              {{ floorChipLabel }}
+            </button>
+            <button
+              type="button"
+              class="habit-quick-chip habit-quick-chip--full"
+              :disabled="isPending"
+              @click.stop="emit('log-full')"
+            >
+              Full
+            </button>
+          </template>
+          <button
+            v-else-if="!isDone && hasFloor"
+            type="button"
+            class="habit-quick-chip habit-quick-chip--floor"
+            :disabled="isPending"
+            @click.stop="emit('log-floor')"
+          >
+            {{ floorChipLabel }}
+          </button>
+          <button
+            v-else-if="isFloorRow"
+            type="button"
+            class="habit-quick-chip habit-quick-chip--full"
+            :disabled="isPending"
+            @click.stop="emit('log-full')"
+          >
+            Upgrade to full
+          </button>
+        </div>
 
         <!-- Tier Detail Expandable Selector -->
         <div v-if="tierDetailExpanded" class="tier-detail-expand" @click.stop>
@@ -302,11 +415,11 @@ const cardDynamicStyle = computed(() => ({
           class="habit-meta-pill mono-num"
           :class="{ 'is-custom-tier': tier > 1, 'is-open': tierDetailExpanded }"
           :aria-expanded="tierDetailExpanded"
-          :aria-label="`Habit scoring options for ${habit.name}: +${habit.points} pt, Tier ${tier}`"
+          :aria-label="`Habit scoring options for ${habit.name}: +${displayPoints} pt, Tier ${tier}`"
           title="Change tier & points"
           @click.stop="emit('toggle-tier-detail')"
         >
-          <span>+{{ habit.points }} pt{{ habit.points !== 1 ? 's' : '' }}</span>
+          <span>+{{ displayPoints }} pt{{ displayPoints !== 1 ? 's' : '' }}</span>
           <span class="habit-meta-pill__tier">T{{ tier }}</span>
         </button>
 
@@ -504,6 +617,105 @@ const cardDynamicStyle = computed(() => ({
   background: color-mix(in srgb, var(--tier-solid) 14%, var(--surface-card));
   border: 1px solid color-mix(in srgb, var(--tier-solid) 38%, var(--surface-border));
   color: var(--text-primary);
+}
+
+.habit-schedule-badge--partial {
+  background: color-mix(in srgb, var(--tier-solid) 16%, var(--surface-card));
+  border: 1px solid color-mix(in srgb, var(--tier-solid) 42%, var(--surface-border));
+  color: var(--tier-solid-ink);
+}
+
+.habit-schedule-badge--floor {
+  background: color-mix(in srgb, var(--tier-light) 18%, var(--surface-card));
+  border: 1px solid color-mix(in srgb, var(--tier-light) 44%, var(--surface-border));
+  color: var(--tier-light-ink);
+}
+
+.mobile-daily__card--partial {
+  border-color: color-mix(in srgb, var(--tier-solid) 46%, var(--surface-line)) !important;
+  background: color-mix(in srgb, var(--tier-solid) 7%, var(--surface-card)) !important;
+}
+
+.mobile-daily__card--floor {
+  border-color: color-mix(in srgb, var(--tier-light) 46%, var(--surface-line)) !important;
+  background: color-mix(in srgb, var(--tier-light) 10%, var(--surface-card)) !important;
+}
+
+.habit-progress-wrap {
+  margin-top: 2px;
+}
+
+.habit-progress-meter {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 5px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-wash);
+}
+
+.habit-progress-meter::-webkit-progress-bar {
+  border-radius: inherit;
+  background: var(--surface-wash);
+}
+
+.habit-progress-meter::-webkit-progress-value {
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid));
+}
+
+.habit-progress-meter::-moz-progress-bar {
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid));
+}
+
+.habit-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.habit-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--surface-border);
+  border-radius: 999px;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s var(--spring-smooth);
+}
+
+.habit-quick-chip--step {
+  border-color: color-mix(in srgb, var(--tier-solid) 48%, var(--surface-border));
+  background: color-mix(in srgb, var(--tier-solid) 12%, var(--surface-card));
+  color: var(--tier-solid-ink);
+}
+
+.habit-quick-chip--floor {
+  border-color: color-mix(in srgb, var(--tier-light) 50%, var(--surface-border));
+  background: color-mix(in srgb, var(--tier-light) 15%, var(--surface-card));
+  color: var(--tier-light-ink);
+}
+
+.habit-quick-chip--full {
+  border-color: color-mix(in srgb, var(--tier-full) 44%, var(--surface-border));
+  background: color-mix(in srgb, var(--accent) 42%, var(--surface-card));
+  color: var(--text-primary);
+}
+
+.habit-quick-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .mobile-daily__card-right {

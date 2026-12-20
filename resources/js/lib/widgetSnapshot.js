@@ -2,6 +2,7 @@ export function widgetConfirmedDays(habit, monthKey, rows) {
   if (!Array.isArray(rows)) return habit.completed_days || [];
   const id = String(habit.id).toLowerCase();
   return [...new Set(rows.filter(row => !row.pending && row.month_key === monthKey
+    && String(row.completion_tier || 'full').toLowerCase() !== 'partial'
     && String(row.habit_id).toLowerCase() === id).map(row => Number(row.day)))].sort((a, b) => a - b);
 }
 

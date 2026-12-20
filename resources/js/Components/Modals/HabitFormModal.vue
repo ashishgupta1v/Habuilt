@@ -47,7 +47,48 @@ const hint = ref('');
 const pausedUntil = ref('');
 const skippedDates = ref([]);
 const reminderMode = ref('default');
+const trackingMode = ref('binary'); // 'binary' | 'count' | 'duration'
+const targetValue = ref('');
+const unit = ref('');
+const stepValue = ref('');
+const floorLabel = ref('');
+const floorValue = ref('');
+const floorPoints = ref('');
 const validationError = ref('');
+
+const trackingModeOptions = [
+  { value: 'binary', label: 'Check off' },
+  { value: 'count', label: 'Count' },
+  { value: 'duration', label: 'Duration' },
+];
+
+const effectiveFullPoints = computed(() => Math.max(1, Math.min(100, Math.round(Number(points.value) || 1))));
+const defaultFloorPointsHint = computed(() => (
+  effectiveFullPoints.value <= 1 ? 1 : Math.max(1, Math.ceil(effectiveFullPoints.value / 2))
+));
+const isQuantitativeMode = computed(() => trackingMode.value === 'count' || trackingMode.value === 'duration');
+const moreOptionsSummary = computed(() => {
+  if (pausedUntil.value) return `More options (paused until ${pausedUntil.value})`;
+  if (isQuantitativeMode.value && targetValue.value !== '') {
+    const unitHint = unit.value.trim() || (trackingMode.value === 'duration' ? 'min' : 'times');
+    return `More options (target: ${targetValue.value} ${unitHint})`;
+  }
+  if (floorLabel.value.trim() || floorValue.value !== '' || floorPoints.value !== '') {
+    return 'More options (floor set)';
+  }
+  if (startsOn.value || endsOn.value) return 'More options (date bounds set)';
+  return 'More options';
+});
+
+function selectTrackingMode(mode) {
+  trackingMode.value = mode;
+  if (mode === 'duration' && !unit.value.trim()) {
+    unit.value = 'min';
+  } else if (mode === 'count' && unit.value.trim().toLowerCase() === 'min') {
+    unit.value = '';
+  }
+  clearError();
+}
 
 const reminderModeOptions = [
   { value: 'default', label: 'Use default' },
@@ -254,6 +295,18 @@ watch(() => props.isOpen, (newVal) => {
       weeklyTarget.value = schedule.weeklyTarget || 3;
       startsOn.value = isIsoDateKey(props.habit.startsOn) ? props.habit.startsOn.trim() : '';
       endsOn.value = isIsoDateKey(props.habit.endsOn) ? props.habit.endsOn.trim() : '';
+      const rawMode = String(props.habit.trackingMode || 'binary').trim().toLowerCase();
+      trackingMode.value = (rawMode === 'count' || rawMode === 'duration') ? rawMode : 'binary';
+      targetValue.value = props.habit.targetValue != null && Number(props.habit.targetValue) > 0
+        ? String(props.habit.targetValue) : '';
+      unit.value = String(props.habit.unit || '').trim();
+      stepValue.value = props.habit.stepValue != null && Number(props.habit.stepValue) > 0
+        ? String(props.habit.stepValue) : '';
+      floorLabel.value = String(props.habit.floorLabel || '').trim();
+      floorValue.value = props.habit.floorValue != null && Number(props.habit.floorValue) > 0
+        ? String(props.habit.floorValue) : '';
+      floorPoints.value = props.habit.floorPoints != null && Number(props.habit.floorPoints) >= 1
+        ? String(props.habit.floorPoints) : '';
     } else {
       // Add mode default
       name.value = '';
@@ -269,6 +322,13 @@ watch(() => props.isOpen, (newVal) => {
       weeklyTarget.value = 3;
       startsOn.value = '';
       endsOn.value = '';
+      trackingMode.value = 'binary';
+      targetValue.value = '';
+      unit.value = '';
+      stepValue.value = '';
+      floorLabel.value = '';
+      floorValue.value = '';
+      floorPoints.value = '';
 
       if (props.defaultSlot === 'work') {
         startTime.value = '09:00';
@@ -298,6 +358,13 @@ function buildSkippedDates() {
 
 function formValues() {
   const skipped = buildSkippedDates();
+  const isQuant = trackingMode.value === 'count' || trackingMode.value === 'duration';
+  const parsedTarget = isQuant && targetValue.value !== '' ? Number(targetValue.value) : null;
+  const parsedStep = isQuant && stepValue.value !== '' ? Number(stepValue.value) : null;
+  const parsedFloorVal = isQuant && floorValue.value !== '' ? Number(floorValue.value) : null;
+  const parsedFloorPts = floorPoints.value !== '' ? Number(floorPoints.value) : null;
+  const trimmedUnit = isQuant ? unit.value.trim().slice(0, 32) : '';
+  const trimmedFloorLabel = floorLabel.value.trim().slice(0, 80);
   return {
     name: name.value.trim(), points: Number(points.value), category: category.value, hint: hint.value.trim(),
     pausedUntil: isIsoDateKey(pausedUntil.value) && pausedUntil.value > effectiveTodayKey.value
@@ -306,6 +373,13 @@ function formValues() {
     endsOn: isIsoDateKey(endsOn.value) ? endsOn.value.trim() : null,
     skippedDates: skipped.length > 0 ? skipped : null,
     reminder: reminderMode.value,
+    trackingMode: trackingMode.value,
+    targetValue: parsedTarget,
+    unit: trimmedUnit || null,
+    stepValue: parsedStep,
+    floorLabel: trimmedFloorLabel || null,
+    floorValue: parsedFloorVal,
+    floorPoints: parsedFloorPts,
     timing: isTimed.value ? [true, startTime.value, endTime.value] : [false, timeSlot.value],
     schedule: scheduleType.value === 'weekly'
       ? ['weekly', Number(weeklyTarget.value)]
@@ -353,6 +427,29 @@ function validateHabit(values, changed) {
     invalid('ends-on', 'End date must be on or after the start date.');
     return false;
   }
+  if (
+    (changed('trackingMode') || changed('targetValue') || changed('stepValue') || changed('floorValue'))
+    && values.trackingMode !== 'binary'
+  ) {
+    if (values.targetValue === null || !Number.isFinite(values.targetValue) || values.targetValue <= 0 || values.targetValue > 999999) {
+      invalid('target-value', 'Enter a target greater than 0 (up to 999,999).');
+      return false;
+    }
+    if (values.stepValue !== null && (!Number.isFinite(values.stepValue) || values.stepValue <= 0 || values.stepValue > values.targetValue)) {
+      invalid('step-value', 'Step must be greater than 0 and no higher than the target.');
+      return false;
+    }
+    if (values.floorValue !== null && (!Number.isFinite(values.floorValue) || values.floorValue <= 0 || values.floorValue > values.targetValue)) {
+      invalid('floor-value', 'Floor target must be greater than 0 and no higher than the target.');
+      return false;
+    }
+  }
+  if ((changed('floorPoints') || changed('points')) && values.floorPoints !== null) {
+    if (!Number.isInteger(values.floorPoints) || values.floorPoints < 1 || values.floorPoints > values.points) {
+      invalid('floor-points', `Floor points must be a whole number from 1 to ${values.points}.`);
+      return false;
+    }
+  }
   return true;
 }
 
@@ -374,8 +471,17 @@ function handleSave() {
   if (!validateHabit(values, changed)) return;
 
   const payload = { id: props.habit?.id ?? `c-${crypto.randomUUID?.() || Date.now()}` };
-  for (const field of ['points', 'category', 'hint', 'pausedUntil', 'startsOn', 'endsOn', 'skippedDates']) {
+  for (const field of [
+    'points', 'category', 'hint', 'pausedUntil', 'startsOn', 'endsOn', 'skippedDates',
+    'trackingMode', 'targetValue', 'unit', 'stepValue', 'floorLabel', 'floorValue', 'floorPoints',
+  ]) {
     if (changed(field)) payload[field] = values[field];
+  }
+  if (changed('trackingMode') && values.trackingMode === 'binary') {
+    payload.targetValue = null;
+    payload.unit = null;
+    payload.stepValue = null;
+    payload.floorValue = null;
   }
   if (changed('name') || changed('timing')) {
     payload.name = values.name;
@@ -426,6 +532,15 @@ function duplicateCurrentHabit() {
     ...scheduleFields(),
     ...(values.startsOn ? { startsOn: values.startsOn } : {}),
     ...(values.endsOn ? { endsOn: values.endsOn } : {}),
+    ...(values.trackingMode !== 'binary' ? {
+      trackingMode: values.trackingMode,
+      targetValue: values.targetValue,
+      ...(values.unit ? { unit: values.unit } : {}),
+      ...(values.stepValue ? { stepValue: values.stepValue } : {}),
+      ...(values.floorValue ? { floorValue: values.floorValue } : {}),
+    } : {}),
+    ...(values.floorLabel ? { floorLabel: values.floorLabel } : {}),
+    ...(values.floorPoints ? { floorPoints: values.floorPoints } : {}),
     archived: false,
   };
   if (reminderMode.value !== 'default') {
@@ -704,7 +819,7 @@ function duplicateCurrentHabit() {
 
         <details class="habit-form-options">
           <summary>
-            <span>{{ pausedUntil ? `More options (paused until ${pausedUntil})` : (startsOn || endsOn) ? 'More options (date bounds set)' : 'More options' }}</span>
+            <span>{{ moreOptionsSummary }}</span>
             <ChevronDown class="habit-form-options__chevron icon-xs" aria-hidden="true" />
           </summary>
           <div class="habit-form-options__body">
@@ -735,6 +850,121 @@ function duplicateCurrentHabit() {
                 </button>
               </div>
               <p v-if="!isTimed" class="habit-pause-hint">Applies if you set a start time for this habit.</p>
+            </div>
+            <div class="habit-form-group">
+              <span class="habit-form-label" id="habit-tracking-label">Tracking mode</span>
+              <div class="schedule-type-row" role="group" aria-labelledby="habit-tracking-label">
+                <button
+                  v-for="opt in trackingModeOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="schedule-pill"
+                  :class="{ 'schedule-pill--active': trackingMode === opt.value }"
+                  :aria-pressed="trackingMode === opt.value"
+                  @click="selectTrackingMode(opt.value)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+              <div v-if="isQuantitativeMode" class="habit-tracking-grid">
+                <label class="habit-date-field" for="habit-target-value">
+                  <span class="time-field-caption">Target</span>
+                  <input
+                    id="habit-target-value"
+                    v-model="targetValue"
+                    type="number"
+                    min="0.01"
+                    max="999999"
+                    step="any"
+                    inputmode="decimal"
+                    class="habit-form-input mono-num"
+                    :placeholder="trackingMode === 'duration' ? 'e.g. 20' : 'e.g. 2000'"
+                    :aria-invalid="invalidField === 'target-value'"
+                    :aria-describedby="invalidField === 'target-value' ? 'habit-form-error' : undefined"
+                  />
+                </label>
+                <label class="habit-date-field" for="habit-unit">
+                  <span class="time-field-caption">Unit</span>
+                  <input
+                    id="habit-unit"
+                    v-model="unit"
+                    type="text"
+                    maxlength="32"
+                    class="habit-form-input"
+                    :placeholder="trackingMode === 'duration' ? 'min' : 'ml, pages'"
+                  />
+                </label>
+                <label class="habit-date-field" for="habit-step-value">
+                  <span class="time-field-caption">Quick add step <small>(optional)</small></span>
+                  <input
+                    id="habit-step-value"
+                    v-model="stepValue"
+                    type="number"
+                    min="0.01"
+                    max="999999"
+                    step="any"
+                    inputmode="decimal"
+                    class="habit-form-input mono-num"
+                    :placeholder="trackingMode === 'duration' ? 'e.g. 5' : 'e.g. 500'"
+                    :aria-invalid="invalidField === 'step-value'"
+                    :aria-describedby="invalidField === 'step-value' ? 'habit-form-error' : undefined"
+                  />
+                </label>
+              </div>
+              <p v-if="isQuantitativeMode" class="habit-pause-hint">
+                Partial progress stays open on Today (0 pts) until you reach your floor or full target.
+              </p>
+            </div>
+            <div class="habit-form-group">
+              <span class="habit-form-label">Smallest floor version <small>(optional)</small></span>
+              <div class="habit-floor-grid">
+                <label class="habit-date-field" for="habit-floor-label">
+                  <span class="time-field-caption">Floor description</span>
+                  <input
+                    id="habit-floor-label"
+                    v-model="floorLabel"
+                    type="text"
+                    maxlength="80"
+                    class="habit-form-input"
+                    :placeholder="isQuantitativeMode ? 'e.g. 1 glass or 5 min' : 'e.g. 2-minute stretch'"
+                  />
+                </label>
+                <label v-if="isQuantitativeMode" class="habit-date-field" for="habit-floor-value">
+                  <span class="time-field-caption">Floor target</span>
+                  <input
+                    id="habit-floor-value"
+                    v-model="floorValue"
+                    type="number"
+                    min="0.01"
+                    max="999999"
+                    step="any"
+                    inputmode="decimal"
+                    class="habit-form-input mono-num"
+                    :placeholder="trackingMode === 'duration' ? 'e.g. 5' : 'e.g. 500'"
+                    :aria-invalid="invalidField === 'floor-value'"
+                    :aria-describedby="invalidField === 'floor-value' ? 'habit-form-error' : undefined"
+                  />
+                </label>
+                <label class="habit-date-field" for="habit-floor-points">
+                  <span class="time-field-caption">Floor points</span>
+                  <input
+                    id="habit-floor-points"
+                    v-model="floorPoints"
+                    type="number"
+                    min="1"
+                    :max="effectiveFullPoints"
+                    step="1"
+                    inputmode="numeric"
+                    class="habit-form-input mono-num"
+                    :placeholder="`Auto (${defaultFloorPointsHint})`"
+                    :aria-invalid="invalidField === 'floor-points'"
+                    :aria-describedby="invalidField === 'floor-points' ? 'habit-form-error' : undefined"
+                  />
+                </label>
+              </div>
+              <p class="habit-pause-hint">
+                Counts as kept for streaks and Review at Floor points, then upgrades to +{{ effectiveFullPoints }} {{ effectiveFullPoints === 1 ? 'pt' : 'pts' }} at full target.
+              </p>
             </div>
             <div class="habit-form-group">
               <span class="habit-form-label">Active dates <small>(optional)</small></span>
@@ -1390,6 +1620,13 @@ function duplicateCurrentHabit() {
 .habit-dates-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+.habit-tracking-grid,
+.habit-floor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: 10px;
 }
 

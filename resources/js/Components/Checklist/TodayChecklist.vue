@@ -51,6 +51,7 @@ const props = defineProps({
   scheduleFilterMode: { type: String, default: 'scheduled' },
   todayDate: { type: String, default: '' },
   weeklyProgress: { type: Function, default: null },
+  checkInRowFor: { type: Function, default: null },
   scheduledHabitsCount: { type: Number, default: 0 },
   totalMasterHabitsCount: { type: Number, default: 0 },
   currentDay: { type: Number, default: null },
@@ -73,6 +74,9 @@ const emit = defineEmits([
   'edit-habit',
   'batch-complete-slot',
   'open-protocol-wizard',
+  'step-progress',
+  'log-floor',
+  'log-full',
 ]);
 
 import { onMounted, ref, watch, nextTick } from 'vue';
@@ -415,7 +419,11 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
             :schedule-filter-mode="scheduleFilterMode"
             :today-date="todayDate"
             :weekly-progress="weeklyProgress"
+            :check-in-row="checkInRowFor ? checkInRowFor(habit, mobileDay) : null"
             @toggle-check="emit('toggle-habit', habit, mobileDay)"
+            @step-progress="emit('step-progress', habit, mobileDay)"
+            @log-floor="emit('log-floor', habit, mobileDay)"
+            @log-full="emit('log-full', habit, mobileDay)"
             @toggle-tier-detail="emit('toggle-tier-detail', habit.id)"
             @set-tier="(t) => emit('set-tier', habit.id, t)"
             @toggle-note="emit('toggle-note', habit.id, mobileDay)"

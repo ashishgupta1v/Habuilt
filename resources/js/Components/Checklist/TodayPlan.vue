@@ -22,6 +22,19 @@ import {
   describeTodayGoalProgress,
   groupRemainingHabits,
 } from '@/lib/todaySummary';
+import {
+  formatHabitTargetSummary,
+  formatProgressValue,
+  formatRowProgressText,
+  habitFloorLabel,
+  habitFloorPoints,
+  habitFloorValue,
+  habitHasFloor,
+  habitStepValue,
+  habitTargetValue,
+  habitUnitLabel,
+  isQuantitativeHabit,
+} from '@/lib/habitTracking';
 
 const props = defineProps({
   checklist: { type: Object, required: true },
@@ -39,9 +52,10 @@ const props = defineProps({
   weeklyProgress: { type: Function, default: null },
   categoryFor: { type: Function, default: null },
   categoryMetaFor: { type: Function, default: null },
+  checkInRowFor: { type: Function, default: null },
 });
 
-const emit = defineEmits(['toggle', 'add', 'schedule', 'open-reminders']);
+const emit = defineEmits(['toggle', 'add', 'schedule', 'open-reminders', 'step-progress', 'log-floor', 'log-full']);
 const surface = ref(null);
 const keptOpen = ref(false);
 const householdOpen = ref(false);
@@ -174,9 +188,54 @@ function displayHabitName(habit) {
     : habit.name;
 }
 
+function habitRowFor(habit) {
+  return typeof props.checkInRowFor === 'function' ? props.checkInRowFor(habit) : null;
+}
+
+function hasInlineControls(habit) {
+  return isQuantitativeHabit(habit) || habitHasFloor(habit);
+}
+
+function rowIsPartial(habit) {
+  const row = habitRowFor(habit);
+  return Boolean(row && String(row.completion_tier || '').toLowerCase() === 'partial' && Number(row.progress_value) > 0);
+}
+
+function rowIsFloor(habit) {
+  const row = habitRowFor(habit);
+  return Boolean(row && String(row.completion_tier || '').toLowerCase() === 'floor');
+}
+
 function habitPointsLabel(habit) {
-  const pts = Math.max(1, Number(habit?.points) || 1);
+  const row = habitRowFor(habit);
+  const tier = String(row?.completion_tier || '').toLowerCase();
+  const pts = tier === 'floor'
+    ? Math.max(1, Number(row?.points) || habitFloorPoints(habit))
+    : Math.max(1, Number(habit?.points) || 1);
   return `+${pts} ${pts === 1 ? 'pt' : 'pts'}`;
+}
+
+function stepButtonLabel(habit) {
+  return `+${formatProgressValue(habitStepValue(habit))} ${habitUnitLabel(habit)}`;
+}
+
+function floorButtonLabel(habit) {
+  const floorVal = habitFloorValue(habit);
+  if (floorVal !== null) return `Floor (${formatProgressValue(floorVal)} ${habitUnitLabel(habit)})`;
+  return 'Floor';
+}
+
+function floorButtonTitle(habit) {
+  const label = habitFloorLabel(habit);
+  const pts = habitFloorPoints(habit);
+  const ptsText = `+${pts} ${pts === 1 ? 'pt' : 'pts'}`;
+  return label ? `Floor: ${label} (${ptsText})` : `Log floor version (${ptsText})`;
+}
+
+function progressPercentValue(habit) {
+  const row = habitRowFor(habit);
+  const val = Number(row?.progress_value) || 0;
+  return Math.max(0, val);
 }
 
 function habitWeeklyBadge(habit) {
@@ -316,60 +375,118 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
                 :key="habit.id"
                 :class="{ 'today-plan__spotlight-item': section.isNext && filteredRemaining.length > 1 }"
               >
-                <button
-                  type="button"
-                  class="today-plan__habit"
-                  :class="[
-                    `is-cat-${resolveHabitVisual(habit).id}`,
-                    {
-                      'is-next': checklist.nextHabitId === habit.id,
-                      'is-due': checklist.nextHabitId === habit.id && nextIsDue,
-                      'is-failed': status === 'failed',
-                      'is-bursting': burstingHabitId === habit.id,
-                    },
-                  ]"
-                  :style="habitRowStyle(habit)"
-                  :aria-pressed="status === 'kept'"
-                  :aria-disabled="isWaiting(status) ? 'true' : undefined"
-                  :data-today-open-check-in="!isWaiting(status) ? '' : undefined"
-                  data-today-check-in
-                  @click="handleToggleHabit(habit, status)"
-                >
-                  <CheckInIndicator :kept="status === 'kept'">
-                    <Clock3 v-if="isWaiting(status)" :size="15" />
-                  </CheckInIndicator>
-                  <span class="today-plan__habit-body">
-                    <span class="today-plan__habit-head">
-                      <span class="today-plan__habit-name">{{ displayHabitName(habit) }}</span>
-                      <span class="today-plan__habit-meta">
-                        <span class="today-plan__habit-cat">{{ resolveHabitVisual(habit).label }}</span>
-                        <span v-if="habitStart(habit)" class="today-plan__habit-time">{{ habitStart(habit) }}</span>
-                        <span v-if="habitWeeklyBadge(habit)" class="today-plan__habit-weekly">{{ habitWeeklyBadge(habit) }}</span>
-                        <span class="today-plan__habit-pts">{{ habitPointsLabel(habit) }}</span>
-                        <span
-                          v-if="checklist.nextHabitId === habit.id"
-                          class="today-plan__next"
-                          :class="{ 'is-due': nextIsDue }"
-                        >
-                          {{ nextIsDue ? 'Due now' : 'Up next' }}
+                <div :class="{ 'today-plan__habit-wrap': hasInlineControls(habit) }">
+                  <button
+                    type="button"
+                    class="today-plan__habit"
+                    :class="[
+                      `is-cat-${resolveHabitVisual(habit).id}`,
+                      {
+                        'is-next': checklist.nextHabitId === habit.id,
+                        'is-due': checklist.nextHabitId === habit.id && nextIsDue,
+                        'is-partial': rowIsPartial(habit),
+                        'is-failed': status === 'failed',
+                        'is-bursting': burstingHabitId === habit.id,
+                      },
+                    ]"
+                    :style="habitRowStyle(habit)"
+                    :aria-pressed="status === 'kept'"
+                    :aria-disabled="isWaiting(status) ? 'true' : undefined"
+                    :data-today-open-check-in="!isWaiting(status) ? '' : undefined"
+                    data-today-check-in
+                    @click="handleToggleHabit(habit, status)"
+                  >
+                    <CheckInIndicator :kept="status === 'kept'">
+                      <Clock3 v-if="isWaiting(status)" :size="15" />
+                    </CheckInIndicator>
+                    <span class="today-plan__habit-body">
+                      <span class="today-plan__habit-head">
+                        <span class="today-plan__habit-name">{{ displayHabitName(habit) }}</span>
+                        <span class="today-plan__habit-meta">
+                          <span class="today-plan__habit-cat">{{ resolveHabitVisual(habit).label }}</span>
+                          <span v-if="habitStart(habit)" class="today-plan__habit-time">{{ habitStart(habit) }}</span>
+                          <span v-if="habitWeeklyBadge(habit)" class="today-plan__habit-weekly">{{ habitWeeklyBadge(habit) }}</span>
+                          <span v-if="isQuantitativeHabit(habit) && !rowIsPartial(habit)" class="today-plan__habit-target">{{ formatHabitTargetSummary(habit) }}</span>
+                          <span class="today-plan__habit-pts">{{ habitPointsLabel(habit) }}</span>
+                          <span
+                            v-if="checklist.nextHabitId === habit.id"
+                            class="today-plan__next"
+                            :class="{ 'is-due': nextIsDue }"
+                          >
+                            {{ nextIsDue ? 'Due now' : 'Up next' }}
+                          </span>
                         </span>
                       </span>
+                      <span v-if="rowIsPartial(habit)" class="today-plan__progress-wrap">
+                        <progress
+                          class="today-plan__row-meter"
+                          :max="habitTargetValue(habit) || 1"
+                          :value="progressPercentValue(habit)"
+                          :aria-label="`Progress for ${displayHabitName(habit)}`"
+                        />
+                        <span class="today-plan__progress-text mono-num">{{ formatRowProgressText(habit, habitRowFor(habit)) }}</span>
+                      </span>
+                      <span
+                        v-if="statusLabel[status]"
+                        class="today-plan__habit-note"
+                        :class="{ 'is-error': status === 'failed' }"
+                      >
+                        {{ statusLabel[status] }}
+                      </span>
+                      <span
+                        v-else-if="checklist.nextHabitId === habit.id && habitHint(habit)"
+                        class="today-plan__habit-hint"
+                      >
+                        {{ habitHint(habit) }}
+                      </span>
                     </span>
-                    <span
-                      v-if="statusLabel[status]"
-                      class="today-plan__habit-note"
-                      :class="{ 'is-error': status === 'failed' }"
+                  </button>
+                  <div
+                    v-if="hasInlineControls(habit)"
+                    class="today-plan__quick-actions"
+                    role="group"
+                    :aria-label="`Quick actions for ${displayHabitName(habit)}`"
+                  >
+                    <template v-if="isQuantitativeHabit(habit)">
+                      <button
+                        type="button"
+                        class="today-plan__action-chip today-plan__action-chip--step mono-num"
+                        :disabled="isWaiting(status)"
+                        @click="emit('step-progress', habit)"
+                      >
+                        {{ stepButtonLabel(habit) }}
+                      </button>
+                      <button
+                        v-if="habitHasFloor(habit)"
+                        type="button"
+                        class="today-plan__action-chip today-plan__action-chip--floor"
+                        :title="floorButtonTitle(habit)"
+                        :disabled="isWaiting(status)"
+                        @click="emit('log-floor', habit)"
+                      >
+                        {{ floorButtonLabel(habit) }}
+                      </button>
+                      <button
+                        type="button"
+                        class="today-plan__action-chip today-plan__action-chip--full"
+                        :disabled="isWaiting(status)"
+                        @click="emit('log-full', habit)"
+                      >
+                        Full
+                      </button>
+                    </template>
+                    <button
+                      v-else-if="habitHasFloor(habit)"
+                      type="button"
+                      class="today-plan__action-chip today-plan__action-chip--floor"
+                      :title="floorButtonTitle(habit)"
+                      :disabled="isWaiting(status)"
+                      @click="emit('log-floor', habit)"
                     >
-                      {{ statusLabel[status] }}
-                    </span>
-                    <span
-                      v-else-if="checklist.nextHabitId === habit.id && habitHint(habit)"
-                      class="today-plan__habit-hint"
-                    >
-                      {{ habitHint(habit) }}
-                    </span>
-                  </span>
-                </button>
+                      {{ habitFloorLabel(habit) ? `Floor · ${habitFloorLabel(habit)}` : 'Floor' }}
+                    </button>
+                  </div>
+                </div>
               </li>
             </ul>
           </div>
@@ -397,30 +514,50 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
           class="today-plan__list"
         >
           <li v-for="{ habit, status } in checklist.kept" :key="habit.id">
-            <button
-              type="button"
-              class="today-plan__habit is-kept"
-              :style="habitRowStyle(habit)"
-              :aria-pressed="true"
-              :aria-disabled="isWaiting(status) ? 'true' : undefined"
-              data-today-check-in
-              @click="!isWaiting(status) && emit('toggle', habit)"
-            >
-              <CheckInIndicator :kept="true">
-                <Clock3 v-if="isWaiting(status)" :size="15" />
-              </CheckInIndicator>
-              <span class="today-plan__habit-body">
-                <span class="today-plan__habit-head">
-                  <span class="today-plan__habit-name">{{ displayHabitName(habit) }}</span>
-                  <span class="today-plan__habit-meta">
-                    <span class="today-plan__habit-cat">{{ resolveHabitVisual(habit).label }}</span>
-                    <span v-if="habitStart(habit)" class="today-plan__habit-time">{{ habitStart(habit) }}</span>
-                    <span class="today-plan__habit-pts">{{ habitPointsLabel(habit) }}</span>
+            <div :class="{ 'today-plan__habit-wrap': rowIsFloor(habit) }">
+              <button
+                type="button"
+                class="today-plan__habit is-kept"
+                :class="{ 'is-floor': rowIsFloor(habit) }"
+                :style="habitRowStyle(habit)"
+                :aria-pressed="true"
+                :aria-disabled="isWaiting(status) ? 'true' : undefined"
+                data-today-check-in
+                @click="!isWaiting(status) && emit('toggle', habit)"
+              >
+                <CheckInIndicator :kept="true">
+                  <Clock3 v-if="isWaiting(status)" :size="15" />
+                </CheckInIndicator>
+                <span class="today-plan__habit-body">
+                  <span class="today-plan__habit-head">
+                    <span class="today-plan__habit-name">{{ displayHabitName(habit) }}</span>
+                    <span class="today-plan__habit-meta">
+                      <span class="today-plan__habit-cat">{{ resolveHabitVisual(habit).label }}</span>
+                      <span v-if="habitStart(habit)" class="today-plan__habit-time">{{ habitStart(habit) }}</span>
+                      <span v-if="rowIsFloor(habit)" class="today-plan__habit-floor">{{ formatRowProgressText(habit, habitRowFor(habit)) }}</span>
+                      <span v-else-if="isQuantitativeHabit(habit) && formatRowProgressText(habit, habitRowFor(habit))" class="today-plan__habit-target">{{ formatRowProgressText(habit, habitRowFor(habit)) }}</span>
+                      <span class="today-plan__habit-pts">{{ habitPointsLabel(habit) }}</span>
+                    </span>
                   </span>
+                  <span v-if="statusLabel[status]" class="today-plan__habit-note">{{ statusLabel[status] }}</span>
                 </span>
-                <span v-if="statusLabel[status]" class="today-plan__habit-note">{{ statusLabel[status] }}</span>
-              </span>
-            </button>
+              </button>
+              <div
+                v-if="rowIsFloor(habit)"
+                class="today-plan__quick-actions"
+                role="group"
+                :aria-label="`Upgrade ${displayHabitName(habit)}`"
+              >
+                <button
+                  type="button"
+                  class="today-plan__action-chip today-plan__action-chip--full"
+                  :disabled="isWaiting(status)"
+                  @click="emit('log-full', habit)"
+                >
+                  Upgrade to full
+                </button>
+              </div>
+            </div>
           </li>
         </ul>
       </div>
@@ -996,6 +1133,140 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   background: color-mix(in srgb, var(--tier-solid) 12%, var(--tp-surface));
   color: var(--tp-ink);
   font-weight: 600;
+}
+
+.today-plan__habit-wrap {
+  display: grid;
+  gap: 0.38rem;
+}
+
+.today-plan__habit.is-partial {
+  border-color: color-mix(in srgb, var(--tier-solid) 48%, var(--surface-border));
+  background: color-mix(in srgb, var(--tier-solid) 8%, var(--surface-card));
+}
+
+.today-plan__habit.is-kept.is-floor {
+  border-color: color-mix(in srgb, var(--tier-light) 48%, var(--surface-border));
+  background: color-mix(in srgb, var(--tier-light) 10%, var(--surface-card));
+}
+
+.today-plan__habit-target,
+.today-plan__habit-floor {
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.today-plan__habit-target {
+  border: 1px solid var(--tp-border);
+  background: var(--tp-surface);
+  color: var(--tp-muted);
+}
+
+.today-plan__habit-floor {
+  border: 1px solid color-mix(in srgb, var(--tier-light) 46%, var(--tp-border));
+  background: color-mix(in srgb, var(--tier-light) 18%, var(--surface-card));
+  color: var(--tier-light-ink);
+}
+
+.today-plan__progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.15rem;
+}
+
+.today-plan__row-meter {
+  appearance: none;
+  flex: 1 1 auto;
+  height: 0.38rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tp-track);
+}
+
+.today-plan__row-meter::-webkit-progress-bar {
+  border-radius: inherit;
+  background: var(--tp-track);
+}
+
+.today-plan__row-meter::-webkit-progress-value {
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid));
+}
+
+.today-plan__row-meter::-moz-progress-bar {
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid));
+}
+
+.today-plan__progress-text {
+  flex: 0 0 auto;
+  color: var(--tp-ink);
+  font-size: 0.78rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.today-plan__quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding-left: 0.2rem;
+}
+
+.today-plan__action-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 0.85rem;
+  border: 1px solid var(--tp-border);
+  border-radius: 999px;
+  background: var(--tp-surface);
+  color: var(--tp-ink);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 120ms var(--spring-smooth);
+}
+
+.today-plan__action-chip:hover:not(:disabled) {
+  border-color: var(--tp-border-strong);
+  background: var(--tp-surface-soft);
+}
+
+.today-plan__action-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.today-plan__action-chip--step {
+  border-color: color-mix(in srgb, var(--tier-solid) 48%, var(--tp-border));
+  background: color-mix(in srgb, var(--tier-solid) 12%, var(--surface-card));
+  color: var(--tier-solid-ink);
+}
+
+.today-plan__action-chip--floor {
+  border-color: color-mix(in srgb, var(--tier-light) 52%, var(--tp-border));
+  background: color-mix(in srgb, var(--tier-light) 14%, var(--surface-card));
+  color: var(--tier-light-ink);
+}
+
+.today-plan__action-chip--full {
+  border-color: color-mix(in srgb, var(--tier-full) 44%, var(--tp-border));
+  background: color-mix(in srgb, var(--accent) 42%, var(--surface-card));
+  color: var(--tp-ink);
+}
+
+.today-plan__action-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .today-plan__habit-pts {

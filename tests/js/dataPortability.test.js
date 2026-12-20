@@ -16,9 +16,9 @@ test('buildHabitHistoryCsv outputs recorded dates chronologically without invent
 
   const lines = csv.split('\r\n');
   assert.equal(lines.length, 3);
-  assert.equal(lines[0], 'Date,HabitID,HabitName,Points,Status');
-  assert.equal(lines[1], '"2026-12-07","water","Drink ""cold"" water","1","kept"');
-  assert.equal(lines[2], '"2026-12-08","walk","Walk outside","2","kept"');
+  assert.equal(lines[0], 'Date,HabitID,HabitName,Points,Status,Progress,Target,Unit,Tier');
+  assert.equal(lines[1], '"2026-12-07","water","Drink ""cold"" water","1","kept","","","","full"');
+  assert.equal(lines[2], '"2026-12-08","walk","Walk outside","2","kept","","","","full"');
 });
 
 test('history exports stored names and points, leaves unknown points blank, and omits pending ticks', () => {

@@ -60,9 +60,12 @@ final class SendWebPushNotification implements ShouldQueue
         $originalTime = (new DateTimeImmutable('@'.$scheduledAt))->setTimezone($zone);
         $completed = [];
         if (Schema::hasTable('habit_check_ins')) {
-            $rows = DB::table('habit_check_ins')->where('user_id', $this->userId)
-                ->whereIn('completed_on', array_unique(array_column($this->payload, 'date')))
-                ->get(['habit_id', 'completed_on']);
+            $query = DB::table('habit_check_ins')->where('user_id', $this->userId)
+                ->whereIn('completed_on', array_unique(array_column($this->payload, 'date')));
+            if (Schema::hasColumn('habit_check_ins', 'completion_tier')) {
+                $query->whereRaw("COALESCE(completion_tier, 'full') <> 'partial'");
+            }
+            $rows = $query->get(['habit_id', 'completed_on']);
             foreach ($rows as $row) {
                 $completed[substr((string) $row->completed_on, 0, 10)][strtolower((string) $row->habit_id)] = true;
             }
