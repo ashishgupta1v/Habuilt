@@ -264,7 +264,7 @@ object HabitScheduleFilter {
         if (target.isNaN() || target.isInfinite() || target <= 0.0) return ""
         val unitRaw = habit.optString("unit", "").trim().take(32)
         val unit = unitRaw.ifEmpty { if (mode == "duration") "min" else "times" }
-        val formatted = if (kotlin.math.abs(target - kotlin.math.rint(target)) < 1e-6) {
+        val formatted = if (kotlin.math.abs(target - kotlin.math.round(target)) < 1e-6) {
             target.toLong().toString()
         } else {
             val rounded = kotlin.math.round(target * 100.0) / 100.0
