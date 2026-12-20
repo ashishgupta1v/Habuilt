@@ -5,9 +5,27 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { Capacitor } from '@capacitor/core';
 import { telemetry } from './lib/telemetry.js';
 import { PASSWORD_RESET_PATH } from './lib/authFlow.js';
+import {
+  APPEARANCE_CHANGED_EVENT,
+  APPEARANCE_STORAGE_KEY,
+  applyAppearance,
+  readStoredAppearance,
+  watchSystemTheme,
+} from './lib/appearancePreferences.js';
 
 // Early initialization of global error & telemetry listeners
 telemetry.init();
+
+// Apply saved appearance synchronously before Vue mounts (CSP-safe, zero inline scripts).
+const syncNativeStatusBar = (resolved) => {
+  if (typeof window === 'undefined' || !Capacitor.isNativePlatform()) return;
+  try {
+    StatusBar.setStyle({ style: resolved.effectiveTheme === 'dark' ? Style.Dark : Style.Light }).catch(() => {});
+    StatusBar.setBackgroundColor({ color: resolved.bgColor }).catch(() => {});
+  } catch {
+    // Non-native / fallback
+  }
+};
 
 // Native status bar: dark icons on the light page ground.
 if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
@@ -17,6 +35,29 @@ if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
   } catch {
     // Non-native / fallback
   }
+}
+
+if (typeof window !== 'undefined') {
+  const initialAppearance = applyAppearance(readStoredAppearance());
+  if (initialAppearance.effectiveTheme === 'dark' || initialAppearance.highContrast) {
+    syncNativeStatusBar(initialAppearance);
+  }
+  window.addEventListener(APPEARANCE_CHANGED_EVENT, (event) => {
+    if (event?.detail) syncNativeStatusBar(event.detail);
+  });
+  window.addEventListener('storage', (event) => {
+    if (event.key === APPEARANCE_STORAGE_KEY) {
+      const updated = applyAppearance(readStoredAppearance());
+      syncNativeStatusBar(updated);
+    }
+  });
+  watchSystemTheme(() => {
+    const current = readStoredAppearance();
+    if (current.themeMode === 'system') {
+      const updated = applyAppearance(current, { broadcast: true });
+      syncNativeStatusBar(updated);
+    }
+  });
 }
 
 const rootElement = document.getElementById('app');

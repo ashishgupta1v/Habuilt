@@ -100,8 +100,8 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 <style scoped>
 .legal-root {
   min-height: 100vh;
-  background-color: #F7F8F2;
-  color: #0C110D;
+  background-color: var(--page-bg);
+  color: var(--text-primary);
   font-family: var(--font-sans, 'Inter', -apple-system, BlinkMacSystemFont, sans-serif);
   font-size: 16px;
   position: relative;
@@ -129,8 +129,8 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
   z-index: 40;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  background: rgba(247, 248, 242, 0.92);
-  border-bottom: 1px solid #E4E6DC;
+  background: var(--glass-bg);
+  border-bottom: 1px solid var(--surface-border);
   padding: calc(16px + env(safe-area-inset-top, 0px)) max(24px, env(safe-area-inset-right, 0px)) 16px max(24px, env(safe-area-inset-left, 0px));
 }
 .legal-header__inner {
@@ -153,7 +153,7 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
   gap: 10px 16px;
 }
 .header-link {
-  color: #3A4338;
+  color: var(--text-secondary);
   font-size: 14px;
   font-weight: 600;
   text-decoration: none;
@@ -165,7 +165,7 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
   align-items: center;
 }
 .header-link:hover {
-  color: #0C110D;
+  color: var(--text-primary);
 }
 .back-btn {
   display: inline-flex;
@@ -176,16 +176,16 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
   min-width: 44px;
   box-sizing: border-box;
   border-radius: 12px;
-  background: #FFFFFF;
-  border: 1px solid #E4E6DC;
-  color: #0C110D;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
+  color: var(--text-primary);
   font-size: 13px;
   font-weight: 700;
   text-decoration: none;
   transition: all 0.2s ease;
 }
 .back-btn:hover {
-  background: #F7F8F2;
+  background: var(--page-bg);
 }
 
 .legal-main {
@@ -210,22 +210,22 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
   margin-bottom: 16px;
 }
 .rose-pill {
-  background: #D9F27A;
-  border: 1px solid #E4E6DC;
-  color: #0C110D;
+  background: var(--accent);
+  border: 1px solid var(--surface-border);
+  color: var(--accent-ink);
 }
 .legal-title {
   font-family: 'Urbanist', 'Inter', sans-serif;
   font-size: 2.75rem;
   font-weight: 900;
-  color: #0C110D;
+  color: var(--text-primary);
   letter-spacing: -0.025em;
   margin: 0 0 16px;
   line-height: 1.15;
 }
 .legal-desc {
   font-size: 16px;
-  color: #3A4338;
+  color: var(--text-secondary);
   line-height: 1.65;
   margin: 0;
 }
@@ -242,8 +242,8 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 }
 .rose-callout {
   background: #FFF8F4;
-  border: 1px solid #E4E6DC;
-  color: #0C110D;
+  border: 1px solid var(--surface-border);
+  color: var(--text-primary);
 }
 .callout-header {
   display: flex;
@@ -251,35 +251,35 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
   gap: 10px;
   font-size: 16px;
   font-weight: 800;
-  color: #0C110D;
+  color: var(--text-primary);
   margin-bottom: 12px;
 }
 .callout-body {
   font-size: 16px;
   line-height: 1.65;
   margin: 0 0 8px;
-  color: #0C110D;
+  color: var(--text-primary);
 }
 .callout-highlight {
   font-weight: 700;
-  color: #0C110D;
+  color: var(--text-primary);
   margin-top: 12px;
   letter-spacing: 0.02em;
 }
 
 .legal-card {
-  background: #FFFFFF;
-  border: 1px solid #E4E6DC;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
   border-radius: 20px;
   padding: 26px;
   font-size: 16px;
   line-height: 1.7;
-  color: #0C110D;
+  color: var(--text-primary);
 }
 .card-heading {
   font-size: 1.15rem;
   font-weight: 800;
-  color: #0C110D;
+  color: var(--text-primary);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -289,10 +289,10 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 .legal-footer {
   margin-top: 60px;
   padding: 32px 0 calc(24px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid #E4E6DC;
+  border-top: 1px solid var(--surface-border);
   text-align: center;
   font-size: 14px;
-  color: #3A4338;
+  color: var(--text-secondary);
 }
 .legal-footer p {
   display: inline-flex;
@@ -303,7 +303,7 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
   margin: 0;
 }
 .legal-footer a {
-  color: #3A4338;
+  color: var(--text-secondary);
   text-decoration: none;
   display: inline-flex;
   align-items: center;
@@ -313,13 +313,13 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
   padding: 0 8px;
 }
 .legal-footer a:hover {
-  color: #0C110D;
+  color: var(--text-primary);
 }
 .brand-link:focus-visible,
 .header-link:focus-visible,
 .back-btn:focus-visible,
 .legal-footer a:focus-visible {
-  outline: 2px solid #0C110D;
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 

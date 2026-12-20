@@ -13,13 +13,13 @@
   --letter-spacing-normal: 0em;
   --letter-spacing-wide: 0.03em;
   
-  --font-size-2xs: 10px;
-  --font-size-xs: 11.5px;
-  --font-size-sm: 13px;
-  --font-size-md: 14.5px;
-  --font-size-lg: 17px;
-  --font-size-xl: 22px;
-  --font-size-2xl: 28px;
+  --font-size-2xs: 0.625rem;
+  --font-size-xs: 0.71875rem;
+  --font-size-sm: 0.8125rem;
+  --font-size-md: 0.90625rem;
+  --font-size-lg: 1.0625rem;
+  --font-size-xl: 1.375rem;
+  --font-size-2xl: 1.75rem;
 
   /* Pure Light Theme Canvas & Surface Depth */
   --page-bg: #F7F8F2;
@@ -193,4 +193,287 @@ body.has-calm-tabs:has(#cookie-consent-banner) {
 
 body.has-calm-tabs:has(#offline-status-pill) {
   --calm-offline-stack: 64px;
+}
+
+/* Text-size presets (rem-scaled root) */
+html[data-text-size='md'] {
+  font-size: 100%;
+}
+
+html[data-text-size='lg'] {
+  font-size: 112.5%;
+}
+
+html[data-text-size='xl'] {
+  font-size: 125%;
+}
+
+/* Calm Charcoal-Moss Dark Theme */
+html[data-theme='dark'] {
+  --page-bg: #111512;
+  --shell-bg: #161B17;
+  --shell-border: #2B342C;
+
+  --surface-ground: #111512;
+  --surface-card: #1A201B;
+  --surface-overlay: #1F2620;
+  --surface-inset: #222A23;
+  --surface-wash: #222A23;
+  --surface-line: #313B32;
+  --surface-border: #313B32;
+  --surface-border-subtle: rgba(242, 244, 236, 0.1);
+
+  --text-primary: #F2F4EC;
+  --text-secondary: #C5CCC0;
+  --text-muted: #B6BEB1;
+  --text-tertiary: #B6BEB1;
+
+  --hero-bg: #1A201B;
+  --hero-panel: #1A201B;
+  --hero-border: #313B32;
+  --hero-text: #F2F4EC;
+  --hero-muted: #C5CCC0;
+
+  --card-bg: #1A201B;
+  --card-border: #313B32;
+  --card-border-hover: rgba(242, 244, 236, 0.24);
+  --muted-bg: #222A23;
+  --hover-bg: #222A23;
+
+  --brand-gold: #F2F4EC;
+  --brand-gold-solid: #D9F27A;
+  --brand-gold-subtle: rgba(217, 242, 122, 0.18);
+  --brand-gold-glow: rgba(217, 242, 122, 0.28);
+  --brand-gold-border: rgba(217, 242, 122, 0.34);
+
+  --semantic-success: #5ED389;
+  --semantic-success-subtle: rgba(94, 211, 137, 0.16);
+  --semantic-success-border: rgba(94, 211, 137, 0.36);
+
+  --accent: #D9F27A;
+  --accent-ink: #0C110D;
+  --accent-strong: #D9F27A;
+  --accent-light: rgba(217, 242, 122, 0.22);
+  --accent-glow: rgba(217, 242, 122, 0.34);
+
+  --btn-primary-bg: #D9F27A;
+  --btn-primary-text: #0C110D;
+  --btn-secondary-bg: #222A23;
+  --btn-secondary-border: #3C473E;
+  --btn-secondary-text: #E6EBE1;
+  --btn-secondary-hover-bg: #2B342C;
+  --btn-ghost-hover-bg: rgba(242, 244, 236, 0.08);
+
+  --badge-tier-bg: #222A23;
+  --badge-tier-text: #D7DDD2;
+  --badge-tier-border: #313B32;
+  --badge-count-bg: #1A201B;
+  --badge-count-text: #C5CCC0;
+  --badge-count-border: #313B32;
+  --badge-grade-bg: rgba(251, 146, 60, 0.16);
+  --badge-grade-text: #FDBA74;
+  --badge-grade-border: rgba(251, 146, 60, 0.36);
+
+  --cat-fitness: #34d399;
+  --cat-fitness-ink: #6ee7b7;
+  --cat-nutrition: #fbbf24;
+  --cat-nutrition-ink: #fde68a;
+  --cat-work: #60a5fa;
+  --cat-work-ink: #bfdbfe;
+  --cat-family: #f472b6;
+  --cat-family-ink: #fbcfe8;
+  --cat-rest: #a78bfa;
+  --cat-rest-ink: #ddd6fe;
+  --cat-ops: #38bdf8;
+  --cat-ops-ink: #bae6fd;
+
+  --phase-morning: #fbbf24;
+  --phase-morning-ink: #fde68a;
+  --phase-midday: #38bdf8;
+  --phase-midday-ink: #bae6fd;
+  --phase-evening: #a78bfa;
+  --phase-evening-ink: #ddd6fe;
+  --phase-anytime: #34d399;
+  --phase-anytime-ink: #6ee7b7;
+
+  --tier-light: #fbbf24;
+  --tier-light-ink: #fde68a;
+  --tier-solid: #38bdf8;
+  --tier-solid-ink: #bae6fd;
+  --tier-full: #34d399;
+  --tier-full-ink: #6ee7b7;
+
+  --reward-warm: #fbbf24;
+  --reward-warm-ink: #fde68a;
+
+  --danger: #F87171;
+  --danger-light: rgba(248, 113, 113, 0.14);
+
+  --glass-bg: rgba(26, 32, 27, 0.94);
+  --glass-border: #313B32;
+  --glass-border-specular: rgba(242, 244, 236, 0.16);
+  --glass-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.42);
+
+  --card-elev-1: 0 1px 3px rgba(0, 0, 0, 0.35), 0 4px 12px -2px rgba(0, 0, 0, 0.28);
+  --card-elev-2: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 10px 24px -4px rgba(0, 0, 0, 0.35);
+  --card-elev-3: 0 12px 36px -6px rgba(0, 0, 0, 0.48);
+}
+
+/* High Contrast Light (WCAG AAA >= 7:1 text, solid 2px borders, flat surfaces) */
+html[data-contrast='high'] {
+  --page-bg: #FFFFFF;
+  --shell-bg: #FFFFFF;
+  --shell-border: #1A1F1A;
+
+  --surface-ground: #FFFFFF;
+  --surface-card: #FFFFFF;
+  --surface-overlay: #FFFFFF;
+  --surface-inset: #F0F2EC;
+  --surface-wash: #F0F2EC;
+  --surface-line: #1A1F1A;
+  --surface-border: #1A1F1A;
+  --surface-border-subtle: #1A1F1A;
+
+  --text-primary: #000000;
+  --text-secondary: #111612;
+  --text-muted: #111612;
+  --text-tertiary: #111612;
+
+  --hero-bg: #FFFFFF;
+  --hero-panel: #FFFFFF;
+  --hero-border: #1A1F1A;
+  --hero-text: #000000;
+  --hero-muted: #111612;
+
+  --card-bg: #FFFFFF;
+  --card-border: #1A1F1A;
+  --muted-bg: #F0F2EC;
+  --hover-bg: #E6E9E0;
+
+  --accent: #C7EB4A;
+  --accent-ink: #000000;
+  --accent-strong: #000000;
+  --btn-primary-bg: #C7EB4A;
+  --btn-primary-text: #000000;
+  --btn-secondary-bg: #FFFFFF;
+  --btn-secondary-border: #000000;
+  --btn-secondary-text: #000000;
+  --btn-secondary-hover-bg: #F0F2EC;
+
+  --semantic-success: #0F5123;
+  --danger: #991B1B;
+  --danger-light: #FEE2E2;
+
+  --glass-bg: #FFFFFF;
+  --glass-border: #000000;
+  --glass-blur: none;
+  --circadian-glow: none;
+  --card-elev-1: none;
+  --card-elev-2: none;
+  --card-elev-3: none;
+}
+
+/* High Contrast Dark (WCAG AAA >= 7:1 text, solid 2px borders, flat surfaces) */
+html[data-theme='dark'][data-contrast='high'] {
+  --page-bg: #080A08;
+  --shell-bg: #0D110D;
+  --shell-border: #E5EAE0;
+
+  --surface-ground: #080A08;
+  --surface-card: #101410;
+  --surface-overlay: #101410;
+  --surface-inset: #1A201A;
+  --surface-wash: #1A201A;
+  --surface-line: #E5EAE0;
+  --surface-border: #E5EAE0;
+  --surface-border-subtle: #E5EAE0;
+
+  --text-primary: #FFFFFF;
+  --text-secondary: #F2F5EE;
+  --text-muted: #E8ECE4;
+  --text-tertiary: #E8ECE4;
+
+  --hero-bg: #101410;
+  --hero-panel: #101410;
+  --hero-border: #E5EAE0;
+  --hero-text: #FFFFFF;
+  --hero-muted: #F2F5EE;
+
+  --card-bg: #101410;
+  --card-border: #E5EAE0;
+  --muted-bg: #1A201A;
+  --hover-bg: #232A23;
+
+  --accent: #E8FF8B;
+  --accent-ink: #000000;
+  --accent-strong: #E8FF8B;
+  --btn-primary-bg: #E8FF8B;
+  --btn-primary-text: #000000;
+  --btn-secondary-bg: #101410;
+  --btn-secondary-border: #FFFFFF;
+  --btn-secondary-text: #FFFFFF;
+  --btn-secondary-hover-bg: #232A23;
+
+  --semantic-success: #7EEFA6;
+  --danger: #FCA5A5;
+  --danger-light: #2D0F12;
+
+  --glass-bg: #101410;
+  --glass-border: #FFFFFF;
+  --glass-blur: none;
+  --circadian-glow: none;
+}
+
+html[data-contrast='high'] :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--text-primary) !important;
+  outline-offset: 2px !important;
+}
+
+html[data-theme='dark'][data-contrast='high'] :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid #E8FF8B !important;
+  outline-offset: 2px !important;
+}
+
+html[data-contrast='high'] :is(.today-plan__habit, .mobile-daily__card, .today-plan__summary, .habits-day-card, .pset-dialog, .habit-modal-card, .calm-card) {
+  border-width: 2px !important;
+  box-shadow: none !important;
+}
+
+/* Keep solid #D9F27A accent fills paired with dark charcoal ink in every theme */
+html[data-theme='dark'] :is(.btn--primary-action, .btn-primary, .timing-toggle-btn--active, .schedule-pill--active, .custom-day-btn--active, .today-plan__primary, .today-plan__next.is-due, .today-plan__filter-chip--all.is-active, .today-plan__tier-pill--full.is-reached, .habits-day-card__today, .mobile-week-strip__pill--selected, .today-plan__action-chip--full, .habit-quick-chip--full) {
+  color: #0C110D !important;
+}
+
+html[data-theme='dark'][data-contrast='high'] :is(.btn--primary-action, .btn-primary, .timing-toggle-btn--active, .schedule-pill--active, .custom-day-btn--active, .today-plan__primary, .today-plan__next.is-due, .today-plan__filter-chip--all.is-active, .today-plan__tier-pill--full.is-reached, .habits-day-card__today, .mobile-week-strip__pill--selected, .today-plan__action-chip--full, .habit-quick-chip--full) {
+  color: #000000 !important;
+}
+
+/* Ensure dark theme removes bright white translucencies on nav/surfaces/legal */
+html[data-theme='dark'] .legal-root {
+  background-color: var(--page-bg) !important;
+  color: var(--text-primary) !important;
+}
+
+html[data-theme='dark'] .legal-header {
+  background: var(--glass-bg) !important;
+  border-bottom-color: var(--surface-border) !important;
+}
+
+html[data-theme='dark'] .legal-card,
+html[data-theme='dark'] .legal-sidebar,
+html[data-theme='dark'] .legal-toc,
+html[data-theme='dark'] .tldr-box,
+html[data-theme='dark'] .info-box,
+html[data-theme='dark'] .warning-box {
+  background: var(--surface-card) !important;
+  border-color: var(--surface-border) !important;
+  color: var(--text-primary) !important;
+}
+
+html[data-theme='dark'] :is(.header-link, .legal-root p, .legal-root li, .legal-footer, .legal-footer a, .legal-toc a) {
+  color: var(--text-secondary) !important;
+}
+
+html[data-theme='dark'] :is(.legal-root h1, .legal-root h2, .legal-root h3, .legal-root h4, .legal-root strong) {
+  color: var(--text-primary) !important;
 }

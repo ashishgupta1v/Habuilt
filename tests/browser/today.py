@@ -80,6 +80,17 @@ def account_context(browser, width, height, habits, rows=(), *, schedule_history
             modes["coach_events"].append(route.request.post_data_json)
             route.fulfill(json={"success": True, "skipped": False})
             return
+        if path == "/api/user-settings/appearance":
+            if route.request.method == "POST":
+                payload = route.request.post_data_json or {}
+                current = dict(settings.get("appearance_preferences") or {"themeMode": "light", "highContrast": False, "textSize": "md"})
+                current.update(payload)
+                settings["appearance_preferences"] = current
+                route.fulfill(json={"success": True, "preferences": current})
+            else:
+                prefs = settings.get("appearance_preferences")
+                route.fulfill(json={"configured": prefs is not None, "preferences": prefs or {"themeMode": "light", "highContrast": False, "textSize": "md"}})
+            return
         if path == "/api/user-settings" and route.request.method == "GET":
             route.fulfill(json=settings)
             return
@@ -2010,6 +2021,70 @@ def check_quantitative_and_floor_habits(browser, url):
         print(f"PASS {width}px quantitative count, partial progress, floor tier, and full upgrade flow cleanly", flush=True)
 
 
+def check_appearance_and_accessibility(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, [
+            {"id": "daily-walk", "name": "Walk outside", "startTime": "09:00", "endTime": "09:30", "scheduleType": "daily", "points": 1},
+        ])
+        page.goto(url, wait_until="domcontentloaded")
+        expect(today(page).get_by_text("Walk outside", exact=True)).to_be_visible()
+
+        open_account_view(page, "Settings")
+        settings = page.get_by_role("dialog", name="Settings", exact=True)
+        settings.get_by_role("button", name="Appearance", exact=True).click()
+        expect(settings.get_by_role("heading", name="Theme", exact=True)).to_be_visible()
+
+        # Switch to Dark mode
+        settings.get_by_role("button", name="Dark", exact=False).click()
+        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(page.locator("body")).to_have_css("background-color", "rgb(17, 21, 18)")
+        assert page.evaluate("document.querySelector('meta[name=\"theme-color\"]').content") == "#111512"
+
+        # Enable High contrast (AAA Dark)
+        contrast_switch = settings.get_by_role("switch", name="High contrast", exact=True)
+        contrast_switch.click()
+        expect(contrast_switch).to_have_attribute("aria-checked", "true")
+        expect(page.locator("html")).to_have_attribute("data-contrast", "high")
+        expect(page.locator("body")).to_have_css("background-color", "rgb(8, 10, 8)")
+        glow = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--circadian-glow').trim()")
+        assert glow == "none", f"Expected circadian glow disabled in HC, got: {glow}"
+
+        # Switch to Extra large (125%) text size and verify zero horizontal overflow
+        settings.get_by_role("button", name="Extra large", exact=False).click()
+        expect(page.locator("html")).to_have_attribute("data-text-size", "xl")
+        expect(page.locator("html")).to_have_css("font-size", "20px")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Confirm server payload received
+        assert modes["settings"]["appearance_preferences"] == {
+            "themeMode": "dark",
+            "highContrast": True,
+            "textSize": "xl",
+        }
+
+        # Close Settings, check Today contrast & overflow
+        settings.get_by_role("button", name="Close settings", exact=True).click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Reload preserves appearance immediately from localStorage / server
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(page.locator("html")).to_have_attribute("data-contrast", "high")
+        expect(page.locator("html")).to_have_attribute("data-text-size", "xl")
+
+        # Reset to default restores Calm Ivory Light cleanly
+        open_account_view(page, "Settings")
+        settings = page.get_by_role("dialog", name="Settings", exact=True)
+        settings.get_by_role("button", name="Appearance", exact=True).click()
+        settings.get_by_role("button", name="Reset to default", exact=True).click()
+        expect(page.locator("html")).to_have_attribute("data-theme", "light")
+        expect(page.locator("html")).to_have_attribute("data-contrast", "normal")
+        expect(page.locator("html")).to_have_attribute("data-text-size", "md")
+        expect(page.locator("body")).to_have_css("background-color", "rgb(247, 248, 242)")
+        context.close()
+        print(f"PASS {width}px Appearance Dark, High Contrast AAA, 125% text, reload persistence, and Reset to default", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -2151,6 +2226,7 @@ def check():
             check_passkeys_and_active_sessions(browser, url)
             check_flexible_goals_and_date_bounds(browser, url)
             check_quantitative_and_floor_habits(browser, url)
+            check_appearance_and_accessibility(browser, url)
             browser.close()
     finally:
         server.shutdown()

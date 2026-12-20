@@ -366,8 +366,15 @@ onMounted(async () => {
   // Configure Native Status Bar
   try {
     const { StatusBar, Style } = await import('@capacitor/status-bar');
-    await StatusBar.setStyle({ style: Style.Dark });
-    await StatusBar.setBackgroundColor({ color: '#F7F8F2' });
+    const { applyAppearance, readStoredAppearance } = await import('@/lib/appearancePreferences');
+    const resolved = applyAppearance(readStoredAppearance());
+    if (resolved.effectiveTheme === 'dark' || resolved.highContrast) {
+      await StatusBar.setStyle({ style: resolved.effectiveTheme === 'dark' ? Style.Dark : Style.Light });
+      await StatusBar.setBackgroundColor({ color: resolved.bgColor });
+    } else {
+      await StatusBar.setStyle({ style: Style.Dark });
+      await StatusBar.setBackgroundColor({ color: '#F7F8F2' });
+    }
   } catch { /* non-native */ }
 
   const publishAuthError = (error, fallback) => {

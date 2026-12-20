@@ -170,13 +170,32 @@ function calculateCurrentPhase(date = new Date()) {
 function applyAtmosphereToDOM(phaseKey, isDarkMode = false) {
   if (typeof document === 'undefined') return;
   const phase = CIRCADIAN_PHASES[phaseKey] || CIRCADIAN_PHASES.day;
+  const isHighContrast = document.documentElement.dataset.contrast === 'high';
 
-  // Always keep clean light theme canvas
   document.documentElement.style.removeProperty('--circadian-bg');
-  document.documentElement.style.removeProperty('--circadian-glow');
   document.documentElement.style.removeProperty('--page-bg');
   document.body.style.backgroundColor = '';
   document.body.style.backgroundImage = '';
+
+  if (isHighContrast) {
+    document.documentElement.style.setProperty('--circadian-glow', 'none');
+    document.documentElement.style.setProperty('--circadian-accent', isDarkMode ? '#FFFFFF' : '#000000');
+    return;
+  }
+
+  if (isDarkMode) {
+    const darkGlows = {
+      night: 'radial-gradient(ellipse 80% 45% at 50% -10%, rgba(16, 185, 129, 0.055) 0%, transparent 72%)',
+      dawn: 'radial-gradient(ellipse 80% 45% at 50% -10%, rgba(245, 158, 11, 0.06) 0%, transparent 72%)',
+      day: 'radial-gradient(ellipse 80% 45% at 50% -10%, rgba(217, 242, 122, 0.05) 0%, transparent 72%)',
+      dusk: 'radial-gradient(ellipse 80% 45% at 50% -10%, rgba(124, 58, 237, 0.06) 0%, transparent 72%)',
+    };
+    document.documentElement.style.setProperty('--circadian-glow', darkGlows[phase.key] || darkGlows.day);
+    document.documentElement.style.setProperty('--circadian-accent', '#D9F27A');
+    return;
+  }
+
+  document.documentElement.style.removeProperty('--circadian-glow');
   document.documentElement.style.setProperty('--circadian-accent', '#0C110D');
 }
 

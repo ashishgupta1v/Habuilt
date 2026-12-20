@@ -140,15 +140,15 @@ const handleDismiss = () => {
   align-items: center;
   justify-content: center;
   padding: 32px 16px;
-  background: #F7F8F2;
+  background: var(--page-bg);
   font-family: var(--font-sans, 'Inter', sans-serif);
-  color: #0C110D;
+  color: var(--text-primary);
 }
 
 .recovery-card {
   max-width: 580px;
   width: 100%;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid rgba(244, 63, 94, 0.3);
   box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.8), 0 0 30px rgba(244, 63, 94, 0.08);
   border-radius: 24px;
@@ -173,14 +173,14 @@ const handleDismiss = () => {
 .recovery-title {
   font-size: 1.65rem;
   font-weight: 850;
-  color: #0C110D;
+  color: var(--text-primary);
   margin: 0 0 10px;
   letter-spacing: -0.02em;
 }
 
 .recovery-desc {
   font-size: 13.5px;
-  color: #3A4338;
+  color: var(--text-secondary);
   line-height: 1.6;
   margin: 0 0 24px;
 }
@@ -207,9 +207,9 @@ const handleDismiss = () => {
   gap: 8px;
   padding: 12px 18px;
   border-radius: 14px;
-  background: #D9F27A;
+  background: var(--accent);
   border: none;
-  color: #0C110D;
+  color: var(--accent-ink);
   font-size: 13px;
   font-weight: 800;
   cursor: pointer;
@@ -227,9 +227,9 @@ const handleDismiss = () => {
   gap: 8px;
   padding: 12px 16px;
   border-radius: 14px;
-  background: #ffffff;
-  border: 1px solid #E4E6DC;
-  color: #0C110D;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
+  color: var(--text-primary);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -237,7 +237,7 @@ const handleDismiss = () => {
 }
 .btn-recovery-secondary:hover {
   background: rgba(255, 255, 255, 0.12);
-  color: #0C110D;
+  color: var(--text-primary);
 }
 
 .tech-details-wrap {
@@ -252,7 +252,7 @@ const handleDismiss = () => {
   justify-content: space-between;
   background: transparent;
   border: none;
-  color: #64748b;
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -260,18 +260,18 @@ const handleDismiss = () => {
   transition: color 0.15s ease;
 }
 .tech-toggle-btn:hover {
-  color: #3A4338;
+  color: var(--text-secondary);
 }
 
 .tech-log-content {
   margin-top: 12px;
   padding: 14px;
-  background: #F7F8F2;
-  border: 1px solid #E4E6DC;
+  background: var(--page-bg);
+  border: 1px solid var(--surface-border);
   border-radius: 12px;
   font-size: 11.5px;
   font-family: 'JetBrains Mono', monospace;
-  color: #0C110D;
+  color: var(--text-primary);
 }
 
 .tech-log-row {
@@ -281,10 +281,10 @@ const handleDismiss = () => {
 .tech-log-stack {
   margin: 10px 0 0;
   padding: 8px;
-  background: #ffffff;
+  background: var(--surface-card);
   border-radius: 8px;
   font-size: 10.5px;
-  color: #3A4338;
+  color: var(--text-secondary);
   max-height: 140px;
   overflow-y: auto;
   white-space: pre-wrap;
@@ -299,14 +299,14 @@ const handleDismiss = () => {
 .dismiss-link {
   background: transparent;
   border: none;
-  color: #64748b;
+  color: var(--text-secondary);
   font-size: 12px;
   text-decoration: underline;
   cursor: pointer;
   transition: color 0.15s ease;
 }
 .dismiss-link:hover {
-  color: #3A4338;
+  color: var(--text-secondary);
 }
 
 .icon-14 { width: 14px; height: 14px; }

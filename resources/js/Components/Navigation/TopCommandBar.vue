@@ -651,7 +651,7 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border: 1px solid rgba(15, 23, 42, 0.08);
-  color: #475569;
+  color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -795,7 +795,7 @@ onBeforeUnmount(() => {
 .text-rose-400 { color: #e11d48; }
 .text-rose-500 { color: #e11d48; }
 .text-rose-600 { color: #be123c; }
-.text-slate-400 { color: #64748b; }
+.text-slate-400 { color: var(--text-secondary); }
 
 @keyframes hero-pulse-dot {
   0%, 100% { opacity: 1; }

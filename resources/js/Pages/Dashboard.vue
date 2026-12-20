@@ -108,6 +108,15 @@ import { useNativeWidget } from '@/Composables/useNativeWidget';
 import { widgetConfirmedDays, mergeGuestWidgetDays } from '@/lib/widgetSnapshot';
 import { normalizeHabuiltTab } from '@/lib/habuiltDeepLink';
 import { defaultReminderPreferences, normalizeReminderPreferences, effectiveHabitOffsetMinutes, scheduleAlertWithOffset, isTimestampInQuietHours } from '@/lib/reminderPreferences';
+import {
+  APPEARANCE_CHANGED_EVENT,
+  DEFAULT_APPEARANCE,
+  applyAppearance,
+  normalizeAppearancePreferences,
+  readStoredAppearance,
+  resolveEffectiveTheme,
+  writeStoredAppearance,
+} from '@/lib/appearancePreferences';
 import { useAppBadging } from '@/Composables/useAppBadging';
 import { useCircadianAtmosphere } from '@/Composables/useCircadianAtmosphere';
 import {
@@ -869,31 +878,37 @@ const createDefaultWeeklyReview = () => ({
 });
 const weeklyReview = ref(createDefaultWeeklyReview());
 
-// Theme Management (Pure Light Theme Architecture)
-const darkMode = ref(false);
+// Appearance Management (Calm Ivory default, Dark, System, High Contrast, Text Size)
+const appearancePreferences = ref(readStoredAppearance());
+const appearanceSaving = ref(false);
+const appearanceError = ref('');
+const darkMode = computed(() => resolveEffectiveTheme(appearancePreferences.value.themeMode) === 'dark');
 
 const applyTheme = () => {
   if (typeof document === 'undefined') return;
-  document.documentElement.classList.remove('dark-mode', 'theme-dark');
-  document.body.classList.remove('dark-mode', 'theme-dark');
-  const themeMeta = document.querySelector('meta[name="theme-color"]');
-  if (themeMeta) {
-    themeMeta.setAttribute('content', '#f8fafc');
-  }
+  applyAppearance(appearancePreferences.value, { broadcast: true });
 };
 
 const toggleTheme = () => {
-  darkMode.value = false;
-  applyTheme();
+  const nextMode = darkMode.value ? 'light' : 'dark';
+  void handleSaveAppearancePreferences({ ...appearancePreferences.value, themeMode: nextMode });
 };
 
-watch(darkMode, () => {
-  darkMode.value = false;
-  applyTheme();
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem('habuilt_theme', 'light');
+const handleAppearanceBroadcast = (event) => {
+  if (!event?.detail) return;
+  const next = normalizeAppearancePreferences(event.detail);
+  if (JSON.stringify(next) !== JSON.stringify(appearancePreferences.value)) {
+    appearancePreferences.value = next;
   }
-}, { immediate: true });
+};
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(APPEARANCE_CHANGED_EVENT, handleAppearanceBroadcast);
+}
+
+watch(appearancePreferences, () => {
+  applyTheme();
+}, { immediate: true, deep: true });
 
 // ── Circadian Auto-Ambient Glow Engine ──
 const {
@@ -903,7 +918,7 @@ const {
   currentPhase: circadianPhase,
   setCircadianMode,
   cycleNextPhase: cycleCircadianPhase,
-} = useCircadianAtmosphere(computed(() => false));
+} = useCircadianAtmosphere(darkMode);
 
 const handleCycleCircadianAtmosphere = () => {
   const next = cycleCircadianPhase();
@@ -984,7 +999,7 @@ const handleOpenProtocolSettingsEvent = () => {
 };
 
 onMounted(async () => {
-  applyTheme(darkMode.value);
+  applyTheme();
   await loadProtocols();
 
   // Load partner connection
@@ -2528,6 +2543,42 @@ const handleToggleWebPush = async () => {
   }
 };
 
+const handleSaveAppearancePreferences = async (nextPrefs) => {
+  const normalized = normalizeAppearancePreferences(nextPrefs ?? DEFAULT_APPEARANCE);
+  appearanceError.value = '';
+  appearancePreferences.value = normalized;
+  writeStoredAppearance(normalized);
+  applyAppearance(normalized, { broadcast: true });
+  setCircadianMode(activeCircadianMode.value);
+
+  if (!signedInPoints()) {
+    return;
+  }
+
+  appearanceSaving.value = true;
+  const owner = effectiveUserId.value;
+  try {
+    const res = await callLocalApi('/api/user-settings/appearance', 'POST', normalized, {
+      returnError: true,
+      expectedUserId: owner,
+    });
+    if (owner !== effectiveUserId.value) return;
+    if (res?.success && res.preferences) {
+      const serverNormalized = normalizeAppearancePreferences(res.preferences);
+      appearancePreferences.value = serverNormalized;
+      writeStoredAppearance(serverNormalized);
+      applyAppearance(serverNormalized, { broadcast: true });
+      setCircadianMode(activeCircadianMode.value);
+    } else if (res?.offline) {
+      appearanceError.value = 'Saved on this device. Will sync when you reconnect.';
+    } else {
+      appearanceError.value = 'Saved on this device, but couldn’t sync to your account.';
+    }
+  } finally {
+    appearanceSaving.value = false;
+  }
+};
+
 const handleSaveReminderPreferences = async (nextPrefs) => {
   if (reminderPrefsSaving.value) return;
   const normalized = normalizeReminderPreferences(nextPrefs);
@@ -3216,10 +3267,6 @@ const applyLoadedState = (data, isRemote = false) => {
   }
   if (data.dayType !== undefined) dayType.value = data.dayType;
   else if (data.travelMode !== undefined) dayType.value = data.travelMode ? 'office-mon' : 'home'; // Migrate legacy
-  darkMode.value = false;
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem('habuilt_theme', 'light');
-  }
   if (data.biomarkers && typeof data.biomarkers === 'object') {
     biomarkersState.value = { ...biomarkersState.value, ...data.biomarkers };
   }
@@ -3471,9 +3518,12 @@ const syncCloudState = async (force = false) => {
       const settingsRow = settingsData || { missing: true, updated_at: null, custom_habits: [], weekly_reviews: {} };
       if (settingsData) {
         if (settingsData.day_type) dayType.value = settingsData.day_type;
-        darkMode.value = false;
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('habuilt_theme', 'light');
+        if (!appearanceSaving.value && settingsData.appearance_preferences && typeof settingsData.appearance_preferences === 'object') {
+          const syncedAppearance = normalizeAppearancePreferences(settingsData.appearance_preferences);
+          appearancePreferences.value = syncedAppearance;
+          writeStoredAppearance(syncedAppearance);
+          applyAppearance(syncedAppearance, { broadcast: true });
+          setCircadianMode(activeCircadianMode.value);
         }
         if (settingsData.progressive_settings) progressiveSettings.value = { ...progressiveSettings.value, ...settingsData.progressive_settings };
         if (Array.isArray(settingsData.rewards)) rewards.value = settingsData.rewards;
@@ -4340,6 +4390,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('habuilt:open-protocol-settings', handleOpenProtocolSettingsEvent);
   window.removeEventListener(CHECK_IN_REJECTED_EVENT, handleCheckInRejected);
   window.removeEventListener(CHECK_IN_SAVED_EVENT, handleCheckInSaved);
+  window.removeEventListener(APPEARANCE_CHANGED_EVENT, handleAppearanceBroadcast);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker.removeEventListener('message', handleSwPeriodicSync);
@@ -5129,6 +5180,9 @@ onBeforeUnmount(() => {
         :reminder-preferences="reminderPreferences"
         :reminder-prefs-saving="reminderPrefsSaving"
         :reminder-prefs-error="reminderPrefsError"
+        :appearance-preferences="appearancePreferences"
+        :appearance-saving="appearanceSaving"
+        :appearance-error="appearanceError"
         :web-push-state="webPushState"
         :progressive-settings="progressiveSettings"
         :tier-thresholds="tierThresholds"
@@ -5158,6 +5212,7 @@ onBeforeUnmount(() => {
         @request-exact-alarm="openExactAlarmSettings"
         @toggle-web-push="handleToggleWebPush"
         @save-reminder-preferences="handleSaveReminderPreferences"
+        @save-appearance-preferences="handleSaveAppearancePreferences"
         @snooze-habit="handleSnoozeHabit"
         @open-data-backup="isDataBackupModalOpen = true"
         @open-calendar-sync="openCalendarAfterSettings"
@@ -5187,7 +5242,7 @@ onBeforeUnmount(() => {
   width: min(1080px, calc(100% - 32px));
   min-width: 0;
   margin: 12px auto 40px;
-  color: #0C110D;
+  color: var(--text-primary);
   font-size: 16px;
 }
 .calm-chrome {
@@ -5202,7 +5257,7 @@ onBeforeUnmount(() => {
 .calm-tabs button,
 .calm-account button {
   font: inherit;
-  color: #0C110D;
+  color: var(--text-primary);
   cursor: pointer;
 }
 .calm-account-btn {
@@ -5214,8 +5269,8 @@ onBeforeUnmount(() => {
   min-height: 44px;
   min-width: 44px;
   box-sizing: border-box;
-  border: 1px solid #E4E6DC;
-  background: #fff;
+  border: 1px solid var(--surface-border);
+  background: var(--surface-card);
   border-radius: 999px;
   padding: 10px 16px;
   font-size: .875rem;
@@ -5245,7 +5300,7 @@ onBeforeUnmount(() => {
   padding: 4px;
   border: 1px solid #e0e4d7;
   border-radius: 16px;
-  background: #fff;
+  background: var(--surface-card);
   box-sizing: border-box;
 }
 .calm-tabs button {
@@ -5315,7 +5370,7 @@ onBeforeUnmount(() => {
   gap: 3px;
   padding: 2px;
   margin-bottom: 0;
-  background: #fff;
+  background: var(--surface-card);
   border: 1px solid #dce1d3;
   border-radius: 12px;
 }
@@ -5406,9 +5461,9 @@ onBeforeUnmount(() => {
   gap: 10px 14px;
   margin-bottom: 16px;
   padding: 10px 14px;
-  border: 1px solid #E4E6DC;
+  border: 1px solid var(--surface-border);
   border-radius: 18px;
-  background: #ffffff;
+  background: var(--surface-card);
 }
 .calm-tool-bar__back,
 .calm-tool-bar__action {
@@ -5419,8 +5474,8 @@ onBeforeUnmount(() => {
   min-width: 44px;
   padding: 8px 14px;
   border-radius: 999px;
-  border: 1px solid #E4E6DC;
-  background: #F7F8F2;
+  border: 1px solid var(--surface-border);
+  background: var(--page-bg);
   color: #0C110D;
   font: inherit;
   font-size: 13.5px;
@@ -5429,7 +5484,7 @@ onBeforeUnmount(() => {
 }
 .calm-tool-bar__back:hover,
 .calm-tool-bar__action:hover {
-  border-color: #0C110D;
+  border-color: var(--text-primary);
 }
 .calm-tool-bar__title {
   display: flex;
@@ -5445,7 +5500,7 @@ onBeforeUnmount(() => {
 }
 .calm-tool-bar__title span {
   font-size: 12.5px;
-  color: #3A4338;
+  color: var(--text-secondary);
 }
 .calm-focus-wrap {
   display: grid;
@@ -5479,9 +5534,9 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
   overflow: auto;
-  border: 1px solid #E4E6DC;
+  border: 1px solid var(--surface-border);
   border-radius: 22px 22px 0 0;
-  background: #fff;
+  background: var(--surface-card);
   box-sizing: border-box;
 }
 .calm-account__bar {
@@ -5522,7 +5577,7 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   padding: 12px 16px;
   border: 0;
-  background: #fff;
+  background: var(--surface-card);
   text-align: left;
   overflow-wrap: anywhere;
 }

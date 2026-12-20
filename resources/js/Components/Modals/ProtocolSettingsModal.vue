@@ -94,6 +94,10 @@ import {
   defaultReminderPreferences,
   normalizeReminderPreferences,
 } from '@/lib/reminderPreferences';
+import {
+  DEFAULT_APPEARANCE,
+  normalizeAppearancePreferences,
+} from '@/lib/appearancePreferences';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -110,6 +114,9 @@ const props = defineProps({
   reminderPreferences: { type: Object, default: () => ({}) },
   reminderPrefsSaving: Boolean,
   reminderPrefsError: { type: String, default: '' },
+  appearancePreferences: { type: Object, default: () => ({ ...DEFAULT_APPEARANCE }) },
+  appearanceSaving: Boolean,
+  appearanceError: { type: String, default: '' },
   webPushState: {
     type: Object,
     default: () => ({ serverConfigured: false, supported: false, subscribed: false, subscriptionCount: 0, busy: false, error: '' }),
@@ -146,6 +153,7 @@ const emit = defineEmits([
   'request-exact-alarm',
   'toggle-web-push',
   'save-reminder-preferences',
+  'save-appearance-preferences',
   'snooze-habit',
   'open-data-backup',
   'open-calendar-sync',
@@ -160,6 +168,7 @@ const navGroups = [
     items: [
       { id: 'reminders', label: 'Reminders', icon: Bell, tone: 'morning' },
       { id: 'audio', label: 'Sound', icon: Volume2, tone: 'work' },
+      { id: 'appearance', label: 'Appearance', icon: Palette, tone: 'fitness' },
       { id: 'scoring', label: 'Daily goals', icon: Trophy, tone: 'reward' },
       { id: 'schedule', label: 'Schedule & daylight', icon: Clock, tone: 'evening' },
     ],
@@ -195,6 +204,7 @@ const protocolToneClass = (protoId = '') => {
 const sectionMeta = {
   reminders: { title: 'Reminders', subtitle: 'Choose whether this device notifies you when a scheduled habit starts.' },
   audio: { title: 'Sound', subtitle: 'Adjust optional chime feedback when marking habits kept.' },
+  appearance: { title: 'Appearance', subtitle: 'Choose light, dark, high contrast, and text size across Habuilt.' },
   scoring: { title: 'Daily goals', subtitle: 'Set daily point milestones that shape your baseline and steady-day progress.' },
   schedule: { title: 'Schedule & daylight', subtitle: 'Customize daily time blocks and optional daylight timing on this device.' },
   presets: { title: 'Starter routines', subtitle: 'Switch blueprints, build a custom routine, or export and share JSON.' },
@@ -237,6 +247,30 @@ const deliveryChannelLabel = computed(() => {
   if (props.webPushState?.subscribed) return 'Web Push (background) + browser';
   return 'Browser only';
 });
+
+// ── APPEARANCE PREFERENCES ──
+const currentAppearance = computed(() => normalizeAppearancePreferences(props.appearancePreferences));
+const appearanceThemeOptions = [
+  { value: 'light', label: 'Light', detail: 'Calm Ivory', swatchClass: 'is-light' },
+  { value: 'dark', label: 'Dark', detail: 'Charcoal-Moss', swatchClass: 'is-dark' },
+  { value: 'system', label: 'Match device', detail: 'Follows OS', swatchClass: 'is-system' },
+];
+const appearanceTextSizeOptions = [
+  { value: 'md', label: 'Standard', detail: '100%' },
+  { value: 'lg', label: 'Large', detail: '112.5%' },
+  { value: 'xl', label: 'Extra large', detail: '125%' },
+];
+const isAppearanceDefault = computed(() => (
+  currentAppearance.value.themeMode === DEFAULT_APPEARANCE.themeMode
+  && currentAppearance.value.highContrast === DEFAULT_APPEARANCE.highContrast
+  && currentAppearance.value.textSize === DEFAULT_APPEARANCE.textSize
+));
+const setAppearanceField = (patch) => {
+  emit('save-appearance-preferences', { ...currentAppearance.value, ...patch });
+};
+const resetAppearance = () => {
+  emit('save-appearance-preferences', { ...DEFAULT_APPEARANCE });
+};
 
 const sectionHasBufferedSave = computed(() => activeSection.value === 'scoring' || activeSection.value === 'schedule');
 
@@ -1782,6 +1816,107 @@ watch(
                   <span>Reminder pulse</span>
                 </button>
               </div>
+            </div>
+          </section>
+
+          <!-- ── APPEARANCE ── -->
+          <section v-else-if="activeSection === 'appearance'" class="pset-pane" aria-labelledby="pset-appearance-title">
+            <div class="pset-panel">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 id="pset-appearance-title" class="pset-h4">Theme</h4>
+                  <p class="pset-muted">Applies right away across every screen on this device and syncs to your account.</p>
+                </div>
+                <button
+                  type="button"
+                  class="pset-btn pset-btn--secondary"
+                  :disabled="isAppearanceDefault || appearanceSaving"
+                  @click="resetAppearance"
+                >
+                  <RotateCcw :size="15" aria-hidden="true" />
+                  <span>Reset to default</span>
+                </button>
+              </div>
+              <div class="pset-appearance-themes" role="group" aria-label="Theme mode">
+                <button
+                  v-for="opt in appearanceThemeOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="pset-choice-btn pset-appearance-card"
+                  :class="{ 'is-selected': currentAppearance.themeMode === opt.value }"
+                  :aria-pressed="currentAppearance.themeMode === opt.value"
+                  @click="setAppearanceField({ themeMode: opt.value })"
+                >
+                  <span
+                    class="pset-appearance-swatch"
+                    :class="opt.swatchClass"
+                    aria-hidden="true"
+                  >
+                    <span class="pset-appearance-swatch__card"></span>
+                    <span class="pset-appearance-swatch__pill"></span>
+                  </span>
+                  <span class="pset-appearance-card__copy">
+                    <strong>{{ opt.label }}</strong>
+                    <small>{{ opt.detail }}</small>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pset-panel">
+              <div class="pset-toggle-row">
+                <div>
+                  <h4 class="pset-h4">High contrast</h4>
+                  <p class="pset-muted">Boosts text contrast to 7:1+, adds solid 2px borders and 3px focus rings, and flattens soft tints.</p>
+                </div>
+                <button
+                  id="pset-high-contrast-switch"
+                  type="button"
+                  role="switch"
+                  class="pset-switch"
+                  :class="{ 'is-on': currentAppearance.highContrast }"
+                  :aria-checked="currentAppearance.highContrast"
+                  aria-label="High contrast"
+                  @click="setAppearanceField({ highContrast: !currentAppearance.highContrast })"
+                >
+                  <span class="pset-switch__thumb" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pset-panel">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 class="pset-h4">Text size</h4>
+                  <p class="pset-muted">Scales labels, habits, and controls using your selected root size.</p>
+                </div>
+              </div>
+              <div class="pset-choice-grid pset-choice-grid--3" role="group" aria-label="Text size">
+                <button
+                  v-for="opt in appearanceTextSizeOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="pset-choice-btn pset-appearance-size"
+                  :class="{ 'is-selected': currentAppearance.textSize === opt.value }"
+                  :aria-pressed="currentAppearance.textSize === opt.value"
+                  @click="setAppearanceField({ textSize: opt.value })"
+                >
+                  <strong>{{ opt.label }}</strong>
+                  <small class="mono-num">{{ opt.detail }}</small>
+                </button>
+              </div>
+            </div>
+
+            <div class="pset-panel pset-appearance-preview" aria-label="Appearance preview">
+              <div class="pset-appearance-preview__row">
+                <div>
+                  <p class="pset-appearance-preview__title">Keep one small habit today</p>
+                  <p class="pset-muted">Previewing {{ currentAppearance.themeMode }} theme{{ currentAppearance.highContrast ? ', high contrast' : '' }}, {{ currentAppearance.textSize === 'xl' ? '125%' : currentAppearance.textSize === 'lg' ? '112.5%' : '100%' }} text.</p>
+                </div>
+                <span class="pset-appearance-preview__chip">Mark kept</span>
+              </div>
+              <p v-if="appearanceError" class="pset-inline-error" role="status">{{ appearanceError }}</p>
+              <p v-else-if="appearanceSaving" class="pset-muted" role="status">Syncing to your account…</p>
             </div>
           </section>
 
@@ -4392,6 +4527,188 @@ watch(
 
   .pset-footer__actions .pset-btn {
     flex: 1 1 auto;
+  }
+}
+
+.pset-appearance-themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.pset-appearance-card {
+  display: grid;
+  gap: 10px;
+  text-align: left;
+  padding: 12px;
+  min-height: 44px;
+}
+
+.pset-appearance-swatch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 42px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--surface-border);
+}
+
+.pset-appearance-swatch__card {
+  flex: 1 1 auto;
+  height: 16px;
+  border-radius: 6px;
+  border: 1px solid rgba(12, 17, 13, 0.14);
+}
+
+.pset-appearance-swatch.is-light {
+  background: #F7F8F2;
+}
+
+.pset-appearance-swatch.is-light .pset-appearance-swatch__card {
+  background: rgb(255, 255, 255);
+}
+
+.pset-appearance-swatch.is-dark {
+  background: #111512;
+}
+
+.pset-appearance-swatch.is-dark .pset-appearance-swatch__card {
+  background: #1A201B;
+  border-color: rgba(242, 244, 236, 0.18);
+}
+
+.pset-appearance-swatch.is-system {
+  background: linear-gradient(135deg, #F7F8F2 50%, #111512 50%);
+}
+
+.pset-appearance-swatch.is-system .pset-appearance-swatch__card {
+  background: linear-gradient(135deg, rgb(255, 255, 255) 50%, #1A201B 50%);
+}
+
+.pset-appearance-swatch__pill {
+  width: 24px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.pset-appearance-card__copy {
+  display: grid;
+  gap: 2px;
+}
+
+.pset-appearance-card__copy strong {
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+}
+
+.pset-appearance-card__copy small {
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.pset-choice-grid--3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pset-appearance-size {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  padding: 12px;
+  min-height: 44px;
+}
+
+.pset-appearance-size strong {
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+}
+
+.pset-appearance-size small {
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.pset-appearance-preview__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pset-appearance-preview__title {
+  margin: 0 0 2px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pset-appearance-preview__chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+}
+
+.pset-inline-error {
+  margin: 8px 0 0;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.pset-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 52px;
+  height: 30px;
+  min-width: 52px;
+  padding: 3px;
+  border: 1px solid var(--surface-border);
+  border-radius: 999px;
+  background: var(--surface-wash);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.pset-switch::after {
+  content: '';
+  position: absolute;
+  inset: -7px -4px;
+}
+
+.pset-switch.is-on {
+  background: var(--accent);
+  border-color: var(--text-primary);
+}
+
+.pset-switch__thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--text-primary);
+  transition: transform 0.16s ease;
+}
+
+.pset-switch.is-on .pset-switch__thumb {
+  background: var(--accent-ink);
+  transform: translateX(22px);
+}
+
+@media (max-width: 520px) {
+  .pset-choice-grid--3 {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

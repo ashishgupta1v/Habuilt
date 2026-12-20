@@ -96,7 +96,7 @@ const savePassword = async () => {
   min-height: 100dvh;
   padding: 24px 16px;
   color: #24291d;
-  background: #f7f8f2;
+  background: var(--page-bg);
 }
 
 .password-recovery__card {
@@ -104,7 +104,7 @@ const savePassword = async () => {
   gap: 16px;
   width: min(100%, 28rem);
   padding: clamp(20px, 5vw, 36px);
-  background: #fff;
+  background: var(--surface-card);
   border: 1px solid #dce1d3;
   border-radius: 22px;
 }

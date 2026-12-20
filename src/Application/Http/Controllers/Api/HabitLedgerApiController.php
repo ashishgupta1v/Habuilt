@@ -9,6 +9,7 @@ use App\Services\Review\HabitScheduleHistory;
 use App\Services\Auth\LocalAuthService;
 use App\Services\Auth\PasskeyService;
 use App\Services\Ledger\SpaCheckInLedger;
+use App\Services\Product\AppearancePreferences;
 use App\Services\Product\PartnerDay;
 use App\Support\BrowserRefreshCookie;
 use App\Support\CurrentUserResolver;
@@ -159,7 +160,7 @@ final class HabitLedgerApiController
         }
 
         $data = (array) $record;
-        foreach (['progressive_settings', 'custom_habits', 'rewards', 'reward_ledger', 'weekly_reviews', 'enhanced_state', 'habit_schedule_history', 'reminder_preferences'] as $jsonCol) {
+        foreach (['progressive_settings', 'custom_habits', 'rewards', 'reward_ledger', 'weekly_reviews', 'enhanced_state', 'habit_schedule_history', 'reminder_preferences', 'appearance_preferences'] as $jsonCol) {
             if (isset($data[$jsonCol]) && is_string($data[$jsonCol])) {
                 $data[$jsonCol] = json_decode($data[$jsonCol], true);
             }
@@ -184,6 +185,57 @@ final class HabitLedgerApiController
         ], ['user_id'], ['time_zone']);
 
         return response()->json(['success' => true]);
+    }
+
+    public function getAppearancePreferences(Request $request): JsonResponse
+    {
+        $owner = $this->actor($request);
+        if ($owner instanceof JsonResponse) {
+            return $owner;
+        }
+        $raw = null;
+        if (Schema::hasTable('user_settings') && Schema::hasColumn('user_settings', 'appearance_preferences')) {
+            $raw = DB::table('user_settings')->where('user_id', $owner)->value('appearance_preferences');
+        }
+
+        return response()->json([
+            'configured' => $raw !== null,
+            'preferences' => AppearancePreferences::normalize($raw),
+        ]);
+    }
+
+    public function saveAppearancePreferences(Request $request): JsonResponse
+    {
+        $owner = $this->actor($request);
+        if ($owner instanceof JsonResponse) {
+            return $owner;
+        }
+        $validated = $request->validate([
+            'themeMode' => ['sometimes', 'string', 'in:light,dark,system'],
+            'highContrast' => ['sometimes', 'boolean'],
+            'textSize' => ['sometimes', 'string', 'in:md,lg,xl'],
+        ]);
+
+        if (!Schema::hasTable('user_settings') || !Schema::hasColumn('user_settings', 'appearance_preferences')) {
+            return response()->json(['error' => 'Appearance preferences storage unavailable'], 503);
+        }
+
+        $existing = DB::table('user_settings')->where('user_id', $owner)->value('appearance_preferences');
+        $merged = array_merge(AppearancePreferences::normalize($existing), $validated);
+        $normalized = AppearancePreferences::normalize($merged);
+        $encoded = json_encode($normalized, JSON_THROW_ON_ERROR);
+
+        // Keep custom_habits optimistic concurrency token (updated_at) independent of appearance prefs.
+        DB::table('user_settings')->upsert([
+            'user_id' => $owner,
+            'appearance_preferences' => $encoded,
+            'created_at' => now(),
+        ], ['user_id'], ['appearance_preferences']);
+
+        return response()->json([
+            'success' => true,
+            'preferences' => $normalized,
+        ]);
     }
 
     /**

@@ -170,7 +170,7 @@ const scrollToSection = (id) => {
               <AlertOctagon class="icon-18 rose-icon" />
               <span>7. Limitation of Liability</span>
             </h2>
-            <p style="font-size: 16px; color: #0C110D; text-transform: uppercase; letter-spacing: 0.04em; line-height: 1.7;">
+            <p style="font-size: 16px; color: var(--text-primary); text-transform: uppercase; letter-spacing: 0.04em; line-height: 1.7;">
               TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, HABUILT AND ITS AFFILIATES SHALL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, INCLUDING BUT NOT LIMITED TO LOSS OF DATA, DEVICE DAMAGE, PERSONAL INJURY RESULTING FROM STRENUOUS PHYSICAL ROUTINES, OR SERVICE INTERRUPTIONS. THE PLATFORM IS PROVIDED ON AN "AS IS" AND "AS AVAILABLE" BASIS.
             </p>
           </section>
@@ -210,8 +210,8 @@ const scrollToSection = (id) => {
 <style scoped>
 .legal-root {
   min-height: 100vh;
-  background-color: #F7F8F2;
-  color: #0C110D;
+  background-color: var(--page-bg);
+  color: var(--text-primary);
   font-family: var(--font-sans, 'Inter', -apple-system, BlinkMacSystemFont, sans-serif);
   font-size: 16px;
   position: relative;
@@ -246,8 +246,8 @@ const scrollToSection = (id) => {
   z-index: 40;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  background: rgba(247, 248, 242, 0.92);
-  border-bottom: 1px solid #E4E6DC;
+  background: var(--glass-bg);
+  border-bottom: 1px solid var(--surface-border);
   padding: calc(16px + env(safe-area-inset-top, 0px)) max(24px, env(safe-area-inset-right, 0px)) 16px max(24px, env(safe-area-inset-left, 0px));
 }
 .legal-header__inner {
@@ -270,7 +270,7 @@ const scrollToSection = (id) => {
   gap: 10px 16px;
 }
 .header-link {
-  color: #3A4338;
+  color: var(--text-secondary);
   font-size: 14px;
   font-weight: 600;
   text-decoration: none;
@@ -282,7 +282,7 @@ const scrollToSection = (id) => {
   align-items: center;
 }
 .header-link:hover {
-  color: #0C110D;
+  color: var(--text-primary);
 }
 .back-btn {
   display: inline-flex;
@@ -293,16 +293,16 @@ const scrollToSection = (id) => {
   min-width: 44px;
   box-sizing: border-box;
   border-radius: 12px;
-  background: #FFFFFF;
-  border: 1px solid #E4E6DC;
-  color: #0C110D;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
+  color: var(--text-primary);
   font-size: 13px;
   font-weight: 700;
   text-decoration: none;
   transition: all 0.2s ease;
 }
 .back-btn:hover {
-  background: #F7F8F2;
+  background: var(--page-bg);
 }
 
 .legal-main {
@@ -328,22 +328,22 @@ const scrollToSection = (id) => {
   margin-bottom: 16px;
 }
 .amber-pill {
-  background: #D9F27A;
-  border: 1px solid #E4E6DC;
-  color: #0C110D;
+  background: var(--accent);
+  border: 1px solid var(--surface-border);
+  color: var(--accent-ink);
 }
 .legal-title {
   font-family: 'Urbanist', 'Inter', sans-serif;
   font-size: 2.75rem;
   font-weight: 900;
-  color: #0C110D;
+  color: var(--text-primary);
   letter-spacing: -0.025em;
   margin: 0 0 16px;
   line-height: 1.15;
 }
 .legal-desc {
   font-size: 16px;
-  color: #3A4338;
+  color: var(--text-secondary);
   line-height: 1.65;
   margin: 0 0 16px;
 }
@@ -353,7 +353,7 @@ const scrollToSection = (id) => {
   gap: 12px;
   font-size: 12px;
   font-family: monospace;
-  color: #3A4338;
+  color: var(--text-secondary);
 }
 
 .legal-grid {
@@ -371,8 +371,8 @@ const scrollToSection = (id) => {
 .toc-sidebar {
   position: sticky;
   top: 96px;
-  background: #FFFFFF;
-  border: 1px solid #E4E6DC;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
   border-radius: 20px;
   padding: 18px;
 }
@@ -387,9 +387,9 @@ const scrollToSection = (id) => {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: #3A4338;
+  color: var(--text-secondary);
   padding: 0 8px 10px;
-  border-bottom: 1px solid #E4E6DC;
+  border-bottom: 1px solid var(--surface-border);
   margin-bottom: 10px;
 }
 .toc-nav {
@@ -408,20 +408,20 @@ const scrollToSection = (id) => {
   padding: 10px 12px;
   min-height: 44px;
   border-radius: 10px;
-  color: #3A4338;
+  color: var(--text-secondary);
   font-size: 13.5px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 .toc-btn:hover {
-  color: #0C110D;
-  background: #F7F8F2;
+  color: var(--text-primary);
+  background: var(--page-bg);
 }
 .toc-btn.active {
-  background: #D9F27A;
-  color: #0C110D;
+  background: var(--accent);
+  color: var(--accent-ink);
   font-weight: 700;
-  border: 1px solid #E4E6DC;
+  border: 1px solid var(--surface-border);
 }
 
 .legal-content {
@@ -430,29 +430,29 @@ const scrollToSection = (id) => {
   gap: 32px;
 }
 .legal-card {
-  background: #FFFFFF;
-  border: 1px solid #E4E6DC;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
   border-radius: 22px;
   padding: 28px;
   font-size: 16px;
   line-height: 1.7;
-  color: #0C110D;
+  color: var(--text-primary);
 }
 .highlight-card {
-  border-color: #E4E6DC;
+  border-color: var(--surface-border);
   background: #FFF8F4;
 }
 .card-heading {
   font-size: 1.2rem;
   font-weight: 800;
-  color: #0C110D;
+  color: var(--text-primary);
   display: flex;
   align-items: center;
   gap: 10px;
   margin: 0 0 16px;
 }
 .amber-heading {
-  color: #0C110D;
+  color: var(--text-primary);
 }
 
 .styled-list {
@@ -461,10 +461,10 @@ const scrollToSection = (id) => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  color: #3A4338;
+  color: var(--text-secondary);
 }
 .styled-list li strong {
-  color: #0C110D;
+  color: var(--text-primary);
 }
 
 .callout-box {
@@ -476,22 +476,22 @@ const scrollToSection = (id) => {
 }
 .amber-box {
   background: #FFF8F4;
-  border: 1px solid #E4E6DC;
-  color: #0C110D;
+  border: 1px solid var(--surface-border);
+  color: var(--text-primary);
 }
 .info-box {
-  background: #F7F8F2;
-  border: 1px solid #E4E6DC;
-  color: #0C110D;
+  background: var(--page-bg);
+  border: 1px solid var(--surface-border);
+  color: var(--text-primary);
 }
 
 .legal-footer {
   margin-top: 60px;
   padding: 32px 0 calc(24px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid #E4E6DC;
+  border-top: 1px solid var(--surface-border);
   text-align: center;
   font-size: 14px;
-  color: #3A4338;
+  color: var(--text-secondary);
 }
 .legal-footer p {
   display: inline-flex;
@@ -502,7 +502,7 @@ const scrollToSection = (id) => {
   margin: 0;
 }
 .legal-footer a {
-  color: #3A4338;
+  color: var(--text-secondary);
   text-decoration: none;
   display: inline-flex;
   align-items: center;
@@ -512,14 +512,14 @@ const scrollToSection = (id) => {
   padding: 0 8px;
 }
 .legal-footer a:hover {
-  color: #0C110D;
+  color: var(--text-primary);
 }
 .brand-link:focus-visible,
 .header-link:focus-visible,
 .back-btn:focus-visible,
 .toc-btn:focus-visible,
 .legal-footer a:focus-visible {
-  outline: 2px solid #0C110D;
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 
@@ -534,7 +534,7 @@ const scrollToSection = (id) => {
 .amber-icon { color: #6A5A22; }
 .emerald-icon { color: #2F6B3A; }
 .sky-icon { color: #24556B; }
-.indigo-icon { color: #3A4338; }
+.indigo-icon { color: var(--text-secondary); }
 .rose-icon { color: #8E3B3B; }
 
 .glow-orb { position: absolute; }

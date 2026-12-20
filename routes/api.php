@@ -52,6 +52,8 @@ Route::middleware([VerifyApiAuthorization::class])->group(function (): void {
     Route::get('/user-settings', [HabitLedgerApiController::class, 'getUserSettings']);
     Route::post('/user-settings', [HabitLedgerApiController::class, 'saveUserSettings']);
     Route::post('/user-settings/time-zone', [HabitLedgerApiController::class, 'saveTimeZone']);
+    Route::get('/user-settings/appearance', [HabitLedgerApiController::class, 'getAppearancePreferences']);
+    Route::post('/user-settings/appearance', [HabitLedgerApiController::class, 'saveAppearancePreferences']);
     Route::post('/user-settings/reminders', [PushController::class, 'savePreferences']);
     Route::post('/guest-import', [HabitLedgerApiController::class, 'importGuest']);
 

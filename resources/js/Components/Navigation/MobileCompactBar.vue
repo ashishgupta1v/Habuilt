@@ -332,7 +332,7 @@ const autoProtocolBadge = computed(() => {
 }
 
 .mcb--dark .mcb-user-name {
-  color: #f8fafc;
+  color: var(--surface-wash);
 }
 
 .mcb-grade {
@@ -373,7 +373,7 @@ const autoProtocolBadge = computed(() => {
 .mcb--light .mcb-combined-pill {
   background: var(--accent, #D9F27A);
   border-color: transparent;
-  color: var(--text-primary, #0C110D);
+  color: var(--accent-ink);
 }
 .mcb-pill-dot {
   opacity: 0.5;
@@ -443,7 +443,7 @@ const autoProtocolBadge = computed(() => {
   border-radius: var(--radius-sm, 8px);
   background: rgba(0, 0, 0, 0.04);
   border: 1px solid rgba(0, 0, 0, 0.07);
-  color: #334155;
+  color: var(--text-secondary);
   cursor: pointer;
   padding: 0;
   transition: all 0.14s ease;
@@ -575,7 +575,7 @@ const autoProtocolBadge = computed(() => {
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--accent, #D9F27A);
-  color: var(--text-primary, #0C110D);
+  color: var(--accent-ink);
   white-space: nowrap;
 }
 
@@ -638,7 +638,7 @@ const autoProtocolBadge = computed(() => {
   overscroll-behavior: contain;
   scrollbar-width: none;
   -ms-overflow-style: none;
-  background: #ffffff;
+  background: var(--surface-card);
   border-top: 1px solid rgba(15, 23, 42, 0.1);
   border-radius: 20px 20px 0 0;
   padding: 8px 16px calc(36px + env(safe-area-inset-bottom, 20px));
@@ -692,7 +692,7 @@ const autoProtocolBadge = computed(() => {
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.06);
   border: none;
-  color: #64748b;
+  color: var(--text-secondary);
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -747,7 +747,7 @@ const autoProtocolBadge = computed(() => {
 
 .text-rose-400 { color: #e11d48; }
 .text-amber-400 { color: #d97706; }
-.text-slate-400 { color: #64748b; }
+.text-slate-400 { color: var(--text-secondary); }
 
 /* Animations */
 .hud-slide-enter-active,
