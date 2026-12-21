@@ -68,21 +68,8 @@ export function checkInDayCounts(date, definitions, keptIds) {
   };
 }
 
-export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = null, today, history = [], currentDate = today, weekStart: weekStartPref = 'mon' }) {
-  const todayDate = parseDay(today) || new Date();
-  const todayText = dayKey(todayDate);
-  const weekStart = weekStartOf(todayDate, weekStartPref);
-  const start = dayKey(weekStart);
-  const done = new Map();
-  for (const row of checkIns) {
-    if (String(row?.completion_tier || 'full').toLowerCase() === 'partial') continue;
-    const date = String(row?.completed_on || row?.completedOn || '').slice(0, 10);
-    const habitId = String(row?.habit_id || row?.habitId || '').trim();
-    if (!date || !habitId || date > todayText) continue;
-    if (!done.has(date)) done.set(date, new Set());
-    done.get(date).add(habitId);
-  }
-
+function summarizeWindow({ done, sourceHabits, anchorDate, weekStart, history, currentDate }) {
+  const anchorText = dayKey(anchorDate);
   let completed = 0;
   let scheduledCompleted = 0;
   let unknownDays = 0;
@@ -90,31 +77,42 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
   let missed = 0;
   const days = [];
   const weeklyTrackers = new Map();
+  const byHabit = {};
+
   for (let offset = 0; offset < 7; offset += 1) {
     const dayDate = new Date(weekStart);
     dayDate.setDate(dayDate.getDate() + offset);
     const key = dayKey(dayDate);
-    const isToday = key === todayText;
-    const isFuture = key > todayText;
-    const definitions = scheduleDefinitionsOnDate(key, currentDate || todayText, habits ?? habitIds, history);
+    const isToday = key === anchorText;
+    const isFuture = key > anchorText;
+    const definitions = scheduleDefinitionsOnDate(key, currentDate, sourceHabits, history);
     for (const habit of definitions || []) {
       if (!habit || typeof habit !== 'object' || habit.archived === true) continue;
-      const target = habitWeeklyTarget(habit);
-      if (target === null) continue;
       const id = String(habit.id ?? habit.habit_id ?? '').trim();
       if (!id) continue;
-      if (!weeklyTrackers.has(id)) {
-        weeklyTrackers.set(id, { id, name: String(habit.name || id), target, activeDays: 0, activeDaysLeft: 0 });
-      } else {
-        const current = weeklyTrackers.get(id);
-        current.target = target;
-        if (habit.name) current.name = String(habit.name);
+      const target = habitWeeklyTarget(habit);
+      if (target !== null) {
+        if (!weeklyTrackers.has(id)) {
+          weeklyTrackers.set(id, { id, name: String(habit.name || id), target, activeDays: 0, activeDaysLeft: 0, scheduleKnown: definitions !== null });
+        } else {
+          const current = weeklyTrackers.get(id);
+          current.target = target;
+          current.scheduleKnown = current.scheduleKnown && (definitions !== null);
+          if (habit.name) current.name = String(habit.name);
+        }
+        const tracker = weeklyTrackers.get(id);
+        if (isHabitActiveOnDate(habit, dayDate)) {
+          tracker.activeDays += 1;
+          const keptOnDay = !isFuture && Boolean(done.get(key)?.has(id));
+          if ((isFuture || isToday) && !keptOnDay) tracker.activeDaysLeft += 1;
+        }
+        continue;
       }
-      const tracker = weeklyTrackers.get(id);
-      if (isHabitActiveOnDate(habit, dayDate)) {
-        tracker.activeDays += 1;
-        const keptOnDay = !isFuture && Boolean(done.get(key)?.has(id));
-        if ((isFuture || isToday) && !keptOnDay) tracker.activeDaysLeft += 1;
+      if (!isFuture && isHabitScheduledOnDate(habit, dayDate)) {
+        if (!byHabit[id]) byHabit[id] = { kept: 0, scheduled: 0, missed: 0, scheduleKnown: true };
+        byHabit[id].scheduled += 1;
+        if (done.get(key)?.has(id)) byHabit[id].kept += 1;
+        else if (!isToday) byHabit[id].missed += 1;
       }
     }
     const counts = checkInDayCounts(dayDate, definitions, done.get(key) ?? new Set());
@@ -144,7 +142,7 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
       const d = new Date(weekStart);
       d.setDate(d.getDate() + offset);
       const k = dayKey(d);
-      if (k <= todayText && done.get(k)?.has(tracker.id)) keptThisWeek += 1;
+      if (k <= anchorText && done.get(k)?.has(tracker.id)) keptThisWeek += 1;
     }
     const effectiveTarget = Math.min(tracker.target, Math.max(tracker.activeDays, Math.min(tracker.target, keptThisWeek)));
     const remaining = Math.max(0, effectiveTarget - keptThisWeek);
@@ -166,8 +164,44 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
         met: remaining === 0,
         active_days_left: tracker.activeDaysLeft,
       });
+      byHabit[tracker.id] = {
+        kept: keptThisWeek,
+        scheduled: effectiveTarget,
+        missed: missedForHabit,
+        scheduleKnown: tracker.scheduleKnown,
+      };
     }
   }
+
+  return { completed, scheduledCompleted, unknownDays, open, missed, days, weeklyGoals, byHabit };
+}
+
+export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = null, today, history = [], currentDate = today, weekStart: weekStartPref = 'mon' }) {
+  const todayDate = parseDay(today) || new Date();
+  const todayText = dayKey(todayDate);
+  const weekStart = weekStartOf(todayDate, weekStartPref);
+  const start = dayKey(weekStart);
+  const sourceHabits = habits ?? habitIds;
+  const done = new Map();
+  for (const row of checkIns) {
+    if (String(row?.completion_tier || 'full').toLowerCase() === 'partial') continue;
+    const date = String(row?.completed_on || row?.completedOn || '').slice(0, 10);
+    const habitId = String(row?.habit_id || row?.habitId || '').trim();
+    if (!date || !habitId || date > todayText) continue;
+    if (!done.has(date)) done.set(date, new Set());
+    done.get(date).add(habitId);
+  }
+
+  const current = summarizeWindow({ done, sourceHabits, anchorDate: todayDate, weekStart, history, currentDate: currentDate || todayText });
+  const lastWeekStart = new Date(weekStart);
+  lastWeekStart.setDate(lastWeekStart.getDate() - 7);
+  const lastSameDay = new Date(todayDate);
+  lastSameDay.setDate(lastSameDay.getDate() - 7);
+  const lastSame = summarizeWindow({ done, sourceHabits, anchorDate: lastSameDay, weekStart: lastWeekStart, history, currentDate: currentDate || todayText });
+  const lastFullEnd = new Date(lastWeekStart);
+  lastFullEnd.setDate(lastFullEnd.getDate() + 6);
+  const lastFull = summarizeWindow({ done, sourceHabits, anchorDate: lastFullEnd, weekStart: lastWeekStart, history, currentDate: currentDate || todayText });
+  const elapsedDays = Math.round((todayDate.getTime() - weekStart.getTime()) / 86400000) + 1;
 
   let streak = 0;
   const cursor = new Date(todayDate);
@@ -179,20 +213,33 @@ export function summarizeSundayReview({ checkIns = [], habitIds = [], habits = n
   }
 
   const title = weekReviewTitle(start, todayText);
-  const coverage = unknownDays ? `\nSchedule history unavailable for ${unknownDays} ${unknownDays === 1 ? 'day' : 'days'}` : '';
+  const coverage = current.unknownDays ? `\nSchedule history unavailable for ${current.unknownDays} ${current.unknownDays === 1 ? 'day' : 'days'}` : '';
   return {
     title,
     week_start: start,
     week_end: todayText,
-    completed_slots: completed,
-    scheduled_completed_slots: scheduledCompleted,
-    unknown_schedule_days: unknownDays,
-    open_slots: open,
-    missed_slots: missed,
+    completed_slots: current.completed,
+    scheduled_completed_slots: current.scheduledCompleted,
+    unknown_schedule_days: current.unknownDays,
+    open_slots: current.open,
+    missed_slots: current.missed,
     streak,
-    days,
-    weekly_goals: weeklyGoals,
-    share_text: `${title}\nCompleted: ${completed}\nOpen today: ${open}\nMissed: ${missed}\nStreak: ${streak} days${coverage}`,
+    days: current.days,
+    weekly_goals: current.weeklyGoals,
+    last_week: {
+      week_start: dayKey(lastWeekStart),
+      week_end: dayKey(lastSameDay),
+      elapsed_days: elapsedDays,
+      completed_slots: lastSame.completed,
+      scheduled_completed_slots: lastSame.scheduledCompleted,
+      open_slots: lastSame.open,
+      missed_slots: lastSame.missed,
+      unknown_schedule_days: lastSame.unknownDays,
+      full_week_completed_slots: lastFull.completed,
+      full_week_scheduled_completed_slots: lastFull.scheduledCompleted,
+    },
+    habit_comparisons: lastSame.byHabit,
+    share_text: `${title}\nCompleted: ${current.completed}\nOpen today: ${current.open}\nMissed: ${current.missed}\nStreak: ${streak} days${coverage}`,
   };
 }
 

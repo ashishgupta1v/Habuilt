@@ -46,6 +46,7 @@ import {
   resolveSteppedCheckIn,
 } from '@/lib/habitTracking';
 import { checkInDayCounts, checkInsFromHabits, scheduleDefinitionsOnDate, summarizeSundayReview, summarizeWeekByHabit } from '@/lib/sundayReview';
+import { appendExperimentHistory, applyExperimentRevert } from '@/lib/weeklyExperiment';
 import { buildTodayChecklist, todayMutationIds } from '@/lib/todaySummary';
 import { CHECKLIST_REPLACE_COPY, starterListReplacesChecklist } from '@/lib/protocolChecklist';
 import { accountMenuAction, guestBlobIsWaiting } from '@/lib/followUpGates';
@@ -1873,6 +1874,7 @@ const refreshSundayReview = async () => {
     serverSundaySummary.value = {
       title: data.title || '',
       week_start: data.week_start || '',
+      week_start_day: data.week_start_day || weekStart.value,
       week_end: data.week_end || '',
       completed_slots: Number(data.completed_slots) || 0,
       scheduled_completed_slots: Number(data.scheduled_completed_slots ?? data.completed_slots) || 0,
@@ -1881,6 +1883,9 @@ const refreshSundayReview = async () => {
       missed_slots: Number(data.missed_slots) || 0,
       streak: Number(data.streak) || 0,
       days: Array.isArray(data.days) ? data.days : [],
+      weekly_goals: Array.isArray(data.weekly_goals) ? data.weekly_goals : [],
+      last_week: data.last_week && typeof data.last_week === 'object' ? data.last_week : null,
+      habit_comparisons: data.habit_comparisons && typeof data.habit_comparisons === 'object' ? data.habit_comparisons : {},
       share_text: data.share_text || '',
     };
   }
@@ -3809,6 +3814,145 @@ function saveReviewDraft() {
   return submitReviewEdit({ base, next, recovering: Boolean(previous) });
 }
 
+const experimentSaving = ref(false);
+const experimentMessage = ref('');
+const experimentError = ref(false);
+
+function syncExperimentIntoReviewState(nextExperiment, nextHistory) {
+  const patch = (target) => ({
+    ...(target && typeof target === 'object' ? target : {}),
+    activeExperiment: nextExperiment,
+    experimentHistory: nextHistory,
+  });
+  weeklyReview.value = patch(weeklyReview.value);
+  reviewBase.value = patch(reviewBase.value);
+  reviewDraft.value = patch(reviewDraft.value);
+}
+
+async function saveWeeklyExperimentChange({ nextHabits, nextExperiment, nextHistory, successMessage }) {
+  if (experimentSaving.value) return;
+  experimentSaving.value = true;
+  experimentError.value = false;
+  experimentMessage.value = '';
+  try {
+    if (isGuestActive.value) {
+      applyEditedHabits(nextHabits);
+      syncExperimentIntoReviewState(nextExperiment, nextHistory);
+      serverSundaySummary.value = null;
+      writeLocalDashboardCache();
+      pushToNativeWidget();
+      experimentMessage.value = successMessage;
+      showToast(successMessage);
+      return;
+    }
+
+    const owner = effectiveUserId.value;
+    const outcome = await (persistChain = persistChain.then(async () => {
+      const options = {
+        returnError: true,
+        expectedUserId: owner,
+        signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(12000) : undefined,
+      };
+      const fresh = await callLocalApi('/api/user-settings', 'GET', null, options);
+      if (owner !== effectiveUserId.value || getMemoryUser()?.id !== owner) {
+        return { ok: false, message: 'Account changed. Please try again.' };
+      }
+      if (fresh?.error || fresh?.offline || fresh?.status >= 400) {
+        return { ok: false, message: 'Couldn’t reach your account. Reconnect and try again.' };
+      }
+      const remoteHasList = Array.isArray(fresh?.custom_habits) && (listIsSaved(fresh.weekly_reviews) || fresh.custom_habits.length > 0);
+      if (remoteHasList && !sameEditDefinitions(fresh.custom_habits, habitsReadyToSave())) {
+        installEditorAccountList(fresh);
+        return { ok: false, message: 'Your list changed on another device. Review it and try again.' };
+      }
+      const remoteReview = listIsSaved(fresh?.weekly_reviews)
+        ? personalReview(fresh.weekly_reviews)
+        : personalReview(weeklyReview.value);
+      const mergedReview = {
+        ...remoteReview,
+        activeExperiment: nextExperiment,
+        experimentHistory: nextHistory,
+        listSaved: true,
+      };
+      const body = settingsColumns(nextHabits, mergedReview, fresh?.updated_at ?? null);
+      const response = await callLocalApi('/api/user-settings', 'POST', body, options);
+      if (owner !== effectiveUserId.value || getMemoryUser()?.id !== owner) {
+        return { ok: false, message: 'Account changed. Please try again.' };
+      }
+      if (response?.status === 409 || response?.conflict) {
+        installEditorAccountList(response);
+        return { ok: false, message: 'Your list changed on another device. Refresh and try again.' };
+      }
+      if (!response?.success || response.guest) {
+        return { ok: false, message: 'Couldn’t save your experiment. Try again when connected.' };
+      }
+      rememberedUpdatedAt = response.updated_at ?? fresh?.updated_at ?? null;
+      revisionReady = true;
+      openedWithoutLocalList = false;
+      editorWriteVersion += 1;
+      installScheduleHistory(response);
+      applyEditedHabits(nextHabits);
+      syncExperimentIntoReviewState(nextExperiment, nextHistory);
+      serverSundaySummary.value = null;
+      writeLocalDashboardCache();
+      pushToNativeWidget();
+      void refreshSundayReview();
+      return { ok: true };
+    }).catch(() => ({ ok: false, message: 'Couldn’t save your experiment. Try again.' })));
+
+    if (outcome?.ok) {
+      experimentMessage.value = successMessage;
+      showToast(successMessage);
+    } else {
+      experimentError.value = true;
+      experimentMessage.value = outcome?.message || 'Couldn’t save your experiment. Try again.';
+    }
+  } finally {
+    experimentSaving.value = false;
+  }
+}
+
+function handleApplyExperiment({ nextHabit, experiment }) {
+  if (!nextHabit || !experiment) return;
+  const current = habitsReadyToSave();
+  const nextHabits = current.map((habit) => (String(habit?.id) === String(nextHabit.id) ? nextHabit : habit));
+  const nextHistory = Array.isArray(weeklyReview.value?.experimentHistory) ? weeklyReview.value.experimentHistory : [];
+  return saveWeeklyExperimentChange({
+    nextHabits,
+    nextExperiment: experiment,
+    nextHistory,
+    successMessage: 'Experiment applied. Past check-in points stayed untouched.',
+  });
+}
+
+function handleKeepExperiment() {
+  const active = weeklyReview.value?.activeExperiment;
+  if (!active) return;
+  const nextHistory = appendExperimentHistory(weeklyReview.value?.experimentHistory, active, 'kept', reviewDate.value);
+  return saveWeeklyExperimentChange({
+    nextHabits: habitsReadyToSave(),
+    nextExperiment: null,
+    nextHistory,
+    successMessage: 'Change kept and experiment closed.',
+  });
+}
+
+function handleRevertExperiment() {
+  const active = weeklyReview.value?.activeExperiment;
+  if (!active) return;
+  const { habits: nextHabits, outcome } = applyExperimentRevert(habitsReadyToSave(), active);
+  const nextHistory = appendExperimentHistory(weeklyReview.value?.experimentHistory, active, outcome, reviewDate.value);
+  const message = outcome === 'deleted'
+    ? 'Experiment closed (habit was already removed).'
+    : 'Experiment reverted to its prior fields.';
+  return saveWeeklyExperimentChange({
+    nextHabits,
+    nextExperiment: null,
+    nextHistory,
+    successMessage: message,
+  });
+}
+
 function showHabitEditNotice() {
   shellTab.value = 'habits';
   nextTick(() => editNotice.value?.focus());
@@ -4945,8 +5089,19 @@ onBeforeUnmount(() => {
           :week-days="sundayWeekDays"
           :week-habits="sundayWeekHabits"
           :weekly-goals="sundaySummary.weekly_goals || []"
+          :last-week="sundaySummary.last_week || null"
+          :habit-comparisons="sundaySummary.habit_comparisons || {}"
+          :habits="visibleHabits"
+          :today-date="reviewDate"
+          :week-start-day="weekStart"
+          :experiment-saving="experimentSaving"
+          :experiment-message="experimentMessage"
+          :experiment-error="experimentError"
           @save-review="saveReviewDraft"
           @edit-habit="handleEditHabitById"
+          @apply-experiment="handleApplyExperiment"
+          @keep-experiment="handleKeepExperiment"
+          @revert-experiment="handleRevertExperiment"
           @toast="msg => showToast(msg)"
         />
       </section>

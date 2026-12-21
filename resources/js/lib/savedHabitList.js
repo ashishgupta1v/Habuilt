@@ -70,6 +70,8 @@ export function habitsFromDefinitions(habits) {
   }).filter(Boolean);
 }
 
+import { sanitizeExperimentHistory, sanitizeExperimentState } from './weeklyExperiment.js';
+
 export function personalReview(review) {
   const source = review && typeof review === 'object' ? review : {};
   const reflections = source.reflections && typeof source.reflections === 'object' && !Array.isArray(source.reflections)
@@ -79,6 +81,8 @@ export function personalReview(review) {
     reviewDate: typeof source.reviewDate === 'string' ? source.reviewDate : '',
     checks: Array.isArray(source.checks) ? source.checks.map((check) => ({ ...check })) : [],
     reflections,
+    activeExperiment: sanitizeExperimentState(source.activeExperiment),
+    experimentHistory: sanitizeExperimentHistory(source.experimentHistory),
     listSaved: true,
   };
 }
@@ -101,6 +105,12 @@ export function rebasePersonalReview(base, draft, saved) {
   if (JSON.stringify(base.checks) !== JSON.stringify(draft.checks)) next.checks = draft.checks;
   for (const [field, value] of Object.entries(draft.reflections)) {
     if ((base.reflections[field] ?? '') !== value) next.reflections[field] = value;
+  }
+  if (JSON.stringify(base.activeExperiment ?? null) !== JSON.stringify(draft.activeExperiment ?? null)) {
+    next.activeExperiment = sanitizeExperimentState(draft.activeExperiment);
+  }
+  if (JSON.stringify(base.experimentHistory ?? []) !== JSON.stringify(draft.experimentHistory ?? [])) {
+    next.experimentHistory = sanitizeExperimentHistory(draft.experimentHistory);
   }
   return next;
 }
@@ -141,6 +151,12 @@ export function applyPersonalReview(current, saved) {
     reviewDate: typeof saved.reviewDate === 'string' ? saved.reviewDate : (base.reviewDate || ''),
     checks: Array.isArray(saved.checks) ? saved.checks : (base.checks || []),
     reflections,
+    activeExperiment: Object.hasOwn(saved, 'activeExperiment')
+      ? sanitizeExperimentState(saved.activeExperiment)
+      : sanitizeExperimentState(base.activeExperiment),
+    experimentHistory: Object.hasOwn(saved, 'experimentHistory')
+      ? sanitizeExperimentHistory(saved.experimentHistory)
+      : sanitizeExperimentHistory(base.experimentHistory),
     listSaved: true,
   };
 }

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, nextTick } from 'vue';
+import { ref, computed, nextTick, watch } from 'vue';
 import {
   Award,
   Check,
@@ -7,11 +7,22 @@ import {
   Compass,
   Copy,
   Flame,
+  FlaskConical,
   Heart,
   MessageSquare,
+  RotateCcw,
   Sparkles,
   TrendingUp,
 } from 'lucide-vue-next';
+import {
+  buildExperimentDraft,
+  compareWeekCounts,
+  defaultStartTimeForExperiment,
+  defaultTrimTargetForExperiment,
+  defaultWeeklyTargetForExperiment,
+  detectRevertConflicts,
+  pickKeepDoingHabit,
+} from '../../lib/weeklyExperiment.js';
 
 const props = defineProps({
   weeklyReview: { type: Object, required: true },
@@ -30,11 +41,22 @@ const props = defineProps({
   weekDays: { type: Array, default: () => [] },
   weekHabits: { type: Array, default: () => [] },
   weeklyGoals: { type: Array, default: () => [] },
+  lastWeek: { type: Object, default: null },
+  habitComparisons: { type: Object, default: () => ({}) },
+  habits: { type: Array, default: () => [] },
+  todayDate: { type: String, default: '' },
+  weekStartDay: { type: String, default: 'mon' },
+  experimentSaving: Boolean,
+  experimentMessage: { type: String, default: '' },
+  experimentError: Boolean,
 });
 
 const emit = defineEmits([
   'save-review',
   'edit-habit',
+  'apply-experiment',
+  'keep-experiment',
+  'revert-experiment',
   'toast',
 ]);
 
@@ -80,6 +102,166 @@ const suggestedExperiment = computed(() => {
   if (String(props.weeklyReview?.reflections?.nextWeekFocus || '').trim()) return null;
   return (props.weekHabits || []).find((entry) => entry.missed > 0) || null;
 });
+
+const activeExperiment = computed(() => props.weeklyReview?.activeExperiment || null);
+const experimentHistory = computed(() => (
+  Array.isArray(props.weeklyReview?.experimentHistory) ? props.weeklyReview.experimentHistory : []
+));
+
+const weekComparison = computed(() => compareWeekCounts({
+  completed_slots: props.completedSlots,
+  scheduled_completed_slots: props.scheduledCompletedSlots,
+  open_slots: props.openSlots,
+  missed_slots: props.missedSlots,
+  unknown_schedule_days: props.unknownScheduleDays,
+}, props.lastWeek));
+
+const comparisonHeadline = computed(() => {
+  const cmp = weekComparison.value;
+  if (!cmp) return '';
+  const windowLabel = cmp.elapsedDays === 1 ? 'day 1' : `first ${cmp.elapsedDays} days`;
+  const sign = cmp.keptDelta > 0 ? '+' : '';
+  const keptText = `${sign}${cmp.keptDelta} kept vs. last week (${cmp.currentKept} vs. ${cmp.previousKept}, ${windowLabel})`;
+  if (!cmp.ratesComparable) {
+    return `${keptText}`;
+  }
+  const rSign = cmp.rateDelta > 0 ? '+' : '';
+  return `${keptText} · ${cmp.currentRate}% vs. ${cmp.previousRate}% (${rSign}${cmp.rateDelta}%)`;
+});
+
+const keepDoingHabit = computed(() => pickKeepDoingHabit(props.weekHabits));
+
+const habitLastWeekLabel = (habitId) => {
+  const prev = props.habitComparisons?.[habitId];
+  if (!prev) return '';
+  if (!prev.scheduleKnown) return `Last week: ${prev.kept} kept`;
+  return `Last week: ${prev.kept}/${prev.scheduled}`;
+};
+
+const activeHabits = computed(() => (Array.isArray(props.habits) ? props.habits : []).filter((h) => h && h.id && h.archived !== true));
+const experimentHabitId = ref('');
+const experimentPreset = ref('shift_time');
+const expStartTime = ref('09:00');
+const expWeeklyTarget = ref(3);
+const expTargetValue = ref(1);
+const expFloorLabel = ref('2-minute version');
+const expFloorPoints = ref(1);
+const expSubMode = ref('trim'); // 'trim' | 'floor'
+const showRevertConfirm = ref(false);
+
+const selectedExperimentHabit = computed(() => (
+  activeHabits.value.find((h) => String(h.id) === String(experimentHabitId.value)) || null
+));
+
+const selectedHabitIsQuant = computed(() => {
+  const h = selectedExperimentHabit.value;
+  if (!h) return false;
+  const mode = String(h.trackingMode || 'binary').toLowerCase();
+  return (mode === 'count' || mode === 'duration') && Number(h.targetValue) > 0;
+});
+
+const syncPresetDefaults = (habit) => {
+  if (!habit) return;
+  expStartTime.value = defaultStartTimeForExperiment(habit);
+  expWeeklyTarget.value = defaultWeeklyTargetForExperiment(habit);
+  const mode = String(habit.trackingMode || 'binary').toLowerCase();
+  const isQuant = (mode === 'count' || mode === 'duration') && Number(habit.targetValue) > 0;
+  expSubMode.value = isQuant ? 'trim' : 'floor';
+  expTargetValue.value = isQuant ? defaultTrimTargetForExperiment(habit) : 1;
+  expFloorLabel.value = habit.floorLabel || '2-minute version';
+  const maxPts = Math.max(1, Math.round(Number(habit.points) || 1));
+  expFloorPoints.value = habit.floorPoints ? Math.min(maxPts, Number(habit.floorPoints)) : (maxPts <= 1 ? 1 : Math.max(1, Math.ceil(maxPts / 2)));
+};
+
+watch(
+  [activeHabits, () => props.weekHabits],
+  ([list, stats]) => {
+    if (list.some((h) => String(h.id) === String(experimentHabitId.value))) return;
+    const missedId = (stats || []).find((entry) => entry.missed > 0 && list.some((h) => String(h.id) === String(entry.id)))?.id;
+    const fallbackId = missedId || list[0]?.id || '';
+    experimentHabitId.value = String(fallbackId);
+    syncPresetDefaults(list.find((h) => String(h.id) === String(fallbackId)));
+  },
+  { immediate: true },
+);
+
+watch(selectedExperimentHabit, (habit) => {
+  if (habit) syncPresetDefaults(habit);
+});
+
+watch(activeExperiment, () => {
+  showRevertConfirm.value = false;
+});
+
+const presetOptions = [
+  { value: 'shift_time', label: 'Shift start time' },
+  { value: 'weekly_frequency', label: 'Lower weekly frequency' },
+  { value: 'trim_or_floor', label: 'Trim target / floor' },
+  { value: 'pause_week', label: 'Pause 1 week' },
+];
+
+const experimentPreview = computed(() => {
+  const habit = selectedExperimentHabit.value;
+  if (!habit) return null;
+  const stats = (props.weekHabits || []).find((entry) => String(entry.id) === String(habit.id));
+  const baseline = stats
+    ? { kept: Number(stats.kept) || 0, scheduled: Number(stats.scheduled) || 0, missed: Number(stats.missed) || 0, scheduleKnown: true }
+    : { kept: 0, scheduled: 0, missed: 0, scheduleKnown: props.unknownScheduleDays === 0 };
+  return buildExperimentDraft({
+    habit,
+    preset: experimentPreset.value,
+    today: props.todayDate,
+    weekStartDay: props.weekStartDay,
+    params: {
+      startTime: expStartTime.value,
+      weeklyTarget: expWeeklyTarget.value,
+      mode: expSubMode.value,
+      targetValue: expTargetValue.value,
+      floorLabel: expFloorLabel.value,
+      floorPoints: expFloorPoints.value,
+    },
+    baseline,
+  });
+});
+
+const activeExperimentCurrentStats = computed(() => {
+  const exp = activeExperiment.value;
+  if (!exp) return null;
+  return (props.weekHabits || []).find((entry) => String(entry.id) === String(exp.habitId)) || null;
+});
+
+const activeExperimentHabit = computed(() => {
+  const exp = activeExperiment.value;
+  if (!exp) return null;
+  return (Array.isArray(props.habits) ? props.habits : []).find((h) => String(h?.id) === String(exp.habitId)) || null;
+});
+
+const revertConflict = computed(() => {
+  const exp = activeExperiment.value;
+  if (!exp) return { missingHabit: false, fields: [] };
+  return detectRevertConflicts(activeExperimentHabit.value, exp);
+});
+
+const submitApplyExperiment = () => {
+  if (!experimentPreview.value || props.experimentSaving) return;
+  emit('apply-experiment', experimentPreview.value);
+};
+
+const requestRevertExperiment = () => {
+  if (!activeExperiment.value || props.experimentSaving) return;
+  if (!revertConflict.value.missingHabit && revertConflict.value.fields.length > 0 && !showRevertConfirm.value) {
+    showRevertConfirm.value = true;
+    return;
+  }
+  showRevertConfirm.value = false;
+  emit('revert-experiment', { force: true });
+};
+
+const outcomeLabel = (outcome) => {
+  if (outcome === 'kept') return 'Kept';
+  if (outcome === 'reverted') return 'Reverted';
+  return 'Habit deleted';
+};
 
 const applySuggestedDraft = async () => {
   if (!suggestedExperiment.value || props.saveDisabled || !props.weeklyReview?.reflections) return;
@@ -222,6 +404,26 @@ const copyWhatsAppDebrief = async () => {
         </dl>
         <p class="week-summary__hint">Streak counts consecutive days with at least one kept habit.</p>
       </template>
+      <p v-if="weekComparison" class="week-delta" :class="{ 'is-up': weekComparison.keptDelta > 0, 'is-down': weekComparison.keptDelta < 0 }" aria-live="polite">
+        <span class="week-delta__main">{{ comparisonHeadline }}</span>
+        <span v-if="weekComparison.elapsedDays < 7" class="week-delta__sub mono-num">
+          Last week full: {{ weekComparison.fullWeekKept }} kept
+        </span>
+        <span v-if="weekComparison.unknownScheduleDays > 0" class="week-delta__sub">
+          Rate % hidden while schedule history is incomplete.
+        </span>
+      </p>
+
+      <div v-if="keepDoingHabit" class="week-keep-doing" role="status" aria-label="Keep doing highlight">
+        <span class="week-keep-doing__icon" aria-hidden="true"><Sparkles :size="15" /></span>
+        <p class="week-keep-doing__copy">
+          <strong>Keep doing:</strong> {{ keepDoingHabit.name }}
+          <span class="mono-num">
+            ({{ keepDoingHabit.kept }}/{{ keepDoingHabit.scheduled }} {{ keepDoingHabit.isWeeklyQuota ? 'this week' : 'kept' }})
+          </span>
+        </p>
+      </div>
+
       <p v-if="unknownScheduleDays > 0" class="week-summary__hint">
         Earlier check-ins are included. Misses only count on days with a saved schedule.
       </p>
@@ -294,6 +496,9 @@ const copyWhatsAppDebrief = async () => {
               <span class="week-habit-row__count mono-num">
                 {{ entry.kept }}/{{ entry.scheduled }} {{ entry.isWeeklyQuota ? 'this week' : 'kept' }}<span v-if="entry.missed"> · {{ entry.missed }} missed</span><span v-if="entry.openToday"> · {{ entry.openToday }} open{{ entry.isWeeklyQuota ? '' : ' today' }}</span>
               </span>
+              <span v-if="habitLastWeekLabel(entry.id)" class="week-habit-row__delta mono-num">
+                {{ habitLastWeekLabel(entry.id) }}
+              </span>
             </div>
             <button
               type="button"
@@ -304,6 +509,181 @@ const copyWhatsAppDebrief = async () => {
             >
               Adjust
             </button>
+          </li>
+        </ul>
+      </details>
+    </section>
+
+    <section class="week-card week-exp-card" aria-labelledby="week-exp-title">
+      <div class="week-card__head">
+        <div class="week-exp-card__heading">
+          <FlaskConical :size="17" aria-hidden="true" />
+          <h2 id="week-exp-title">Weekly experiment</h2>
+        </div>
+        <p class="week-review__muted">Test one reversible change at a time. Past check-in points stay untouched.</p>
+      </div>
+
+      <div v-if="activeExperiment" class="week-exp-active">
+        <div class="week-exp-active__head">
+          <span class="week-exp-active__badge">Active</span>
+          <strong class="week-exp-active__habit">{{ activeExperiment.habitName }}</strong>
+        </div>
+        <p class="week-exp-active__summary">{{ activeExperiment.summary }}</p>
+        <p class="week-exp-active__dates mono-num">
+          Started {{ activeExperiment.startedOn }} · Baseline: {{ activeExperiment.baseline?.kept || 0 }}/{{ activeExperiment.baseline?.scheduled || 0 }} kept
+          <template v-if="activeExperimentCurrentStats">
+            · Now: {{ activeExperimentCurrentStats.kept }}/{{ activeExperimentCurrentStats.scheduled }}
+          </template>
+          <template v-else-if="revertConflict.missingHabit">
+            · Habit removed from your list
+          </template>
+        </p>
+
+        <p v-if="showRevertConfirm" class="week-exp-warning" role="alert">
+          You edited {{ revertConflict.fields.join(', ') }} after starting this experiment. Revert will restore the prior value for those fields only.
+        </p>
+
+        <div class="week-exp-active__actions">
+          <button
+            type="button"
+            class="week-review__button week-review__button--primary"
+            :disabled="experimentSaving"
+            @click="emit('keep-experiment')"
+          >
+            Keep change
+          </button>
+          <button
+            type="button"
+            class="week-review__button"
+            :disabled="experimentSaving"
+            @click="requestRevertExperiment"
+          >
+            <RotateCcw :size="15" aria-hidden="true" />
+            <span>{{ showRevertConfirm ? 'Confirm revert' : (revertConflict.missingHabit ? 'Close experiment' : 'Revert') }}</span>
+          </button>
+          <button
+            v-if="showRevertConfirm"
+            type="button"
+            class="week-habit-row__btn"
+            :disabled="experimentSaving"
+            @click="showRevertConfirm = false"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+
+      <div v-else-if="activeHabits.length" class="week-exp-builder">
+        <div v-if="suggestedExperiment && !saveDisabled" class="week-experiment">
+          <p class="week-experiment__copy">
+            Consider making <strong>{{ suggestedExperiment.name }}</strong> easier ({{ suggestedExperiment.missed }} missed this week).
+          </p>
+          <div class="week-experiment__actions">
+            <button type="button" class="week-habit-row__btn" @click="applySuggestedDraft">
+              Use as draft
+            </button>
+            <button type="button" class="week-habit-row__btn" @click="emit('edit-habit', suggestedExperiment.id)">
+              Adjust habit
+            </button>
+          </div>
+        </div>
+
+        <div class="week-exp-controls">
+          <label class="week-exp-field" for="week-exp-habit">
+            <span>Habit</span>
+            <select id="week-exp-habit" v-model="experimentHabitId" :disabled="experimentSaving">
+              <option v-for="habit in activeHabits" :key="habit.id" :value="String(habit.id)">
+                {{ habit.name }}
+              </option>
+            </select>
+          </label>
+
+          <fieldset class="week-exp-presets" :disabled="experimentSaving">
+            <legend>One change to try</legend>
+            <button
+              v-for="opt in presetOptions"
+              :key="opt.value"
+              type="button"
+              class="week-exp-preset"
+              :class="{ 'is-selected': experimentPreset === opt.value }"
+              :aria-pressed="experimentPreset === opt.value"
+              @click="experimentPreset = opt.value"
+            >
+              {{ opt.label }}
+            </button>
+          </fieldset>
+
+          <div v-if="experimentPreset === 'shift_time'" class="week-exp-param">
+            <label for="week-exp-time">New start time</label>
+            <input id="week-exp-time" v-model="expStartTime" type="time" :disabled="experimentSaving" />
+          </div>
+          <div v-else-if="experimentPreset === 'weekly_frequency'" class="week-exp-param">
+            <label for="week-exp-freq">Times per week (1–6)</label>
+            <input id="week-exp-freq" v-model.number="expWeeklyTarget" type="number" min="1" max="6" :disabled="experimentSaving" />
+          </div>
+          <div v-else-if="experimentPreset === 'trim_or_floor'" class="week-exp-param week-exp-param--stack">
+            <div v-if="selectedHabitIsQuant" class="week-exp-submodes" role="group" aria-label="Target or floor choice">
+              <button type="button" class="week-exp-preset" :class="{ 'is-selected': expSubMode === 'trim' }" :aria-pressed="expSubMode === 'trim'" @click="expSubMode = 'trim'">Trim target</button>
+              <button type="button" class="week-exp-preset" :class="{ 'is-selected': expSubMode === 'floor' }" :aria-pressed="expSubMode === 'floor'" @click="expSubMode = 'floor'">Add floor version</button>
+            </div>
+            <label v-if="selectedHabitIsQuant && expSubMode === 'trim'" for="week-exp-target">
+              New target ({{ selectedExperimentHabit?.unit || (selectedExperimentHabit?.trackingMode === 'duration' ? 'min' : 'times') }})
+              <input id="week-exp-target" v-model.number="expTargetValue" type="number" min="1" step="any" :disabled="experimentSaving" />
+            </label>
+            <template v-else>
+              <label for="week-exp-floor-label">Smallest version</label>
+              <input id="week-exp-floor-label" v-model="expFloorLabel" type="text" maxlength="80" placeholder="2-minute version" :disabled="experimentSaving" />
+              <label for="week-exp-floor-pts">Floor points</label>
+              <input id="week-exp-floor-pts" v-model.number="expFloorPoints" type="number" min="1" :max="Math.max(1, Number(selectedExperimentHabit?.points) || 1)" :disabled="experimentSaving" />
+            </template>
+          </div>
+          <p v-else class="week-exp-note">
+            Skips the next 7 days starting tomorrow. Today stays open on your list, and Revert removes only those 7 skipped dates.
+          </p>
+        </div>
+
+        <div v-if="experimentPreview" class="week-exp-preview">
+          <p class="week-exp-preview__text">
+            <strong>Preview:</strong> {{ experimentPreview.experiment.summary }}
+          </p>
+          <button
+            type="button"
+            class="week-review__button week-review__button--primary"
+            :disabled="experimentSaving"
+            @click="submitApplyExperiment"
+          >
+            {{ experimentSaving ? 'Applying…' : 'Apply experiment' }}
+          </button>
+        </div>
+      </div>
+
+      <p v-else class="week-review__muted">Add a habit to start a weekly experiment.</p>
+
+      <p
+        v-if="experimentMessage"
+        class="week-save-status"
+        :class="experimentError ? 'week-save-status--error' : 'week-save-status--saved'"
+        :role="experimentError ? 'alert' : 'status'"
+        aria-live="polite"
+      >
+        {{ experimentMessage }}
+      </p>
+
+      <details v-if="experimentHistory.length" class="week-checklist-disclosure week-exp-history">
+        <summary class="week-checklist-disclosure__trigger">
+          <span class="week-checklist-disclosure__title">Past experiments</span>
+          <span class="week-checklist-disclosure__meta">
+            <span class="week-checklist-disclosure__count mono-num">{{ experimentHistory.length }}</span>
+            <ChevronDown :size="18" class="week-checklist-disclosure__chevron" aria-hidden="true" />
+          </span>
+        </summary>
+        <ul class="week-habit-list">
+          <li v-for="item in experimentHistory" :key="item.id" class="week-habit-row">
+            <div class="week-habit-row__meta">
+              <span class="week-habit-row__name">{{ item.habitName }} — {{ item.summary }}</span>
+              <span class="week-habit-row__count mono-num">{{ item.startedOn }} → {{ item.closedOn }}</span>
+            </div>
+            <span class="week-exp-outcome" :class="`is-${item.outcome}`">{{ outcomeLabel(item.outcome) }}</span>
           </li>
         </ul>
       </details>
@@ -329,19 +709,6 @@ const copyWhatsAppDebrief = async () => {
             :readonly="saveDisabled"
           ></textarea>
         </label>
-        <div v-if="suggestedExperiment && !saveDisabled" class="week-experiment">
-          <p class="week-experiment__copy">
-            Consider making <strong>{{ suggestedExperiment.name }}</strong> easier ({{ suggestedExperiment.missed }} missed this week).
-          </p>
-          <div class="week-experiment__actions">
-            <button type="button" class="week-habit-row__btn" @click="applySuggestedDraft">
-              Use as draft
-            </button>
-            <button type="button" class="week-habit-row__btn" @click="emit('edit-habit', suggestedExperiment.id)">
-              Adjust habit
-            </button>
-          </div>
-        </div>
       </div>
 
       <details class="week-checklist-disclosure week-notes-disclosure">
@@ -1356,7 +1723,282 @@ const copyWhatsAppDebrief = async () => {
   gap: 0.45rem;
 }
 
-.week-review :is(button, textarea, summary, input):focus-visible {
+.week-delta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+  min-width: 0;
+  margin: 0.85rem 0 0;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--wr-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-card) 82%, var(--page-bg));
+  font-size: 0.86rem;
+  color: var(--wr-ink);
+  overflow-wrap: anywhere;
+}
+
+.week-delta.is-up {
+  border-color: color-mix(in srgb, var(--tier-full) 40%, var(--wr-line));
+}
+
+.week-delta.is-down {
+  border-color: color-mix(in srgb, var(--phase-morning) 40%, var(--wr-line));
+}
+
+.week-delta__main {
+  font-weight: 650;
+}
+
+.week-delta__sub {
+  color: var(--wr-muted);
+  font-size: 0.8rem;
+}
+
+.week-keep-doing {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin-top: 0.65rem;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--tier-full) 34%, var(--wr-line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tier-full) 10%, var(--surface-card));
+  color: var(--wr-ink);
+  font-size: 0.86rem;
+}
+
+.week-keep-doing__icon {
+  display: inline-flex;
+  color: var(--tier-full-ink);
+  flex-shrink: 0;
+}
+
+.week-keep-doing__copy {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.week-habit-row__delta {
+  font-size: 0.75rem;
+  color: var(--wr-muted);
+}
+
+.week-exp-card {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.week-exp-card__heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.week-exp-builder,
+.week-exp-active {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.week-exp-controls {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.week-exp-field,
+.week-exp-param {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--wr-ink);
+}
+
+.week-exp-field select,
+.week-exp-param input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--wr-line-strong);
+  border-radius: 10px;
+  background: var(--wr-surface);
+  color: var(--wr-ink);
+  font: inherit;
+  font-weight: 500;
+}
+
+.week-exp-param--stack {
+  gap: 0.45rem;
+}
+
+.week-exp-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-width: 0;
+  min-inline-size: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.week-exp-presets legend {
+  width: 100%;
+  margin-bottom: 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--wr-ink);
+}
+
+.week-exp-submodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.week-exp-preset {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0 0.85rem;
+  border: 1px solid var(--wr-line-strong);
+  border-radius: 999px;
+  background: var(--wr-surface);
+  color: var(--wr-ink);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.week-exp-preset.is-selected {
+  background: var(--wr-accent);
+  border-color: var(--wr-accent-border);
+  color: var(--text-primary);
+}
+
+.week-exp-note {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--wr-muted);
+  overflow-wrap: anywhere;
+}
+
+.week-exp-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  min-width: 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--wr-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-card));
+}
+
+.week-exp-preview__text {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--wr-ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.week-exp-active {
+  padding: 0.85rem 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--tier-solid) 38%, var(--wr-line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tier-solid) 8%, var(--wr-surface));
+}
+
+.week-exp-active__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.week-exp-active__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--wr-accent);
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.week-exp-active__habit {
+  color: var(--wr-ink);
+  overflow-wrap: anywhere;
+}
+
+.week-exp-active__summary,
+.week-exp-active__dates {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--wr-ink);
+  overflow-wrap: anywhere;
+}
+
+.week-exp-active__dates {
+  font-size: 0.82rem;
+  color: var(--wr-muted);
+}
+
+.week-exp-warning {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--wr-warn-border);
+  border-radius: 10px;
+  background: var(--wr-warn-bg);
+  color: var(--wr-ink);
+  font-size: 0.84rem;
+}
+
+.week-exp-active__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.week-exp-outcome {
+  flex-shrink: 0;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--wr-line);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--wr-ink);
+}
+
+.week-exp-outcome.is-kept {
+  background: color-mix(in srgb, var(--tier-full) 18%, var(--surface-card));
+  color: var(--tier-full-ink);
+}
+
+.week-exp-outcome.is-reverted {
+  background: color-mix(in srgb, var(--phase-morning) 16%, var(--surface-card));
+  color: var(--phase-morning-ink);
+}
+
+.week-review :is(button, textarea, select, summary, input):focus-visible {
   outline: 2px solid var(--wr-focus);
   outline-offset: 2px;
 }

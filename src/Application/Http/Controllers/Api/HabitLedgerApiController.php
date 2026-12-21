@@ -1283,8 +1283,138 @@ final class HabitLedgerApiController
             'reviewDate' => is_string($review['reviewDate'] ?? null) ? $review['reviewDate'] : '',
             'checks' => array_values($checks),
             'reflections' => $reflections,
+            'activeExperiment' => $this->sanitizeActiveExperiment($review['activeExperiment'] ?? null),
+            'experimentHistory' => $this->sanitizeExperimentHistory($review['experimentHistory'] ?? null),
             'listSaved' => ($review['listSaved'] ?? false) === true,
         ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function sanitizeActiveExperiment(mixed $raw): ?array
+    {
+        if (!is_array($raw) || array_is_list($raw)) {
+            return null;
+        }
+        $id = mb_substr(trim((string) ($raw['id'] ?? '')), 0, 80);
+        $habitId = mb_substr(trim((string) ($raw['habitId'] ?? '')), 0, 120);
+        $preset = trim((string) ($raw['preset'] ?? ''));
+        $allowedPresets = ['shift_time', 'weekly_frequency', 'trim_or_floor', 'pause_week'];
+        if ($id === '' || $habitId === '' || !in_array($preset, $allowedPresets, true)) {
+            return null;
+        }
+        $startedOn = trim((string) ($raw['startedOn'] ?? ''));
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $startedOn) !== 1) {
+            return null;
+        }
+        $weekStartDay = ($raw['weekStartDay'] ?? 'mon') === 'sun' ? 'sun' : 'mon';
+        $baselineRaw = is_array($raw['baseline'] ?? null) ? $raw['baseline'] : [];
+        $baseline = [
+            'kept' => max(0, (int) ($baselineRaw['kept'] ?? 0)),
+            'scheduled' => max(0, (int) ($baselineRaw['scheduled'] ?? 0)),
+            'missed' => max(0, (int) ($baselineRaw['missed'] ?? 0)),
+            'scheduleKnown' => ($baselineRaw['scheduleKnown'] ?? true) === true,
+        ];
+        $allowedFields = [
+            'isTimed', 'startTime', 'endTime', 'time', 'timeSlot',
+            'schedule', 'scheduleType', 'weeklyTarget', 'days', 'daysOfWeek', 'customDays',
+            'trackingMode', 'targetValue', 'unit', 'stepValue', 'floorValue', 'floorLabel', 'floorPoints',
+            'skippedDates',
+        ];
+        $cleanSnapshot = static function (mixed $map) use ($allowedFields): array {
+            if (!is_array($map) || array_is_list($map)) {
+                return [];
+            }
+            $out = [];
+            foreach ($map as $field => $entry) {
+                $key = (string) $field;
+                if (!in_array($key, $allowedFields, true) || !is_array($entry)) {
+                    continue;
+                }
+                $present = ($entry['present'] ?? false) === true;
+                $out[$key] = $present
+                    ? ['present' => true, 'value' => $entry['value'] ?? null]
+                    : ['present' => false];
+            }
+
+            return $out;
+        };
+        $addedDates = [];
+        if (is_array($raw['addedSkippedDates'] ?? null)) {
+            foreach ($raw['addedSkippedDates'] as $d) {
+                $dateStr = trim((string) $d);
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateStr) === 1 && !in_array($dateStr, $addedDates, true)) {
+                    $addedDates[] = $dateStr;
+                }
+                if (count($addedDates) >= 14) {
+                    break;
+                }
+            }
+        }
+
+        return [
+            'id' => $id,
+            'habitId' => $habitId,
+            'habitName' => mb_substr(trim((string) ($raw['habitName'] ?? $habitId)), 0, 160),
+            'preset' => $preset,
+            'summary' => mb_substr(trim((string) ($raw['summary'] ?? '')), 0, 240),
+            'startedOn' => $startedOn,
+            'weekStartDay' => $weekStartDay,
+            'baseline' => $baseline,
+            'before' => $cleanSnapshot($raw['before'] ?? null),
+            'after' => $cleanSnapshot($raw['after'] ?? null),
+            'addedSkippedDates' => $addedDates,
+        ];
+    }
+
+    /**
+     * @return array<int, array<string, string>>
+     */
+    private function sanitizeExperimentHistory(mixed $raw): array
+    {
+        if (!is_array($raw) || !array_is_list($raw)) {
+            return [];
+        }
+        $allowedPresets = ['shift_time', 'weekly_frequency', 'trim_or_floor', 'pause_week'];
+        $allowedOutcomes = ['kept', 'reverted', 'deleted'];
+        $history = [];
+        foreach ($raw as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $id = mb_substr(trim((string) ($entry['id'] ?? '')), 0, 80);
+            $habitId = mb_substr(trim((string) ($entry['habitId'] ?? '')), 0, 120);
+            $preset = trim((string) ($entry['preset'] ?? ''));
+            $outcome = trim((string) ($entry['outcome'] ?? ''));
+            $startedOn = trim((string) ($entry['startedOn'] ?? ''));
+            $closedOn = trim((string) ($entry['closedOn'] ?? ''));
+            if (
+                $id === ''
+                || $habitId === ''
+                || !in_array($preset, $allowedPresets, true)
+                || !in_array($outcome, $allowedOutcomes, true)
+                || preg_match('/^\d{4}-\d{2}-\d{2}$/', $startedOn) !== 1
+                || preg_match('/^\d{4}-\d{2}-\d{2}$/', $closedOn) !== 1
+            ) {
+                continue;
+            }
+            $history[] = [
+                'id' => $id,
+                'habitId' => $habitId,
+                'habitName' => mb_substr(trim((string) ($entry['habitName'] ?? $habitId)), 0, 160),
+                'preset' => $preset,
+                'summary' => mb_substr(trim((string) ($entry['summary'] ?? '')), 0, 240),
+                'startedOn' => $startedOn,
+                'closedOn' => $closedOn,
+                'outcome' => $outcome,
+            ];
+            if (count($history) >= 10) {
+                break;
+            }
+        }
+
+        return $history;
     }
 
     /**
@@ -1298,6 +1428,8 @@ final class HabitLedgerApiController
         $date = trim((string) ($review['reviewDate'] ?? ''));
         $checks = $review['checks'] ?? [];
         $hasCheck = is_array($checks) && $checks !== [];
+        $hasExperiment = ($review['activeExperiment'] ?? null) !== null
+            || (is_array($review['experimentHistory'] ?? null) && $review['experimentHistory'] !== []);
         $hasReflection = false;
         $reflections = $review['reflections'] ?? [];
         if (is_array($reflections)) {
@@ -1309,7 +1441,7 @@ final class HabitLedgerApiController
             }
         }
 
-        return $date === '' && !$hasCheck && !$hasReflection;
+        return $date === '' && !$hasCheck && !$hasReflection && !$hasExperiment;
     }
 
     private function nextSettingsVersion(?string $previous): string

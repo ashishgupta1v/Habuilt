@@ -2107,6 +2107,104 @@ def check_appearance_and_accessibility(browser, url):
         print(f"PASS {width}px Appearance Dark, High Contrast AAA, 125% text, weekStart Sunday parity, and Reset to default", flush=True)
 
 
+def check_weekly_experiment(browser, url):
+    for width in (390, 800, 1440):
+        habits = [
+            {"id": "walk", "name": "Walk outside", "category": "fitness", "points": 2, "isTimed": True, "startTime": "07:00", "endTime": "07:30", "time": "07:00", "timeSlot": "morning", "scheduleType": "daily"},
+            {"id": "read", "name": "Read 20 pages", "category": "rest", "points": 2, "isTimed": True, "startTime": "21:00", "endTime": "21:30", "time": "21:00", "timeSlot": "evening", "scheduleType": "daily"},
+        ]
+        rows = [
+            {"habit_id": "walk", "month_key": MONTH, "day": 7, "points": 2, "completion_tier": "full"},
+            {"habit_id": "walk", "month_key": MONTH, "day": 8, "points": 2, "completion_tier": "full"},
+            {"habit_id": "walk", "month_key": MONTH, "day": 9, "points": 2, "completion_tier": "full"},
+        ]
+        context, page, modes = account_context(browser, width, 900, habits, rows)
+        page.clock.set_fixed_time(FIXED_TIME + timedelta(days=2))  # Wed 2026-12-09
+        history = [{"from": "2026-11-30", "habits": habits}]
+        modes["settings"]["habit_schedule_history"] = history
+        page.route("**/api/sunday-review?date=2026-12-09", lambda route: route.fulfill(json={
+            "title": "Week of 7-9 Dec",
+            "week_start": "2026-12-07",
+            "week_start_day": "mon",
+            "week_end": "2026-12-09",
+            "completed_slots": 3,
+            "scheduled_completed_slots": 3,
+            "unknown_schedule_days": 0,
+            "open_slots": 1,
+            "missed_slots": 2,
+            "streak": 3,
+            "days": [
+                {"date": "2026-12-07", "label": "Mon", "day": 7, "scheduled": 2, "completed": 1, "scheduledCompleted": 1, "scheduleKnown": True, "isToday": False, "isFuture": False},
+                {"date": "2026-12-08", "label": "Tue", "day": 8, "scheduled": 2, "completed": 1, "scheduledCompleted": 1, "scheduleKnown": True, "isToday": False, "isFuture": False},
+                {"date": "2026-12-09", "label": "Wed", "day": 9, "scheduled": 2, "completed": 1, "scheduledCompleted": 1, "scheduleKnown": True, "isToday": True, "isFuture": False},
+                {"date": "2026-12-10", "label": "Thu", "day": 10, "scheduled": 2, "completed": 0, "scheduledCompleted": 0, "scheduleKnown": True, "isToday": False, "isFuture": True},
+                {"date": "2026-12-11", "label": "Fri", "day": 11, "scheduled": 2, "completed": 0, "scheduledCompleted": 0, "scheduleKnown": True, "isToday": False, "isFuture": True},
+                {"date": "2026-12-12", "label": "Sat", "day": 12, "scheduled": 2, "completed": 0, "scheduledCompleted": 0, "scheduleKnown": True, "isToday": False, "isFuture": True},
+                {"date": "2026-12-13", "label": "Sun", "day": 13, "scheduled": 2, "completed": 0, "scheduledCompleted": 0, "scheduleKnown": True, "isToday": False, "isFuture": True},
+            ],
+            "weekly_goals": [],
+            "last_week": {
+                "week_start": "2026-11-30",
+                "week_end": "2026-12-02",
+                "elapsed_days": 3,
+                "completed_slots": 2,
+                "scheduled_completed_slots": 2,
+                "open_slots": 0,
+                "missed_slots": 4,
+                "unknown_schedule_days": 0,
+                "full_week_completed_slots": 5,
+                "full_week_scheduled_completed_slots": 5,
+            },
+            "habit_comparisons": {
+                "walk": {"kept": 2, "scheduled": 3, "missed": 1, "scheduleKnown": True},
+                "read": {"kept": 0, "scheduled": 3, "missed": 3, "scheduleKnown": True},
+            },
+            "share_text": "Week of 7-9 Dec\nCompleted: 3\nOpen today: 1\nMissed: 2\nStreak: 3 days",
+        }))
+
+        page.goto(url, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Review", exact=True).click()
+        review = page.locator("#weekly-review")
+
+        # Delta row & Keep doing highlight
+        expect(review.locator(".week-delta")).to_contain_text("+1 kept vs. last week (3 vs. 2, first 3 days)")
+        expect(review.locator(".week-delta")).to_contain_text("Last week full: 5 kept")
+        expect(review.locator(".week-keep-doing")).to_contain_text("Walk outside")
+
+        # Draft an unsaved reflection note, then apply Pause 1 week and verify note survives.
+        note = review.get_by_label("What will you try next week?")
+        note.fill("Keep evening lighter")
+
+        exp_card = review.locator(".week-exp-card")
+        exp_card.get_by_role("button", name="Pause 1 week", exact=True).click()
+        expect(exp_card.locator(".week-exp-preview")).to_contain_text("Pause 7 days (2026-12-10 to 2026-12-16)")
+        exp_card.get_by_role("button", name="Apply experiment", exact=True).click()
+
+        expect(exp_card.locator(".week-exp-active")).to_be_visible()
+        expect(exp_card.locator(".week-exp-active")).to_contain_text("Active")
+        expect(note).to_have_value("Keep evening lighter")
+
+        # Verify today (2026-12-09) was not added to skippedDates, and tomorrow..+7 were.
+        read_habit = next(h for h in modes["settings"]["custom_habits"] if h["id"] == "read")
+        assert "2026-12-09" not in read_habit.get("skippedDates", [])
+        assert "2026-12-10" in read_habit.get("skippedDates", [])
+        assert "2026-12-16" in read_habit.get("skippedDates", [])
+
+        # Revert restores cleanly and records history.
+        exp_card.get_by_role("button", name="Revert", exact=True).click()
+        expect(exp_card.locator(".week-exp-active")).to_have_count(0)
+        expect(exp_card.locator("details.week-exp-history")).to_be_visible()
+        exp_card.locator("details.week-exp-history summary").click()
+        expect(exp_card.locator("details.week-exp-history")).to_contain_text("Reverted")
+        expect(note).to_have_value("Keep evening lighter")
+        read_after = next(h for h in modes["settings"]["custom_habits"] if h["id"] == "read")
+        assert not read_after.get("skippedDates")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Phase 5C-1 delta row, Keep doing, Pause 1 week, Revert, history, and unsaved notes preservation", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -2249,6 +2347,7 @@ def check():
             check_flexible_goals_and_date_bounds(browser, url)
             check_quantitative_and_floor_habits(browser, url)
             check_appearance_and_accessibility(browser, url)
+            check_weekly_experiment(browser, url)
             browser.close()
     finally:
         server.shutdown()
