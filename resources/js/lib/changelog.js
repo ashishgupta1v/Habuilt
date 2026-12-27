@@ -1,0 +1,150 @@
+/**
+ * Curated plain-language release notes and Help Center FAQ items (Phase 5D-3).
+ * Bundled locally so /help and /changelog work offline and on Capacitor without API calls.
+ */
+
+export const CHANGELOG_ENTRIES = Object.freeze([
+  {
+    id: '2026-12-27-partner',
+    date: 'December 27, 2026',
+    title: 'Partner invite expiry, gentle pings, and privacy preview',
+    summary: 'Clearer controls and boundaries for optional partner sharing.',
+    items: [
+      'Pending partner invite codes expire after 7 days, with one-tap Regenerate and Cancel invite controls.',
+      'Disconnecting now uses an inline confirmation inside the Partner dialog.',
+      'Send a calm preset reaction when your partner marks Kept, or one gentle check-in when they have not yet.',
+      'Optional partner notifications stay off by default and always respect quiet hours.',
+      'A live “What your partner sees” card confirms habit names, private notes, points, and history stay hidden.',
+    ],
+  },
+  {
+    id: '2026-12-27-rewards',
+    date: 'December 27, 2026',
+    title: 'Calm reward defaults, favorites, and confirmation',
+    summary: 'Rewards are simpler to start, pin, and redeem without accidental taps.',
+    items: [
+      'Replaced legacy sample rewards with five attainable defaults and four one-tap starter ideas when your list is empty.',
+      'Star favorite rewards to pin them first and focus your hero progress target.',
+      'Redeeming now asks for an inline confirmation showing the exact points remaining afterward.',
+      'A quiet dot on the Rewards tab clears once you check in, and redemption history shows earned, spent, and available totals.',
+    ],
+  },
+  {
+    id: '2026-12-27-routine-sharing',
+    date: 'December 27, 2026',
+    title: 'Printable routine cards, QR sharing, and starter packs',
+    summary: 'Share or print habit definitions without sharing check-ins or private notes.',
+    items: [
+      'Print an ink-friendly daily checklist or 7-day grid matching your Monday or Sunday week start.',
+      'Generate a private share link and QR code containing definitions only, with a preview before importing.',
+      'Browse quick 3-habit packs and full-day starter routines from Habits or Settings.',
+    ],
+  },
+  {
+    id: '2026-12-26-habit-stacking',
+    date: 'December 26, 2026',
+    title: 'Habit stacking and follow-up nudges',
+    summary: 'Pair a small habit right after another habit you already do.',
+    items: [
+      'Link any habit to follow another habit on your schedule.',
+      'Stacked habits indent gently in Today and show a calm next-step suggestion after you check in.',
+      'Removing or archiving an anchor habit clears links cleanly so nothing breaks.',
+    ],
+  },
+  {
+    id: '2026-12-24-weekly-experiment',
+    date: 'December 24, 2026',
+    title: 'Weekly experiment and week-over-week review',
+    summary: 'Spot what changed this week and try one reversible adjustment.',
+    items: [
+      'Compare this week against last week using the same elapsed days.',
+      'Try one small change from Review — keep it or revert it back with a single tap.',
+      'Pause a single habit for a week without disturbing past check-in points.',
+    ],
+  },
+  {
+    id: '2026-12-22-appearance',
+    date: 'December 22, 2026',
+    title: 'Dark mode, high contrast, text size, and week start',
+    summary: 'Tune Habuilt to feel comfortable on every screen.',
+    items: [
+      'Choose Light, Dark, or follow your device setting, plus a High Contrast option and larger text sizing.',
+      'Pick Monday or Sunday as the start of your week across Habits, Calendar, and Review.',
+    ],
+  },
+  {
+    id: '2026-12-20-goals',
+    date: 'December 20, 2026',
+    title: 'Flexible weekly goals, counts, and minimum floors',
+    summary: 'Track habits that are not strictly yes-or-no every day.',
+    items: [
+      'Set weekly targets like 3 times a week, plus optional start and end dates.',
+      'Track counts or minutes with step progress and a smaller “minimum kept” option on busy days.',
+    ],
+  },
+  {
+    id: '2026-12-18-passkeys',
+    date: 'December 18, 2026',
+    title: 'Passkeys, active sessions, and reminder controls',
+    summary: 'Stronger sign-in security and clearer notification preferences.',
+    items: [
+      'Add a passkey for one-tap sign-in and optional extra protection before sensitive account actions.',
+      'Review signed-in devices in Settings and sign out any session you no longer use.',
+      'Use quiet hours, lead-time offsets, and snooze actions to keep reminders calm.',
+    ],
+  },
+]);
+
+export const HELP_FAQ_ITEMS = Object.freeze([
+  {
+    id: 'faq-offline',
+    topic: 'Offline & syncing',
+    question: 'What happens if I check in without internet?',
+    answer: 'Your check-in saves on your device right away and shows as pending until you reconnect. When your connection returns, Habuilt syncs it automatically so you do not lose the day.',
+  },
+  {
+    id: 'faq-reminders',
+    topic: 'Reminders',
+    question: 'Why did a habit reminder not arrive?',
+    answer: 'Check Settings > Reminders to confirm notifications are allowed on this device, quiet hours are not active, and your current time zone matches your phone or laptop. On iPhone, reminders require adding Habuilt to your Home Screen first.',
+  },
+  {
+    id: 'faq-backups',
+    topic: 'Backups & exports',
+    question: 'Can I download or restore my data?',
+    answer: 'Yes. Open Account > Export account (JSON) or Settings > Backups for a full backup of your habits, check-ins, and notes, and import safely with a preview first. You can also export saved observations as CSV from Insights.',
+  },
+  {
+    id: 'faq-passkeys',
+    topic: 'Sign-in & devices',
+    question: 'How do passkeys and active sessions work?',
+    answer: 'In Settings > Account you can add a passkey stored securely on your device, require it before deleting your account, and sign out other browsers or phones from your active session list.',
+  },
+  {
+    id: 'faq-sharing',
+    topic: 'Routine sharing',
+    question: 'What gets included when I share or print a routine?',
+    answer: 'Only your habit definitions (names, times, schedules, cues, and links). Your past check-ins, earned points, private notes, and pauses always stay private on your account.',
+  },
+  {
+    id: 'faq-partner',
+    topic: 'Partner pairing',
+    question: 'Can my partner see my habit names or scores?',
+    answer: 'No. Pairing shares only two states for each person’s current local day: Kept or Not yet. Habit titles, notes, points, rewards, and past days are never shared. Either person can unpair at any time.',
+  },
+  {
+    id: 'faq-rewards',
+    topic: 'Rewards',
+    question: 'How do points and rewards stay accurate?',
+    answer: 'Your earned points, spent points, and remaining balance are tracked securely by your account. Redeeming asks for a confirmation first, and past redemptions remain in your history so totals always add up.',
+  },
+]);
+
+export function filterHelpFaq(items, query = '') {
+  const list = Array.isArray(items) ? items : [];
+  const trimmed = String(query || '').trim().toLowerCase();
+  if (!trimmed) return list;
+  return list.filter((item) => (
+    `${item.topic || ''} ${item.question || ''} ${item.answer || ''}`.toLowerCase().includes(trimmed)
+  ));
+}

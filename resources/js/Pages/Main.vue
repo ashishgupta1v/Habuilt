@@ -25,6 +25,8 @@ const FirstRunOnboarding = defineAsyncComponent(() => import('@/Components/Onboa
 const Privacy = defineAsyncComponent(() => import('./Privacy.vue'));
 const Terms = defineAsyncComponent(() => import('./Terms.vue'));
 const Disclaimer = defineAsyncComponent(() => import('./Disclaimer.vue'));
+const Help = defineAsyncComponent(() => import('./Help.vue'));
+const Changelog = defineAsyncComponent(() => import('./Changelog.vue'));
 
 const props = defineProps({
   appName: { type: String, default: 'Habuilt' },
@@ -544,6 +546,12 @@ onUnmounted(() => {
   </template>
   <template v-else-if="currentPath === '/disclaimer'">
     <Disclaimer />
+  </template>
+  <template v-else-if="currentPath === '/help'">
+    <Help />
+  </template>
+  <template v-else-if="currentPath === '/changelog'">
+    <Changelog />
   </template>
 
   <div v-else-if="authLoading" class="app-loading">

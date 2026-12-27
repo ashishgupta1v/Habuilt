@@ -1419,15 +1419,18 @@ watch(
           </div>
           <p class="pset-subtitle">{{ sectionMeta[activeSection]?.subtitle }}</p>
         </div>
-        <button
-          ref="initialFocus"
-          type="button"
-          class="pset-close"
-          aria-label="Close settings"
-          @click="emit('close')"
-        >
-          <X :size="18" aria-hidden="true" />
-        </button>
+        <div class="pset-header-actions">
+          <a href="/help#faq" class="pset-help-link">Help</a>
+          <button
+            ref="initialFocus"
+            type="button"
+            class="pset-close"
+            aria-label="Close settings"
+            @click="emit('close')"
+          >
+            <X :size="18" aria-hidden="true" />
+          </button>
+        </div>
       </header>
 
       <div class="pset-layout">
@@ -3203,6 +3206,32 @@ watch(
   font-size: 0.9rem;
   color: var(--ps-muted);
   line-height: 1.45;
+}
+
+.pset-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pset-help-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--ps-line);
+  border-radius: 999px;
+  background: var(--ps-surface);
+  color: var(--ps-ink);
+  font-size: 0.85rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.pset-help-link:hover {
+  background: var(--ps-hover);
+  border-color: var(--ps-line-strong);
 }
 
 .pset-close {

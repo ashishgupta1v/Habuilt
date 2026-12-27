@@ -38,4 +38,24 @@ final class LegalRoutesTest extends TestCase
             ->component('Disclaimer')
         );
     }
+
+    public function test_help_center_page_loads_successfully(): void
+    {
+        $response = $this->get('/help');
+
+        $response->assertStatus(200);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Help')
+        );
+    }
+
+    public function test_changelog_page_loads_successfully(): void
+    {
+        $response = $this->get('/changelog');
+
+        $response->assertStatus(200);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Changelog')
+        );
+    }
 }

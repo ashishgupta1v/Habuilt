@@ -44,6 +44,8 @@ Route::get('/auth/reset-password', static function (Request $request) {
 Route::get('/privacy', static fn () => Inertia::render('Privacy'))->name('privacy');
 Route::get('/terms', static fn () => Inertia::render('Terms'))->name('terms');
 Route::get('/disclaimer', static fn () => Inertia::render('Disclaimer'))->name('disclaimer');
+Route::get('/help', static fn () => Inertia::render('Help'))->name('help');
+Route::get('/changelog', static fn () => Inertia::render('Changelog'))->name('changelog');
 
 // Habit mutations. Same fail-closed JWT as the API. The owner is the token subject.
 Route::middleware([VerifyApiAuthorization::class])->group(function (): void {

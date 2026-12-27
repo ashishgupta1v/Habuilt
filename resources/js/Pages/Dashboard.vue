@@ -5110,6 +5110,8 @@ onBeforeUnmount(() => {
             <div class="calm-account__group">
               <button type="button" @click="closeAccountMenu(false); isProtocolSettingsOpen = true"><Settings :size="18" aria-hidden="true" /> Settings <ChevronRight :size="16" aria-hidden="true" /></button>
               <button type="button" @click="closeAccountMenu(false); isUniversalPartnerPairModalOpen = true"><Users :size="18" aria-hidden="true" /> Partner <ChevronRight :size="16" aria-hidden="true" /></button>
+              <a href="/help" @click="closeAccountMenu(false)"><BookOpen :size="18" aria-hidden="true" /> Help <ChevronRight :size="16" aria-hidden="true" /></a>
+              <a href="/changelog" @click="closeAccountMenu(false)"><Sparkles :size="18" aria-hidden="true" /> What’s new <ChevronRight :size="16" aria-hidden="true" /></a>
               <button type="button" @click="startAccountExport"><Download :size="18" aria-hidden="true" /> Export account (JSON)</button>
               <button type="button" @click="closeAccountMenu(false); emit('sign-out')">Sign out</button>
             </div>
@@ -6132,6 +6134,7 @@ onBeforeUnmount(() => {
   overflow: clip;
 }
 .calm-account__group button,
+.calm-account__group a,
 .calm-account__close {
   width: 100%;
   min-height: 48px;
@@ -6139,18 +6142,21 @@ onBeforeUnmount(() => {
   padding: 12px 16px;
   border: 0;
   background: var(--surface-card);
+  color: inherit;
+  text-decoration: none;
   text-align: left;
   overflow-wrap: anywhere;
 }
-.calm-account__group button {
+.calm-account__group button,
+.calm-account__group a {
   display: flex;
   align-items: center;
   gap: 12px;
   font-weight: 600;
 }
-.calm-account__group button + button { border-top: 1px solid #e0e4d7; }
-.calm-account__group button:hover, .calm-account__close:hover { background: #f4f6ee; }
-.calm-account__group button:focus-visible { outline-offset: -3px; }
+.calm-account__group :is(button, a) + :is(button, a) { border-top: 1px solid #e0e4d7; }
+.calm-account__group :is(button, a):hover, .calm-account__close:hover { background: #f4f6ee; }
+.calm-account__group :is(button, a):focus-visible { outline-offset: -3px; }
 .calm-account__group svg + svg { margin-left: auto; }
 @media (min-width: 768px) {
   .dashboard-flow {

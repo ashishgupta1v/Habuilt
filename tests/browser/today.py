@@ -2604,6 +2604,45 @@ def check_partner_refinements(browser, url):
         print(f"PASS {width}px Phase 5D-2 partner expiry, regenerate, cancel, inline unpair, redacted preview, and signals", flush=True)
 
 
+def check_website_utilities(browser, url):
+    for width in (390, 800, 1440):
+        # Homepage footer exposes Help and What's new without altering first fold
+        context = browser.new_context(viewport={"width": width, "height": 900}, service_workers="block", reduced_motion="reduce")
+        context.route("**/*", route_public)
+        context.route("**/help", lambda route: route.fulfill(path="dist/index.html", content_type="text/html"))
+        context.route("**/changelog", lambda route: route.fulfill(path="dist/index.html", content_type="text/html"))
+        page = context.new_page()
+        page.set_default_timeout(18000)
+        page.goto(url, wait_until="domcontentloaded")
+        footer = page.locator("footer")
+        expect(footer.get_by_role("link", name="Help", exact=True)).to_be_visible()
+        expect(footer.get_by_role("link", name="What’s new", exact=True)).to_be_visible()
+
+        # Navigate directly to /help (SPA fallback route matches Main.vue)
+        page.goto(f"{url}help", wait_until="domcontentloaded")
+        expect(page.get_by_role("heading", name="Simple answers for daily check-ins", exact=True)).to_be_visible()
+        preview = page.locator("[data-help-partner-preview]")
+        expect(preview).to_contain_text("Kept")
+        page.get_by_role("button", name="Not yet", exact=True).click()
+        expect(preview).to_contain_text("Not yet")
+        expect(page.get_by_role("link", name="Download Android app", exact=True)).to_have_attribute("href", "/downloads/habuilt.apk")
+        search = page.locator("#help-faq-search")
+        search.fill("offline")
+        expect(page.get_by_text("1 answer shown", exact=True)).to_be_visible()
+        search.fill("no-match-xyz")
+        expect(page.get_by_text("0 answers shown", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Clear search", exact=True).click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Navigate to /changelog
+        page.goto(f"{url}changelog", wait_until="domcontentloaded")
+        expect(page.get_by_role("heading", name="Habuilt updates", exact=True)).to_be_visible()
+        expect(page.locator("main")).to_contain_text("Partner invite expiry, gentle pings, and privacy preview")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Phase 5D-3 /help guide, partner explainer, install cards, FAQ search, and /changelog", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -2751,6 +2790,7 @@ def check():
             check_routine_sharing(browser, url)
             check_reward_refinements(browser, url)
             check_partner_refinements(browser, url)
+            check_website_utilities(browser, url)
             browser.close()
     finally:
         server.shutdown()

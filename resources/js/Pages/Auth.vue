@@ -1018,6 +1018,8 @@ const openSignup = () => setAuthMode('signup');
     </div>
 
     <footer>
+      <a href="/help">Help</a>
+      <a href="/changelog">What’s new</a>
       <a href="/privacy">Privacy</a>
       <a href="/terms">Terms</a>
       <a href="/disclaimer">Disclaimer</a>
