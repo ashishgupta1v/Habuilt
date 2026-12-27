@@ -2268,6 +2268,64 @@ def check_habit_stacking(browser, url):
         print(f"PASS {width}px Phase 5C-2a habit stacking, indent, handoff banner, undo, and delete cleanup", flush=True)
 
 
+def check_routine_sharing(browser, url):
+    import base64
+    import json
+
+    for width in (390, 800, 1440):
+        habits = [
+            {"id": "walk", "name": "Morning walk", "category": "fitness", "points": 2, "isTimed": True, "startTime": "07:00", "endTime": "07:30", "time": "07:00", "timeSlot": "morning", "scheduleType": "daily", "hint": "Shoes by the door"},
+        ]
+        context, page, modes = account_context(browser, width, 900, habits, [])
+        page.goto(url, wait_until="domcontentloaded")
+
+        # Open from Habits -> Share & print
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Habits", exact=True).click()
+        page.locator("#habits-btn-share").click()
+        modal = page.get_by_role("dialog", name="Routine card, share & starters", exact=True)
+        expect(modal).to_be_visible()
+
+        # Print card: toggle 7-day grid and verify weekday header
+        modal.get_by_role("button", name="7-day grid", exact=True).click()
+        expect(modal.locator(".rs-sheet-table")).to_contain_text("Mon")
+        expect(modal.locator(".rs-sheet-table")).to_contain_text("Morning walk")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Share & QR: QR image renders cleanly
+        modal.get_by_role("tab", name="Share & QR", exact=True).click()
+        expect(modal.locator("img.rs-qr-img")).to_be_visible()
+
+        # Starters -> Preview & edit -> defaults to Add new only
+        modal.get_by_role("tab", name="Starters", exact=True).click()
+        expect(modal).to_contain_text("Morning reset")
+        modal.locator(".rs-starter-card", has_text="Morning reset").get_by_role("button", name="Preview & edit", exact=True).click()
+        expect(modal.get_by_role("button", name="Add new only", exact=True)).to_have_attribute("aria-pressed", "true")
+        modal.get_by_role("button", name="Close routine share dialog", exact=True).click()
+        expect(modal).to_have_count(0)
+
+        # Open a stateless /#routine=j.<base64url> link -> opens Import preview, imports additively, clears hash
+        payload = {
+            "v": 1,
+            "title": "Shared test pack",
+            "habits": [
+                {"id": "s1", "name": "Evening journal", "points": 1, "category": "rest", "isTimed": True, "startTime": "21:00", "endTime": "21:15", "timeSlot": "evening", "scheduleType": "daily"},
+            ],
+        }
+        encoded = "j." + base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).decode("ascii").rstrip("=")
+        page.goto(f"{url}#routine={encoded}", wait_until="domcontentloaded")
+        modal = page.get_by_role("dialog", name="Routine card, share & starters", exact=True)
+        expect(modal).to_be_visible()
+        expect(modal).to_contain_text("Shared test pack")
+        assert "#routine=" not in page.url
+        modal.get_by_role("button", name="Add 1 habit", exact=True).click()
+        expect(modal).to_have_count(0)
+        assert any(h["name"] == "Evening journal" for h in modes["settings"]["custom_habits"])
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Phase 5C-2b print card, QR share, starters, and /#routine= import preview", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -2412,6 +2470,7 @@ def check():
             check_appearance_and_accessibility(browser, url)
             check_weekly_experiment(browser, url)
             check_habit_stacking(browser, url)
+            check_routine_sharing(browser, url)
             browser.close()
     finally:
         server.shutdown()

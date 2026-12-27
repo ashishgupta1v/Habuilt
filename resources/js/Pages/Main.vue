@@ -267,6 +267,14 @@ const handlePopState = (event) => {
     return;
   }
 
+  // Same-document #routine=... share link navigation opens Import preview instead of Sign out?
+  if (typeof window !== 'undefined' && /(?:^#|&)routine=/.test(window.location.hash)) {
+    try {
+      window.history.replaceState({ ...(event.state || {}), [APP_HISTORY_KEY]: true }, '', window.location.href);
+    } catch {}
+    return;
+  }
+
   // Popped off app state to landing/external history. Re-push app state to keep primed.
   try {
     window.history.pushState({ [APP_HISTORY_KEY]: true }, '', window.location.href);

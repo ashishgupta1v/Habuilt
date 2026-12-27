@@ -11,7 +11,7 @@ defineProps({
   showStarterOptions: Boolean,
 });
 
-const emit = defineEmits(['move-draft-habit', 'toggle-archive', 'add-starters', 'replace-with-starters', 'open-calendar-sync', 'cancel', 'save']);
+const emit = defineEmits(['move-draft-habit', 'toggle-archive', 'add-starters', 'replace-with-starters', 'open-calendar-sync', 'open-routine-share', 'cancel', 'save']);
 const heading = ref(null);
 const confirmReplace = ref(false);
 onMounted(() => heading.value?.focus());
@@ -79,6 +79,7 @@ onMounted(() => heading.value?.focus());
 
     <footer class="manage-list__actions manage-list__footer">
       <button type="button" class="btn btn--secondary" :disabled="saving" @click="emit('open-calendar-sync')">Calendar (.ics)</button>
+      <button type="button" class="btn btn--secondary" :disabled="saving" @click="emit('open-routine-share')">Share &amp; print</button>
       <button type="button" class="btn btn--secondary" :disabled="saving" @click="emit('cancel')">Cancel</button>
       <button type="button" class="btn btn--primary-action" :disabled="saving || confirmReplace || (!changed && !recovering)" @click="emit('save')">
         {{ saving ? 'Saving…' : 'Save list' }}

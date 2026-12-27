@@ -53,6 +53,7 @@ import {
   normalizeFollowUpDelay,
   resolveStackAnchorMeta,
 } from '@/lib/habitStacking';
+import { decodeRoutinePayload, extractRoutineFragment } from '@/lib/routineSharing';
 import { buildTodayChecklist, todayMutationIds } from '@/lib/todaySummary';
 import { CHECKLIST_REPLACE_COPY, starterListReplacesChecklist } from '@/lib/protocolChecklist';
 import { accountMenuAction, guestBlobIsWaiting } from '@/lib/followUpGates';
@@ -97,6 +98,7 @@ import { useHabitScheduler } from '@/Composables/useHabitScheduler';
 const DeepWorkStation = defineAsyncComponent(() => import('@/Components/Focus/DeepWorkStation.vue'));
 const PerformanceAnalytics = defineAsyncComponent(() => import('@/Components/Analytics/PerformanceAnalytics.vue'));
 const ProtocolSettingsModal = defineAsyncComponent(() => import('@/Components/Modals/ProtocolSettingsModal.vue'));
+const RoutineShareModal = defineAsyncComponent(() => import('@/Components/Modals/RoutineShareModal.vue'));
 const ZoetiCoachAdherenceHud = defineAsyncComponent(() => import('@/Components/Intelligence/ZoetiCoachAdherenceHud.vue'));
 
 // Composables & Data
@@ -2974,8 +2976,29 @@ watch([localHabits, storedCheckInRows, storedPointsReady, () => props.today, tod
   }
 }, { deep: true });
 
+async function handleRoutineHashFromUrl() {
+  if (typeof window === 'undefined' || !window.location.hash) return;
+  const encoded = extractRoutineFragment(window.location.hash);
+  if (!encoded) return;
+  const decoded = await decodeRoutinePayload(encoded);
+  try {
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+  } catch { /* ignore history error */ }
+  if (decoded?.habits?.length) {
+    pendingRoutineImport.value = decoded;
+    routineShareInitialTab.value = 'import';
+    isRoutineShareModalOpen.value = true;
+  } else {
+    showToast('That shared routine link could not be opened.');
+  }
+}
+
 onMounted(async () => {
   await reconcileNativeWidget();
+  await handleRoutineHashFromUrl();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('hashchange', handleRoutineHashFromUrl);
+  }
   if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
     try {
       App.addListener('appStateChange', async ({ isActive }) => {
@@ -4244,6 +4267,40 @@ function handleEditHabitById(habitId) {
   if (target) openEditHabitModal(target);
 }
 
+const isRoutineShareModalOpen = ref(false);
+const routineShareInitialTab = ref('print');
+const pendingRoutineImport = ref(null);
+
+function openRoutineShareModal(tab = 'print') {
+  routineShareInitialTab.value = tab;
+  isRoutineShareModalOpen.value = true;
+}
+
+async function handleApplyRoutineImport({ habits, addedCount, skippedCount, mode }) {
+  if (habitEditSaving.value || !Array.isArray(habits)) return;
+  if (habitEditRecord.value) {
+    showToast('Finish your pending habit edit before importing a routine.');
+    return;
+  }
+  const saved = editDefinitions(habitsReadyToSave());
+  const next = editDefinitions(habits);
+  const submitted = await submitHabitEdit({ base: saved, next, recovering: false });
+  if (!submitted) {
+    showToast('Couldn’t import this routine right now. Try again.');
+    return;
+  }
+  isRoutineShareModalOpen.value = false;
+  pendingRoutineImport.value = null;
+  if (habitEditRecord.value) {
+    showHabitEditNotice();
+    return;
+  }
+  const noun = addedCount === 1 ? 'habit' : 'habits';
+  if (mode === 'replace') showToast(`Replaced list with ${addedCount} ${noun}.`);
+  else if (skippedCount > 0) showToast(`Added ${addedCount} ${noun} (${skippedCount} already on list).`);
+  else showToast(`Added ${addedCount} ${noun} to your list.`);
+}
+
 function handleDeleteHabitFromForm(habitId) {
   const filtered = (recoveredHabitList.value || editBase.value).filter(habit => String(habit.id) !== String(habitId));
   const next = clearStackReferences(filtered, habitId);
@@ -4655,6 +4712,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearSavedListRetryTimer();
   calmTabsResize?.disconnect();
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('hashchange', handleRoutineHashFromUrl);
+  }
   document.body.style.removeProperty('--calm-tab-offset');
   document.body.classList.remove('has-calm-tabs');
   if (nativeBackButtonHandle) {
@@ -4967,6 +5027,9 @@ onBeforeUnmount(() => {
             <button v-if="localHabits.length" id="habits-btn-edit" ref="editListButton" type="button" class="btn btn--secondary" @click="startEditingHabits()">
               <Edit3 class="icon-sm" aria-hidden="true" /> <span>Manage list</span>
             </button>
+            <button id="habits-btn-share" type="button" class="btn btn--secondary" @click="openRoutineShareModal('print')">
+              <span>Share &amp; print</span>
+            </button>
             <button id="habits-btn-add" type="button" class="btn btn--primary-action" @click="openAddHabitModal('morning')">
               <Plus class="icon-sm" aria-hidden="true" /> <span>Add a habit</span>
             </button>
@@ -4987,6 +5050,7 @@ onBeforeUnmount(() => {
           @add-starters="addStarterHabits"
           @replace-with-starters="replaceDraftWithStarters"
           @open-calendar-sync="isCalendarSyncModalOpen = true"
+          @open-routine-share="openRoutineShareModal('print')"
           @cancel="cancelEditingHabits"
           @save="saveHabits"
         />
@@ -5530,6 +5594,21 @@ onBeforeUnmount(() => {
         @snooze-habit="handleSnoozeHabit"
         @open-data-backup="isDataBackupModalOpen = true"
         @open-calendar-sync="openCalendarAfterSettings"
+        @open-routine-share="openRoutineShareModal('print')"
+        @toast="msg => showToast(msg)"
+      />
+
+      <RoutineShareModal
+        v-if="isRoutineShareModalOpen || pendingRoutineImport"
+        :is-open="isRoutineShareModalOpen"
+        :initial-tab="routineShareInitialTab"
+        :habits="localHabits"
+        :week-start="weekStart"
+        :incoming-routine="pendingRoutineImport"
+        :saving="habitEditSaving"
+        @close="isRoutineShareModalOpen = false"
+        @clear-incoming="pendingRoutineImport = null"
+        @apply-import="handleApplyRoutineImport"
         @toast="msg => showToast(msg)"
       />
 

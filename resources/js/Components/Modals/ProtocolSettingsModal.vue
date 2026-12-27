@@ -157,6 +157,7 @@ const emit = defineEmits([
   'snooze-habit',
   'open-data-backup',
   'open-calendar-sync',
+  'open-routine-share',
 ]);
 
 const activeSection = ref('reminders');
@@ -2691,6 +2692,9 @@ watch(
                 <button id="proto-open-calendar-export-btn" type="button" class="pset-btn pset-btn--secondary" @click="emit('close'); emit('open-calendar-sync')">
                   <Calendar :size="16" aria-hidden="true" />
                   <span>Calendar export (.ics)</span>
+                </button>
+                <button id="proto-open-routine-share-btn" type="button" class="pset-btn pset-btn--secondary" @click="emit('close'); emit('open-routine-share')">
+                  <span>Print / share routine &amp; starters</span>
                 </button>
               </div>
             </div>
