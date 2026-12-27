@@ -3,8 +3,10 @@
  * Keeps snapshots field-scoped so Revert never clobbers unrelated edits.
  */
 
-export const EXPERIMENT_PRESETS = ['shift_time', 'weekly_frequency', 'trim_or_floor', 'pause_week'];
+export const EXPERIMENT_PRESETS = ['shift_time', 'weekly_frequency', 'trim_or_floor', 'raise_slightly', 'pause_week'];
 export const EXPERIMENT_HISTORY_LIMIT = 10;
+export const MAX_WEEKLY_COMMITMENTS = 2;
+export const MAX_QUIET_WEEK_CORE_HABITS = 3;
 
 const SCHEDULE_KEYS = ['schedule', 'scheduleType', 'weeklyTarget', 'days', 'daysOfWeek', 'customDays'];
 const TIME_KEYS = ['isTimed', 'startTime', 'endTime', 'time', 'timeSlot'];
@@ -185,6 +187,17 @@ export function defaultTrimTargetForExperiment(habit) {
   return Math.max(1, Math.round(scaled));
 }
 
+export function defaultRaiseTargetForExperiment(habit) {
+  const current = Number(habit?.targetValue);
+  if (!Number.isFinite(current) || current <= 0) return 2;
+  const step = Number(habit?.stepValue);
+  if (Number.isFinite(step) && step > 0) {
+    return Math.round((current + step) * 100) / 100;
+  }
+  const bump = current >= 20 ? 5 : 1;
+  return Math.round((current + bump) * 100) / 100;
+}
+
 export function buildExperimentDraft({
   habit,
   preset,
@@ -260,6 +273,32 @@ export function buildExperimentDraft({
       summary = `Add floor version: "${floorLabel}" (+${floorPoints} ${floorPoints === 1 ? 'pt' : 'pts'})`;
     }
     after = normalizeSnapshot(nextHabit, FLOOR_TRIM_KEYS);
+  } else if (preset === 'raise_slightly') {
+    const mode = String(habit.trackingMode || 'binary').toLowerCase();
+    const isQuant = (mode === 'count' || mode === 'duration') && Number(habit.targetValue) > 0;
+    before = normalizeSnapshot(habit, FLOOR_TRIM_KEYS);
+    if (isQuant) {
+      const currentTarget = Number(habit.targetValue);
+      const rawNext = Number(params.targetValue ?? defaultRaiseTargetForExperiment(habit));
+      const raised = Math.max(
+        currentTarget,
+        Math.round((Number.isFinite(rawNext) && rawNext > currentTarget ? rawNext : defaultRaiseTargetForExperiment(habit)) * 100) / 100,
+      );
+      nextHabit.targetValue = raised;
+      const unitLabel = habit.unit || (mode === 'duration' ? 'min' : 'times');
+      summary = `Raise target gently from ${currentTarget} to ${raised} ${unitLabel}`;
+    } else {
+      const note = String(params.floorLabel || habit.floorLabel || '').trim().slice(0, 80);
+      if (note) {
+        const maxPts = Math.max(1, Math.round(Number(habit.points) || 1));
+        nextHabit.floorLabel = note;
+        nextHabit.floorPoints = Math.max(1, Math.min(maxPts, Number(habit.floorPoints) || (maxPts <= 1 ? 1 : Math.ceil(maxPts / 2))));
+        summary = `Update practice detail: "${note}"`;
+      } else {
+        summary = `Try one small extra detail on "${habit.name || habit.id}" this week`;
+      }
+    }
+    after = normalizeSnapshot(nextHabit, FLOOR_TRIM_KEYS);
   } else if (preset === 'pause_week') {
     const existingSkipped = Array.isArray(habit.skippedDates)
       ? [...new Set(habit.skippedDates.map((d) => String(d || '').trim()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))]
@@ -320,7 +359,7 @@ export function detectRevertConflicts(habit, experiment) {
   return { missingHabit: false, fields };
 }
 
-export function applyExperimentRevert(habits, experiment) {
+export function applyExperimentRevert(habits, experiment, quietWeek = null) {
   const exp = sanitizeExperimentState(experiment);
   const list = Array.isArray(habits) ? habits : [];
   if (!exp) return { habits: list, outcome: 'reverted' };
@@ -331,7 +370,9 @@ export function applyExperimentRevert(habits, experiment) {
 
   const current = cloneValue(list[index]);
   if (exp.preset === 'pause_week') {
-    const removeSet = new Set(exp.addedSkippedDates);
+    const cleanQuiet = sanitizeQuietWeek(quietWeek);
+    const protectedByQuiet = new Set(cleanQuiet?.pausedDatesByHabit?.[exp.habitId] || []);
+    const removeSet = new Set(exp.addedSkippedDates.filter((d) => !protectedByQuiet.has(d)));
     const remaining = (Array.isArray(current.skippedDates) ? current.skippedDates : [])
       .filter((d) => !removeSet.has(String(d || '').trim()));
     if (remaining.length > 0) {
@@ -417,5 +458,206 @@ export function compareWeekCounts(current, lastWeek) {
     rateDelta: ratesComparable ? curRate - prevRate : null,
     fullWeekKept: Number(lastWeek.full_week_completed_slots ?? prevKept) || 0,
     unknownScheduleDays: prevUnknown + curUnknown,
+  };
+}
+
+export function sanitizeWeeklyCommitments(raw) {
+  if (!Array.isArray(raw)) return [];
+  const allowedBuckets = new Set(['tweak', 'friction']);
+  const allowedStatuses = new Set(['open', 'kept', 'partial', 'missed']);
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < raw.length; i += 1) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const text = String(entry.text || '').trim().slice(0, 120);
+    if (!text) continue;
+    const id = String(entry.id || `wc-${i + 1}`).trim().slice(0, 80) || `wc-${i + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const bucket = String(entry.bucket || 'tweak').trim();
+    const status = String(entry.status || 'open').trim();
+    const repeatRaw = Number(entry.repeatCount);
+    const repeatCount = Number.isFinite(repeatRaw) ? Math.max(1, Math.min(10, Math.round(repeatRaw))) : 1;
+    out.push({
+      id,
+      text,
+      bucket: allowedBuckets.has(bucket) ? bucket : 'tweak',
+      status: allowedStatuses.has(status) ? status : 'open',
+      repeatCount,
+    });
+    if (out.length >= MAX_WEEKLY_COMMITMENTS) break;
+  }
+  return out;
+}
+
+export function sanitizeQuietWeek(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const startedOn = String(raw.startedOn || '').trim();
+  const endOn = String(raw.endOn || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startedOn) || !/^\d{4}-\d{2}-\d{2}$/.test(endOn)) {
+    return null;
+  }
+  const coreHabitIds = Array.isArray(raw.coreHabitIds)
+    ? [...new Set(raw.coreHabitIds.map((id) => String(id || '').trim().slice(0, 120)).filter(Boolean))].slice(0, MAX_QUIET_WEEK_CORE_HABITS)
+    : [];
+  const pausedDatesByHabit = {};
+  if (raw.pausedDatesByHabit && typeof raw.pausedDatesByHabit === 'object' && !Array.isArray(raw.pausedDatesByHabit)) {
+    for (const [habitId, dates] of Object.entries(raw.pausedDatesByHabit)) {
+      const cleanId = String(habitId || '').trim().slice(0, 120);
+      if (!cleanId || !Array.isArray(dates)) continue;
+      const cleanDates = [...new Set(dates.map((d) => String(d || '').trim()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))]
+        .sort()
+        .slice(0, 14);
+      if (cleanDates.length > 0) {
+        pausedDatesByHabit[cleanId] = cleanDates;
+      }
+      if (Object.keys(pausedDatesByHabit).length >= 100) break;
+    }
+  }
+  return {
+    startedOn,
+    endOn,
+    includeToday: raw.includeToday === true,
+    coreHabitIds,
+    pausedDatesByHabit,
+  };
+}
+
+export function isQuietWeekActive(quietWeek, today = '') {
+  const clean = sanitizeQuietWeek(quietWeek);
+  if (!clean) return false;
+  const safeToday = /^\d{4}-\d{2}-\d{2}$/.test(String(today || '').trim())
+    ? String(today).trim()
+    : formatIsoDate(new Date());
+  return clean.endOn >= safeToday;
+}
+
+export function buildQuietWeekDraft(habits, coreHabitIds = [], today = '', options = {}) {
+  const list = Array.isArray(habits) ? habits : [];
+  const safeToday = /^\d{4}-\d{2}-\d{2}$/.test(String(today || '').trim())
+    ? String(today).trim()
+    : formatIsoDate(new Date());
+  const includeToday = Boolean(options?.includeToday);
+  const startOffset = includeToday ? 0 : 1;
+  const windowDates = [];
+  for (let i = 0; i < 7; i += 1) {
+    windowDates.push(addDays(safeToday, startOffset + i));
+  }
+  const activeIds = new Set(list.filter((h) => h && h.id && h.archived !== true).map((h) => String(h.id)));
+  const coreSet = new Set(
+    (Array.isArray(coreHabitIds) ? coreHabitIds : [])
+      .map((id) => String(id || '').trim())
+      .filter((id) => activeIds.has(id))
+      .slice(0, MAX_QUIET_WEEK_CORE_HABITS),
+  );
+  const pausedDatesByHabit = {};
+  const nextHabits = list.map((habit) => {
+    if (!habit || !habit.id || habit.archived === true || coreSet.has(String(habit.id))) {
+      return cloneValue(habit);
+    }
+    const copy = cloneValue(habit);
+    const existing = Array.isArray(copy.skippedDates)
+      ? [...new Set(copy.skippedDates.map((d) => String(d || '').trim()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))]
+      : [];
+    const added = [];
+    for (const dayKey of windowDates) {
+      if (!existing.includes(dayKey)) {
+        existing.push(dayKey);
+        added.push(dayKey);
+      }
+    }
+    if (added.length > 0) {
+      existing.sort();
+      copy.skippedDates = existing;
+      pausedDatesByHabit[String(habit.id)] = added.sort();
+    }
+    return copy;
+  });
+
+  const quietWeek = sanitizeQuietWeek({
+    startedOn: windowDates[0],
+    endOn: windowDates[windowDates.length - 1],
+    includeToday,
+    coreHabitIds: [...coreSet],
+    pausedDatesByHabit,
+  });
+
+  return { nextHabits, quietWeek };
+}
+
+export function restoreQuietWeek(habits, quietWeek, activeExperiment = null) {
+  const list = Array.isArray(habits) ? habits : [];
+  const cleanQuiet = sanitizeQuietWeek(quietWeek);
+  if (!cleanQuiet) return list.map((h) => cloneValue(h));
+  const cleanExp = sanitizeExperimentState(activeExperiment);
+  const protectedHabitId = cleanExp?.preset === 'pause_week' ? cleanExp.habitId : '';
+  const protectedDates = new Set(cleanExp?.preset === 'pause_week' ? cleanExp.addedSkippedDates : []);
+
+  return list.map((habit) => {
+    if (!habit || !habit.id) return cloneValue(habit);
+    const id = String(habit.id);
+    const owned = cleanQuiet.pausedDatesByHabit[id];
+    if (!Array.isArray(owned) || !owned.length) return cloneValue(habit);
+    const copy = cloneValue(habit);
+    const removeSet = new Set(
+      owned.filter((d) => !(id === protectedHabitId && protectedDates.has(d))),
+    );
+    const remaining = (Array.isArray(copy.skippedDates) ? copy.skippedDates : [])
+      .filter((d) => !removeSet.has(String(d || '').trim()));
+    if (remaining.length > 0) {
+      copy.skippedDates = remaining;
+    } else {
+      delete copy.skippedDates;
+    }
+    return copy;
+  });
+}
+
+function normalizeCommitmentText(text) {
+  return String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function countRepeatedCommitment(text, history = []) {
+  const target = normalizeCommitmentText(text);
+  if (target.length < 6) return 1;
+  let matches = 0;
+  for (const entry of Array.isArray(history) ? history : []) {
+    const raw = typeof entry === 'string' ? entry : (entry?.text || entry?.summary || '');
+    const candidate = normalizeCommitmentText(raw);
+    if (!candidate) continue;
+    if (candidate === target || candidate.includes(target) || target.includes(candidate)) {
+      matches += 1;
+    }
+  }
+  return Math.max(1, Math.min(10, matches + 1));
+}
+
+export function detectHabitStageNote(habit, checkIns = [], today = '') {
+  if (!habit || !habit.id || habit.archived === true) return null;
+  const safeToday = parseIsoDate(today) || new Date();
+  const habitId = String(habit.id);
+  const keptDates = [];
+  for (const row of Array.isArray(checkIns) ? checkIns : []) {
+    if (!row || String(row.habit_id ?? row.habitId ?? '') !== habitId) continue;
+    if (String(row.completion_tier || 'full').trim().toLowerCase() === 'partial') continue;
+    const rawDate = String(row.completed_on || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) keptDates.push(rawDate);
+  }
+  if (!keptDates.length) return null;
+  keptDates.sort();
+  const originRaw = String(habit.startsOn || habit.createdAt || habit.created_at || keptDates[0]).slice(0, 10);
+  const origin = parseIsoDate(originRaw);
+  if (!origin) return null;
+  const ageDays = Math.floor((safeToday.getTime() - origin.getTime()) / 86400000);
+  if (ageDays < 14 || ageDays > 28) return null;
+  const recentCutoff = formatIsoDate(new Date(safeToday.getFullYear(), safeToday.getMonth(), safeToday.getDate() - 13));
+  const recentKept = new Set(keptDates.filter((d) => d >= recentCutoff && d <= formatIsoDate(safeToday))).size;
+  if (recentKept < 3) return null;
+  return {
+    habitId,
+    habitName: String(habit.name || habitId),
+    stage: 'plateau',
+    message: 'Weeks 2–4 often feel flatter once the novelty fades. Staying steady with a smaller version keeps the rhythm intact.',
   };
 }

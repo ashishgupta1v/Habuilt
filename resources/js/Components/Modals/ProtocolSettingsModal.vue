@@ -98,6 +98,7 @@ import {
   DEFAULT_APPEARANCE,
   normalizeAppearancePreferences,
 } from '@/lib/appearancePreferences';
+import { MAX_QUIET_WEEK_CORE_HABITS, isQuietWeekActive } from '@/lib/weeklyExperiment';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -134,6 +135,9 @@ const props = defineProps({
   displayName: { type: String, default: 'Member' },
   habits: { type: Array, default: () => [] },
   userId: { type: String, default: 'guest' },
+  quietWeek: { type: Object, default: null },
+  todayDate: { type: String, default: '' },
+  quietWeekSaving: Boolean,
 });
 
 const emit = defineEmits([
@@ -158,7 +162,32 @@ const emit = defineEmits([
   'open-data-backup',
   'open-calendar-sync',
   'open-routine-share',
+  'apply-quiet-week',
+  'restore-quiet-week',
 ]);
+
+const activeQuietWeek = computed(() => isQuietWeekActive(props.quietWeek, props.todayDate));
+const quietActiveHabits = computed(() => (Array.isArray(props.habits) ? props.habits : []).filter((h) => h && h.id && h.archived !== true));
+const quietCoreIds = ref([]);
+const quietIncludeToday = ref(false);
+
+const toggleSettingsQuietCore = (habitId) => {
+  const id = String(habitId);
+  if (quietCoreIds.value.includes(id)) {
+    quietCoreIds.value = quietCoreIds.value.filter((entry) => entry !== id);
+    return;
+  }
+  if (quietCoreIds.value.length >= MAX_QUIET_WEEK_CORE_HABITS) return;
+  quietCoreIds.value = [...quietCoreIds.value, id];
+};
+
+const startSettingsQuietWeek = () => {
+  if (props.quietWeekSaving || !quietActiveHabits.value.length) return;
+  emit('apply-quiet-week', {
+    coreHabitIds: [...quietCoreIds.value],
+    includeToday: quietIncludeToday.value,
+  });
+};
 
 const activeSection = ref('reminders');
 
@@ -2058,6 +2087,62 @@ watch(
 
           <!-- ── SCHEDULE & DAYLIGHT ── -->
           <section v-else-if="activeSection === 'schedule'" class="pset-pane" aria-labelledby="pset-schedule-title">
+            <div class="pset-panel">
+              <div class="pset-panel__head">
+                <div>
+                  <h4 class="pset-h4">Quiet week / Bare minimum</h4>
+                  <p class="pset-muted">Pause non-core habits for 7 days and protect 1–3 essentials. Past check-ins and points stay untouched.</p>
+                </div>
+                <span class="pset-status-pill" :class="{ 'pset-status-pill--active': activeQuietWeek }">
+                  {{ activeQuietWeek ? `Until ${props.quietWeek.endOn}` : 'Off' }}
+                </span>
+              </div>
+
+              <template v-if="activeQuietWeek">
+                <div class="pset-actions-start">
+                  <button
+                    type="button"
+                    class="pset-btn pset-btn--secondary"
+                    :disabled="quietWeekSaving"
+                    @click="emit('restore-quiet-week')"
+                  >
+                    <RotateCcw :size="15" aria-hidden="true" />
+                    <span>{{ quietWeekSaving ? 'Restoring…' : 'End quiet week early' }}</span>
+                  </button>
+                </div>
+              </template>
+              <template v-else-if="quietActiveHabits.length">
+                <div class="pset-chip-row">
+                  <button
+                    v-for="habit in quietActiveHabits"
+                    :key="`sqw-${habit.id}`"
+                    type="button"
+                    class="pset-chip"
+                    :class="{ 'pset-chip--active': quietCoreIds.includes(String(habit.id)) }"
+                    :aria-pressed="quietCoreIds.includes(String(habit.id))"
+                    :disabled="quietWeekSaving || (!quietCoreIds.includes(String(habit.id)) && quietCoreIds.length >= 3)"
+                    @click="toggleSettingsQuietCore(habit.id)"
+                  >
+                    {{ habit.name }}
+                  </button>
+                </div>
+                <label class="pset-check-row">
+                  <input v-model="quietIncludeToday" type="checkbox" :disabled="quietWeekSaving" />
+                  <span>Include today (off by default)</span>
+                </label>
+                <div class="pset-actions-start">
+                  <button
+                    type="button"
+                    class="pset-btn pset-btn--secondary"
+                    :disabled="quietWeekSaving"
+                    @click="startSettingsQuietWeek"
+                  >
+                    {{ quietWeekSaving ? 'Applying…' : 'Start quiet week (7 days)' }}
+                  </button>
+                </div>
+              </template>
+            </div>
+
             <div class="pset-panel">
               <div class="pset-panel__head">
                 <div>
@@ -4774,6 +4859,21 @@ watch(
   .pset-choice-grid--3 {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.pset-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.pset-check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  font-size: 0.875rem;
+  color: var(--text-primary);
 }
 
 @media (prefers-reduced-motion: reduce) {

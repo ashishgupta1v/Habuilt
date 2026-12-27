@@ -175,4 +175,80 @@ final class WeeklyExperimentTest extends TestCase
         $this->assertArrayHasKey('last_week', $api);
         $this->assertStringNotContainsString('Move start', $api['share_text']);
     }
+
+    public function test_weekly_reviews_sanitizes_r2a_fields_raise_slightly_history_and_quiet_week(): void
+    {
+        $userId = '33333333-8888-4888-8888-333333333333';
+        $token = $this->seedUserAndToken($userId, 'r2a@example.com');
+
+        // Unmarked review with only currentSeason must persist (not dropped as blank).
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/user-settings', [
+                'custom_habits' => [['id' => 'walk', 'name' => 'Walk', 'points' => 1, 'scheduleType' => 'daily']],
+                'weekly_reviews' => [
+                    'currentSeason' => str_repeat('s', 95),
+                    'reviewedOn' => '2026-12-27',
+                    'lastTweakOutcome' => 'partial',
+                    'weeklyCommitments' => [
+                        ['id' => 'c1', 'text' => 'Walk after lunch', 'bucket' => 'friction', 'status' => 'open', 'repeatCount' => 12],
+                        ['id' => 'c2', 'text' => 'Keep phone outside', 'bucket' => 'invalid', 'status' => 'weird', 'repeatCount' => 0],
+                        ['id' => 'c3', 'text' => 'Third item must be dropped', 'bucket' => 'tweak', 'status' => 'open', 'repeatCount' => 1],
+                    ],
+                    'activeExperiment' => [
+                        'id' => 'exp-raise',
+                        'habitId' => 'walk',
+                        'habitName' => 'Walk',
+                        'preset' => 'raise_slightly',
+                        'summary' => 'Raise target gently from 10 to 15 min',
+                        'startedOn' => '2026-12-27',
+                        'weekStartDay' => 'mon',
+                        'baseline' => ['kept' => 4, 'scheduled' => 5, 'missed' => 1, 'scheduleKnown' => true],
+                        'before' => ['targetValue' => ['present' => true, 'value' => 10]],
+                        'after' => ['targetValue' => ['present' => true, 'value' => 15]],
+                        'addedSkippedDates' => [],
+                    ],
+                    'experimentHistory' => [
+                        [
+                            'id' => 'exp-prev-raise',
+                            'habitId' => 'walk',
+                            'habitName' => 'Walk',
+                            'preset' => 'raise_slightly',
+                            'summary' => 'Prior raise',
+                            'startedOn' => '2026-12-10',
+                            'closedOn' => '2026-12-17',
+                            'outcome' => 'kept',
+                        ],
+                    ],
+                    'quietWeek' => [
+                        'startedOn' => '2026-12-28',
+                        'endOn' => '2027-01-03',
+                        'includeToday' => false,
+                        'coreHabitIds' => ['a', 'b', 'c', 'd'],
+                        'pausedDatesByHabit' => [
+                            'read' => ['2026-12-29', 'bad-date', '2026-12-28'],
+                        ],
+                    ],
+                ],
+            ])->assertOk();
+
+        $saved = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/user-settings')
+            ->assertOk()
+            ->json('weekly_reviews');
+
+        $this->assertSame(80, mb_strlen($saved['currentSeason']));
+        $this->assertSame('2026-12-27', $saved['reviewedOn']);
+        $this->assertSame('partial', $saved['lastTweakOutcome']);
+        $this->assertCount(2, $saved['weeklyCommitments']);
+        $this->assertSame(10, $saved['weeklyCommitments'][0]['repeatCount']);
+        $this->assertSame('friction', $saved['weeklyCommitments'][0]['bucket']);
+        $this->assertSame('tweak', $saved['weeklyCommitments'][1]['bucket']);
+        $this->assertSame('open', $saved['weeklyCommitments'][1]['status']);
+        $this->assertSame(1, $saved['weeklyCommitments'][1]['repeatCount']);
+        $this->assertSame('raise_slightly', $saved['activeExperiment']['preset']);
+        $this->assertSame('raise_slightly', $saved['experimentHistory'][0]['preset']);
+        $this->assertSame(['a', 'b', 'c'], $saved['quietWeek']['coreHabitIds']);
+        $this->assertSame(['2026-12-28', '2026-12-29'], $saved['quietWeek']['pausedDatesByHabit']['read']);
+        $this->assertFalse($saved['quietWeek']['includeToday']);
+    }
 }

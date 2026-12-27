@@ -46,7 +46,12 @@ import {
   resolveSteppedCheckIn,
 } from '@/lib/habitTracking';
 import { checkInDayCounts, checkInsFromHabits, scheduleDefinitionsOnDate, summarizeSundayReview, summarizeWeekByHabit } from '@/lib/sundayReview';
-import { appendExperimentHistory, applyExperimentRevert } from '@/lib/weeklyExperiment';
+import {
+  appendExperimentHistory,
+  applyExperimentRevert,
+  buildQuietWeekDraft,
+  restoreQuietWeek,
+} from '@/lib/weeklyExperiment';
 import {
   clearStackReferences,
   eligibleFollowUpChildren,
@@ -4051,9 +4056,12 @@ const reviewSaveMessage = computed(() => {
 function saveReviewDraft() {
   const previous = reviewEditRecord.value;
   const base = previous?.status === 'conflict' ? personalReview(weeklyReview.value) : reviewBase.value;
-  const next = previous?.status === 'conflict'
+  const merged = previous?.status === 'conflict'
     ? rebasePersonalReview(reviewBase.value, reviewDraft.value, base)
     : reviewDraft.value;
+  const next = /^\d{4}-\d{2}-\d{2}$/.test(String(reviewDate.value || ''))
+    ? { ...merged, reviewedOn: reviewDate.value }
+    : merged;
   return submitReviewEdit({ base, next, recovering: Boolean(previous) });
 }
 
@@ -4061,18 +4069,25 @@ const experimentSaving = ref(false);
 const experimentMessage = ref('');
 const experimentError = ref(false);
 
-function syncExperimentIntoReviewState(nextExperiment, nextHistory) {
+function syncExperimentIntoReviewState(nextExperiment, nextHistory, nextQuietWeek = undefined) {
   const patch = (target) => ({
     ...(target && typeof target === 'object' ? target : {}),
     activeExperiment: nextExperiment,
     experimentHistory: nextHistory,
+    ...(nextQuietWeek !== undefined ? { quietWeek: nextQuietWeek } : {}),
   });
   weeklyReview.value = patch(weeklyReview.value);
   reviewBase.value = patch(reviewBase.value);
   reviewDraft.value = patch(reviewDraft.value);
 }
 
-async function saveWeeklyExperimentChange({ nextHabits, nextExperiment, nextHistory, successMessage }) {
+async function saveWeeklyExperimentChange({
+  nextHabits,
+  nextExperiment,
+  nextHistory,
+  nextQuietWeek = undefined,
+  successMessage,
+}) {
   if (experimentSaving.value) return;
   experimentSaving.value = true;
   experimentError.value = false;
@@ -4080,7 +4095,7 @@ async function saveWeeklyExperimentChange({ nextHabits, nextExperiment, nextHist
   try {
     if (isGuestActive.value) {
       applyEditedHabits(nextHabits);
-      syncExperimentIntoReviewState(nextExperiment, nextHistory);
+      syncExperimentIntoReviewState(nextExperiment, nextHistory, nextQuietWeek);
       serverSundaySummary.value = null;
       writeLocalDashboardCache();
       pushToNativeWidget();
@@ -4115,6 +4130,7 @@ async function saveWeeklyExperimentChange({ nextHabits, nextExperiment, nextHist
         ...remoteReview,
         activeExperiment: nextExperiment,
         experimentHistory: nextHistory,
+        ...(nextQuietWeek !== undefined ? { quietWeek: nextQuietWeek } : {}),
         listSaved: true,
       };
       const body = settingsColumns(nextHabits, mergedReview, fresh?.updated_at ?? null);
@@ -4127,7 +4143,7 @@ async function saveWeeklyExperimentChange({ nextHabits, nextExperiment, nextHist
         return { ok: false, message: 'Your list changed on another device. Refresh and try again.' };
       }
       if (!response?.success || response.guest) {
-        return { ok: false, message: 'Couldn’t save your experiment. Try again when connected.' };
+        return { ok: false, message: 'Couldn’t save your change. Try again when connected.' };
       }
       rememberedUpdatedAt = response.updated_at ?? fresh?.updated_at ?? null;
       revisionReady = true;
@@ -4135,13 +4151,13 @@ async function saveWeeklyExperimentChange({ nextHabits, nextExperiment, nextHist
       editorWriteVersion += 1;
       installScheduleHistory(response);
       applyEditedHabits(nextHabits);
-      syncExperimentIntoReviewState(nextExperiment, nextHistory);
+      syncExperimentIntoReviewState(nextExperiment, nextHistory, nextQuietWeek);
       serverSundaySummary.value = null;
       writeLocalDashboardCache();
       pushToNativeWidget();
       void refreshSundayReview();
       return { ok: true };
-    }).catch(() => ({ ok: false, message: 'Couldn’t save your experiment. Try again.' })));
+    }).catch(() => ({ ok: false, message: 'Couldn’t save your change. Try again.' })));
 
     if (outcome?.ok) {
       experimentMessage.value = successMessage;
@@ -4183,7 +4199,11 @@ function handleKeepExperiment() {
 function handleRevertExperiment() {
   const active = weeklyReview.value?.activeExperiment;
   if (!active) return;
-  const { habits: nextHabits, outcome } = applyExperimentRevert(habitsReadyToSave(), active);
+  const { habits: nextHabits, outcome } = applyExperimentRevert(
+    habitsReadyToSave(),
+    active,
+    weeklyReview.value?.quietWeek || null,
+  );
   const nextHistory = appendExperimentHistory(weeklyReview.value?.experimentHistory, active, outcome, reviewDate.value);
   const message = outcome === 'deleted'
     ? 'Experiment closed (habit was already removed).'
@@ -4193,6 +4213,39 @@ function handleRevertExperiment() {
     nextExperiment: null,
     nextHistory,
     successMessage: message,
+  });
+}
+
+function handleApplyQuietWeek({ coreHabitIds = [], includeToday = false } = {}) {
+  const current = habitsReadyToSave();
+  const { nextHabits, quietWeek } = buildQuietWeekDraft(current, coreHabitIds, reviewDate.value, { includeToday });
+  const nextExperiment = weeklyReview.value?.activeExperiment || null;
+  const nextHistory = Array.isArray(weeklyReview.value?.experimentHistory) ? weeklyReview.value.experimentHistory : [];
+  return saveWeeklyExperimentChange({
+    nextHabits,
+    nextExperiment,
+    nextHistory,
+    nextQuietWeek: quietWeek,
+    successMessage: `Quiet week active through ${quietWeek.endOn}. Past check-ins stayed untouched.`,
+  });
+}
+
+function handleRestoreQuietWeek() {
+  const currentQuiet = weeklyReview.value?.quietWeek;
+  if (!currentQuiet) return;
+  const nextHabits = restoreQuietWeek(
+    habitsReadyToSave(),
+    currentQuiet,
+    weeklyReview.value?.activeExperiment || null,
+  );
+  const nextExperiment = weeklyReview.value?.activeExperiment || null;
+  const nextHistory = Array.isArray(weeklyReview.value?.experimentHistory) ? weeklyReview.value.experimentHistory : [];
+  return saveWeeklyExperimentChange({
+    nextHabits,
+    nextExperiment,
+    nextHistory,
+    nextQuietWeek: null,
+    successMessage: 'Quiet week ended. Paused dates were cleared.',
   });
 }
 
@@ -5481,9 +5534,11 @@ onBeforeUnmount(() => {
           :last-week="sundaySummary.last_week || null"
           :habit-comparisons="sundaySummary.habit_comparisons || {}"
           :habits="visibleHabits"
+          :check-ins="sundayReviewCheckIns"
           :today-date="reviewDate"
           :week-start-day="weekStart"
           :experiment-saving="experimentSaving"
+          :quiet-week-saving="experimentSaving"
           :experiment-message="experimentMessage"
           :experiment-error="experimentError"
           @save-review="saveReviewDraft"
@@ -5491,6 +5546,8 @@ onBeforeUnmount(() => {
           @apply-experiment="handleApplyExperiment"
           @keep-experiment="handleKeepExperiment"
           @revert-experiment="handleRevertExperiment"
+          @apply-quiet-week="handleApplyQuietWeek"
+          @restore-quiet-week="handleRestoreQuietWeek"
           @toast="msg => showToast(msg)"
         />
       </section>
@@ -5767,7 +5824,12 @@ onBeforeUnmount(() => {
         :display-name="displayName"
         :habits="visibleHabits"
         :user-id="effectiveUserId"
+        :quiet-week="weeklyReview?.quietWeek || null"
+        :today-date="reviewDate"
+        :quiet-week-saving="experimentSaving"
         @close="isProtocolSettingsOpen = false"
+        @apply-quiet-week="handleApplyQuietWeek"
+        @restore-quiet-week="handleRestoreQuietWeek"
         @save-settings="handleSaveProtocolSettings"
         @update-habits="handleUpdateProtocolHabits"
         @switch-protocol="handleQuickSwitchProtocol"

@@ -1421,12 +1421,25 @@ final class HabitLedgerApiController
             $checks = [];
         }
 
+        $currentSeason = is_string($review['currentSeason'] ?? null)
+            ? mb_substr(trim($review['currentSeason']), 0, 80)
+            : '';
+        $reviewedOnRaw = is_string($review['reviewedOn'] ?? null) ? trim($review['reviewedOn']) : '';
+        $reviewedOn = preg_match('/^\d{4}-\d{2}-\d{2}$/', $reviewedOnRaw) === 1 ? $reviewedOnRaw : '';
+        $lastTweakRaw = is_string($review['lastTweakOutcome'] ?? null) ? trim($review['lastTweakOutcome']) : '';
+        $lastTweakOutcome = in_array($lastTweakRaw, ['kept', 'partial', 'busy'], true) ? $lastTweakRaw : '';
+
         return [
             'reviewDate' => is_string($review['reviewDate'] ?? null) ? $review['reviewDate'] : '',
             'checks' => array_values($checks),
             'reflections' => $reflections,
             'activeExperiment' => $this->sanitizeActiveExperiment($review['activeExperiment'] ?? null),
             'experimentHistory' => $this->sanitizeExperimentHistory($review['experimentHistory'] ?? null),
+            'currentSeason' => $currentSeason,
+            'reviewedOn' => $reviewedOn,
+            'lastTweakOutcome' => $lastTweakOutcome,
+            'weeklyCommitments' => $this->sanitizeWeeklyCommitments($review['weeklyCommitments'] ?? null),
+            'quietWeek' => $this->sanitizeQuietWeek($review['quietWeek'] ?? null),
             'listSaved' => ($review['listSaved'] ?? false) === true,
         ];
     }
@@ -1442,7 +1455,7 @@ final class HabitLedgerApiController
         $id = mb_substr(trim((string) ($raw['id'] ?? '')), 0, 80);
         $habitId = mb_substr(trim((string) ($raw['habitId'] ?? '')), 0, 120);
         $preset = trim((string) ($raw['preset'] ?? ''));
-        $allowedPresets = ['shift_time', 'weekly_frequency', 'trim_or_floor', 'pause_week'];
+        $allowedPresets = ['shift_time', 'weekly_frequency', 'trim_or_floor', 'raise_slightly', 'pause_week'];
         if ($id === '' || $habitId === '' || !in_array($preset, $allowedPresets, true)) {
             return null;
         }
@@ -1518,7 +1531,7 @@ final class HabitLedgerApiController
         if (!is_array($raw) || !array_is_list($raw)) {
             return [];
         }
-        $allowedPresets = ['shift_time', 'weekly_frequency', 'trim_or_floor', 'pause_week'];
+        $allowedPresets = ['shift_time', 'weekly_frequency', 'trim_or_floor', 'raise_slightly', 'pause_week'];
         $allowedOutcomes = ['kept', 'reverted', 'deleted'];
         $history = [];
         foreach ($raw as $entry) {
@@ -1560,6 +1573,114 @@ final class HabitLedgerApiController
     }
 
     /**
+     * @return array<int, array{id: string, text: string, bucket: string, status: string, repeatCount: int}>
+     */
+    private function sanitizeWeeklyCommitments(mixed $raw): array
+    {
+        if (!is_array($raw) || !array_is_list($raw)) {
+            return [];
+        }
+        $allowedBuckets = ['tweak', 'friction'];
+        $allowedStatuses = ['open', 'kept', 'partial', 'missed'];
+        $items = [];
+        $seen = [];
+        foreach ($raw as $index => $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $text = mb_substr(trim((string) ($entry['text'] ?? '')), 0, 120);
+            if ($text === '') {
+                continue;
+            }
+            $rawId = mb_substr(trim((string) ($entry['id'] ?? '')), 0, 80);
+            $id = $rawId !== '' ? $rawId : 'wc-'.($index + 1);
+            if (isset($seen[$id])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $bucket = trim((string) ($entry['bucket'] ?? 'tweak'));
+            $status = trim((string) ($entry['status'] ?? 'open'));
+            $repeatCount = max(1, min(10, (int) ($entry['repeatCount'] ?? 1)));
+            $items[] = [
+                'id' => $id,
+                'text' => $text,
+                'bucket' => in_array($bucket, $allowedBuckets, true) ? $bucket : 'tweak',
+                'status' => in_array($status, $allowedStatuses, true) ? $status : 'open',
+                'repeatCount' => $repeatCount,
+            ];
+            if (count($items) >= 2) {
+                break;
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * @return array{startedOn: string, endOn: string, includeToday: bool, coreHabitIds: array<int, string>, pausedDatesByHabit: array<string, array<int, string>>}|null
+     */
+    private function sanitizeQuietWeek(mixed $raw): ?array
+    {
+        if (!is_array($raw) || array_is_list($raw)) {
+            return null;
+        }
+        $startedOn = trim((string) ($raw['startedOn'] ?? ''));
+        $endOn = trim((string) ($raw['endOn'] ?? ''));
+        if (
+            preg_match('/^\d{4}-\d{2}-\d{2}$/', $startedOn) !== 1
+            || preg_match('/^\d{4}-\d{2}-\d{2}$/', $endOn) !== 1
+        ) {
+            return null;
+        }
+        $coreHabitIds = [];
+        if (is_array($raw['coreHabitIds'] ?? null)) {
+            foreach ($raw['coreHabitIds'] as $id) {
+                $cleanId = mb_substr(trim((string) $id), 0, 120);
+                if ($cleanId !== '' && !in_array($cleanId, $coreHabitIds, true)) {
+                    $coreHabitIds[] = $cleanId;
+                }
+                if (count($coreHabitIds) >= 3) {
+                    break;
+                }
+            }
+        }
+        $pausedDatesByHabit = [];
+        if (is_array($raw['pausedDatesByHabit'] ?? null) && !array_is_list($raw['pausedDatesByHabit'])) {
+            foreach ($raw['pausedDatesByHabit'] as $habitId => $dates) {
+                $cleanHabitId = mb_substr(trim((string) $habitId), 0, 120);
+                if ($cleanHabitId === '' || !is_array($dates)) {
+                    continue;
+                }
+                $cleanDates = [];
+                foreach ($dates as $date) {
+                    $d = trim((string) $date);
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) === 1 && !in_array($d, $cleanDates, true)) {
+                        $cleanDates[] = $d;
+                    }
+                    if (count($cleanDates) >= 14) {
+                        break;
+                    }
+                }
+                if ($cleanDates !== []) {
+                    sort($cleanDates);
+                    $pausedDatesByHabit[$cleanHabitId] = $cleanDates;
+                }
+                if (count($pausedDatesByHabit) >= 100) {
+                    break;
+                }
+            }
+        }
+
+        return [
+            'startedOn' => $startedOn,
+            'endOn' => $endOn,
+            'includeToday' => ($raw['includeToday'] ?? false) === true,
+            'coreHabitIds' => $coreHabitIds,
+            'pausedDatesByHabit' => $pausedDatesByHabit,
+        ];
+    }
+
+    /**
      * @param array<string, mixed>|null $review
      */
     private function reviewIsUnmarkedBlank(?array $review): bool
@@ -1572,6 +1693,11 @@ final class HabitLedgerApiController
         $hasCheck = is_array($checks) && $checks !== [];
         $hasExperiment = ($review['activeExperiment'] ?? null) !== null
             || (is_array($review['experimentHistory'] ?? null) && $review['experimentHistory'] !== []);
+        $hasR2a = trim((string) ($review['currentSeason'] ?? '')) !== ''
+            || trim((string) ($review['reviewedOn'] ?? '')) !== ''
+            || trim((string) ($review['lastTweakOutcome'] ?? '')) !== ''
+            || (is_array($review['weeklyCommitments'] ?? null) && $review['weeklyCommitments'] !== [])
+            || ($review['quietWeek'] ?? null) !== null;
         $hasReflection = false;
         $reflections = $review['reflections'] ?? [];
         if (is_array($reflections)) {
@@ -1583,7 +1709,7 @@ final class HabitLedgerApiController
             }
         }
 
-        return $date === '' && !$hasCheck && !$hasReflection && !$hasExperiment;
+        return $date === '' && !$hasCheck && !$hasReflection && !$hasExperiment && !$hasR2a;
     }
 
     private function nextSettingsVersion(?string $previous): string

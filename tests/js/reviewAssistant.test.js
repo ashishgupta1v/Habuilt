@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildPrivateReviewInsight } from '../../resources/js/lib/reviewAssistant.js';
+import {
+  buildPrivateReviewInsight,
+  detectDriftTip,
+  detectReentryHabits,
+} from '../../resources/js/lib/reviewAssistant.js';
 
 test('buildPrivateReviewInsight ranks missed count and two-week drop and recommends trim_or_floor for quant habits', () => {
   const habits = [
@@ -113,7 +117,48 @@ test('SundayReview wires Private review assistant with privacy note and calm tok
   assert.match(src, /Based on check-in totals only\. Your private notes are never read\./);
   const insightCall = src.match(/buildPrivateReviewInsight\(\{[\s\S]*?\}\)/);
   assert.ok(insightCall, 'expected buildPrivateReviewInsight({...}) call');
-  assert.doesNotMatch(insightCall[0], /reflections|weeklyReview/i);
+  assert.doesNotMatch(insightCall[0], /reflections|weeklyReview|currentSeason/i);
+  assert.match(src, /Current season/);
+  assert.match(src, /Quiet week \/ Bare minimum/);
+  assert.match(src, /Raise slightly/);
+  assert.match(src, /Monthly alignment &amp; balance check/);
+  assert.match(src, /Step 1/);
+  assert.match(src, /Step 2/);
+  assert.match(src, /Step 3/);
   assert.doesNotMatch(src, /#(?:fff|ffffff)\b/i);
   assert.doesNotMatch(src, /transition\s*:\s*(?:all|width)\b/i);
+});
+
+test('detectDriftTip flags 4+ recent habits under 50% kept rate and stays quiet otherwise', () => {
+  const habits = [
+    { id: 'h1', name: 'A', startsOn: '2026-12-20' },
+    { id: 'h2', name: 'B', startsOn: '2026-12-21' },
+    { id: 'h3', name: 'C', startsOn: '2026-12-22' },
+    { id: 'h4', name: 'D', startsOn: '2026-12-23' },
+  ];
+  const flagged = detectDriftTip({
+    habits,
+    weekHabits: [{ kept: 1, missed: 5 }],
+    today: '2026-12-27',
+  });
+  assert.equal(flagged?.kind, 'drift');
+  assert.equal(detectDriftTip({ habits, weekHabits: [{ kept: 4, missed: 2 }], today: '2026-12-27' }), null);
+});
+
+test('detectReentryHabits finds 14+ quiet habits while skipping paused or skipped ones', () => {
+  const items = detectReentryHabits({
+    habits: [
+      { id: 'quiet', name: 'Stretch', startsOn: '2026-11-01' },
+      { id: 'paused', name: 'Swim', startsOn: '2026-11-01', pausedUntil: '2026-12-30' },
+      { id: 'skipped', name: 'Yoga', startsOn: '2026-11-01', skippedDates: ['2026-12-27'] },
+      { id: 'recent', name: 'Walk', startsOn: '2026-11-01' },
+    ],
+    checkIns: [
+      { habit_id: 'quiet', completed_on: '2026-12-10', completion_tier: 'full' },
+      { habit_id: 'recent', completed_on: '2026-12-25', completion_tier: 'full' },
+    ],
+    today: '2026-12-27',
+  });
+  assert.deepEqual(items.map((x) => x.id), ['quiet']);
+  assert.equal(items[0].quietDays, 17);
 });

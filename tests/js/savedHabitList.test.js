@@ -99,6 +99,31 @@ test('personal review always carries the saved marker and no couple fields', () 
   assert.equal('coupleReflections' in review, false);
 });
 
+test('samePersonalReview and rebasePersonalReview track R2a fields and experiment state', () => {
+  const base = personalReview({
+    currentSeason: 'Steady',
+    lastTweakOutcome: 'kept',
+    weeklyCommitments: [{ id: 'w1', text: 'Leave shoes out', bucket: 'friction', status: 'open', repeatCount: 1 }],
+  });
+  assert.equal(samePersonalReview(base, { ...base, currentSeason: 'Recovery' }), false);
+  assert.equal(samePersonalReview(base, { ...base, reviewedOn: '2026-12-27' }), false);
+  assert.equal(samePersonalReview(base, { ...base, lastTweakOutcome: 'busy' }), false);
+  assert.equal(samePersonalReview(base, {
+    ...base,
+    weeklyCommitments: [{ id: 'w1', text: 'Leave shoes out', bucket: 'friction', status: 'kept', repeatCount: 1 }],
+  }), false);
+  assert.equal(samePersonalReview(base, {
+    ...base,
+    quietWeek: { startedOn: '2026-12-28', endOn: '2027-01-03', includeToday: false, coreHabitIds: ['a'], pausedDatesByHabit: { b: ['2026-12-28'] } },
+  }), false);
+
+  const saved = personalReview({ ...base, currentSeason: 'Slow winter' });
+  const draft = personalReview({ ...base, lastTweakOutcome: 'partial' });
+  const rebased = rebasePersonalReview(base, draft, saved);
+  assert.equal(rebased.currentSeason, 'Slow winter');
+  assert.equal(rebased.lastTweakOutcome, 'partial');
+});
+
 test('an unmarked empty array is not a deliberate empty list', () => {
   assert.equal(unmarkedEmptyList([], {}), true);
   assert.equal(unmarkedEmptyList(null, null), true);

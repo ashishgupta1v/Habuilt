@@ -72,7 +72,22 @@ export function habitsFromDefinitions(habits) {
   }).filter(Boolean);
 }
 
-import { sanitizeExperimentHistory, sanitizeExperimentState } from './weeklyExperiment.js';
+import {
+  sanitizeExperimentHistory,
+  sanitizeExperimentState,
+  sanitizeQuietWeek,
+  sanitizeWeeklyCommitments,
+} from './weeklyExperiment.js';
+
+function sanitizeIsoDateOnly(value) {
+  const clean = typeof value === 'string' ? value.trim() : '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : '';
+}
+
+function sanitizeLastTweakOutcome(value) {
+  const clean = typeof value === 'string' ? value.trim() : '';
+  return ['kept', 'partial', 'busy'].includes(clean) ? clean : '';
+}
 
 export function personalReview(review) {
   const source = review && typeof review === 'object' ? review : {};
@@ -85,6 +100,11 @@ export function personalReview(review) {
     reflections,
     activeExperiment: sanitizeExperimentState(source.activeExperiment),
     experimentHistory: sanitizeExperimentHistory(source.experimentHistory),
+    currentSeason: typeof source.currentSeason === 'string' ? source.currentSeason.trim().slice(0, 80) : '',
+    reviewedOn: sanitizeIsoDateOnly(source.reviewedOn),
+    lastTweakOutcome: sanitizeLastTweakOutcome(source.lastTweakOutcome),
+    weeklyCommitments: sanitizeWeeklyCommitments(source.weeklyCommitments),
+    quietWeek: sanitizeQuietWeek(source.quietWeek),
     listSaved: true,
   };
 }
@@ -96,23 +116,41 @@ export function samePersonalReview(left, right) {
       review.reviewDate,
       review.checks.map(({ text, done }) => [text, Boolean(done)]),
       Object.entries(review.reflections).filter(([, value]) => value !== '').sort(),
+      review.activeExperiment,
+      review.experimentHistory,
+      review.currentSeason,
+      review.reviewedOn,
+      review.lastTweakOutcome,
+      review.weeklyCommitments,
+      review.quietWeek,
     ];
   };
   return JSON.stringify(comparable(left)) === JSON.stringify(comparable(right));
 }
 
 export function rebasePersonalReview(base, draft, saved) {
+  const baseReview = personalReview(base);
+  const draftReview = personalReview(draft);
   const next = personalReview(saved);
-  if (base.reviewDate !== draft.reviewDate) next.reviewDate = draft.reviewDate;
-  if (JSON.stringify(base.checks) !== JSON.stringify(draft.checks)) next.checks = draft.checks;
-  for (const [field, value] of Object.entries(draft.reflections)) {
-    if ((base.reflections[field] ?? '') !== value) next.reflections[field] = value;
+  if (baseReview.reviewDate !== draftReview.reviewDate) next.reviewDate = draftReview.reviewDate;
+  if (JSON.stringify(baseReview.checks) !== JSON.stringify(draftReview.checks)) next.checks = draftReview.checks;
+  for (const [field, value] of Object.entries(draftReview.reflections)) {
+    if ((baseReview.reflections[field] ?? '') !== value) next.reflections[field] = value;
   }
-  if (JSON.stringify(base.activeExperiment ?? null) !== JSON.stringify(draft.activeExperiment ?? null)) {
-    next.activeExperiment = sanitizeExperimentState(draft.activeExperiment);
+  if (JSON.stringify(baseReview.activeExperiment ?? null) !== JSON.stringify(draftReview.activeExperiment ?? null)) {
+    next.activeExperiment = sanitizeExperimentState(draftReview.activeExperiment);
   }
-  if (JSON.stringify(base.experimentHistory ?? []) !== JSON.stringify(draft.experimentHistory ?? [])) {
-    next.experimentHistory = sanitizeExperimentHistory(draft.experimentHistory);
+  if (JSON.stringify(baseReview.experimentHistory ?? []) !== JSON.stringify(draftReview.experimentHistory ?? [])) {
+    next.experimentHistory = sanitizeExperimentHistory(draftReview.experimentHistory);
+  }
+  if (baseReview.currentSeason !== draftReview.currentSeason) next.currentSeason = draftReview.currentSeason;
+  if (baseReview.reviewedOn !== draftReview.reviewedOn) next.reviewedOn = draftReview.reviewedOn;
+  if (baseReview.lastTweakOutcome !== draftReview.lastTweakOutcome) next.lastTweakOutcome = draftReview.lastTweakOutcome;
+  if (JSON.stringify(baseReview.weeklyCommitments) !== JSON.stringify(draftReview.weeklyCommitments)) {
+    next.weeklyCommitments = sanitizeWeeklyCommitments(draftReview.weeklyCommitments);
+  }
+  if (JSON.stringify(baseReview.quietWeek ?? null) !== JSON.stringify(draftReview.quietWeek ?? null)) {
+    next.quietWeek = sanitizeQuietWeek(draftReview.quietWeek);
   }
   return next;
 }
@@ -159,6 +197,21 @@ export function applyPersonalReview(current, saved) {
     experimentHistory: Object.hasOwn(saved, 'experimentHistory')
       ? sanitizeExperimentHistory(saved.experimentHistory)
       : sanitizeExperimentHistory(base.experimentHistory),
+    currentSeason: Object.hasOwn(saved, 'currentSeason')
+      ? (typeof saved.currentSeason === 'string' ? saved.currentSeason.trim().slice(0, 80) : '')
+      : (typeof base.currentSeason === 'string' ? base.currentSeason.trim().slice(0, 80) : ''),
+    reviewedOn: Object.hasOwn(saved, 'reviewedOn')
+      ? sanitizeIsoDateOnly(saved.reviewedOn)
+      : sanitizeIsoDateOnly(base.reviewedOn),
+    lastTweakOutcome: Object.hasOwn(saved, 'lastTweakOutcome')
+      ? sanitizeLastTweakOutcome(saved.lastTweakOutcome)
+      : sanitizeLastTweakOutcome(base.lastTweakOutcome),
+    weeklyCommitments: Object.hasOwn(saved, 'weeklyCommitments')
+      ? sanitizeWeeklyCommitments(saved.weeklyCommitments)
+      : sanitizeWeeklyCommitments(base.weeklyCommitments),
+    quietWeek: Object.hasOwn(saved, 'quietWeek')
+      ? sanitizeQuietWeek(saved.quietWeek)
+      : sanitizeQuietWeek(base.quietWeek),
     listSaved: true,
   };
 }

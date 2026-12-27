@@ -6,10 +6,96 @@
 
 const PRESET_LABELS = Object.freeze({
   trim_or_floor: 'Trim target or add a floor',
+  raise_slightly: 'Raise slightly',
   weekly_frequency: 'Set a weekly goal',
   shift_time: 'Shift start time +30 min',
   pause_week: 'Pause for 1 week',
 });
+
+function parseIsoDay(value) {
+  const match = String(value || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+}
+
+function daysBetween(startDate, endDate) {
+  if (!startDate || !endDate) return null;
+  return Math.floor((endDate.getTime() - startDate.getTime()) / 86400000);
+}
+
+/**
+ * Four-path drift tip (Silva Ch. 20, calm framing).
+ * Flags when 4+ active habits started in the last 14 days while kept rate < 50%.
+ */
+export function detectDriftTip({ habits = [], weekHabits = [], today = '' } = {}) {
+  const todayObj = parseIsoDay(today);
+  if (!todayObj) return null;
+  const recentAdded = (Array.isArray(habits) ? habits : []).filter((habit) => {
+    if (!habit || habit.archived === true) return false;
+    const rawOrigin = String(habit.startsOn || habit.createdAt || habit.created_at || '').slice(0, 10);
+    const origin = parseIsoDay(rawOrigin);
+    if (!origin) return false;
+    const age = daysBetween(origin, todayObj);
+    return age !== null && age >= 0 && age <= 14;
+  });
+  if (recentAdded.length < 4) return null;
+  let kept = 0;
+  let missed = 0;
+  for (const row of Array.isArray(weekHabits) ? weekHabits : []) {
+    if (!row) continue;
+    kept += Math.max(0, Number(row.kept) || 0);
+    missed += Math.max(0, Number(row.missed) || 0);
+  }
+  const total = kept + missed;
+  if (total < 4 || kept / total >= 0.5) return null;
+  return {
+    kind: 'drift',
+    recentCount: recentAdded.length,
+    message: 'You added several habits recently and less than half were kept this week. Consider steadying what you have before adding more.',
+  };
+}
+
+/**
+ * Graceful 14-day re-entry helper.
+ * Never reads private reflection notes or currentSeason.
+ */
+export function detectReentryHabits({ habits = [], checkIns = [], today = '' } = {}) {
+  const todayObj = parseIsoDay(today);
+  if (!todayObj) return [];
+  const todayKey = `${todayObj.getFullYear()}-${String(todayObj.getMonth() + 1).padStart(2, '0')}-${String(todayObj.getDate()).padStart(2, '0')}`;
+  const lastKeptByHabit = new Map();
+  for (const row of Array.isArray(checkIns) ? checkIns : []) {
+    if (!row) continue;
+    if (String(row.completion_tier || 'full').trim().toLowerCase() === 'partial') continue;
+    const id = String(row.habit_id ?? row.habitId ?? '').trim();
+    const dayStr = String(row.completed_on || '').slice(0, 10);
+    if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(dayStr)) continue;
+    const prev = lastKeptByHabit.get(id);
+    if (!prev || dayStr > prev) lastKeptByHabit.set(id, dayStr);
+  }
+
+  const out = [];
+  for (const habit of Array.isArray(habits) ? habits : []) {
+    if (!habit || !habit.id || habit.archived === true) continue;
+    if (String(habit.pausedUntil || '').slice(0, 10) >= todayKey) continue;
+    if (Array.isArray(habit.skippedDates) && habit.skippedDates.includes(todayKey)) continue;
+    const id = String(habit.id);
+    const referenceStr = lastKeptByHabit.get(id) || String(habit.startsOn || habit.createdAt || habit.created_at || '').slice(0, 10);
+    const refDate = parseIsoDay(referenceStr);
+    if (!refDate) continue;
+    const quietDays = daysBetween(refDate, todayObj);
+    if (quietDays === null || quietDays < 14) continue;
+    out.push({
+      id,
+      name: String(habit.name || id),
+      quietDays,
+      options: ['restart_small', 'move_time', 'archive'],
+    });
+  }
+  return out
+    .sort((a, b) => b.quietDays - a.quietDays || a.name.localeCompare(b.name))
+    .slice(0, 3);
+}
 
 function isQuantHabit(habit) {
   if (!habit) return false;

@@ -15,15 +15,25 @@ import {
   TrendingUp,
 } from 'lucide-vue-next';
 import {
+  MAX_QUIET_WEEK_CORE_HABITS,
+  MAX_WEEKLY_COMMITMENTS,
   buildExperimentDraft,
   compareWeekCounts,
+  countRepeatedCommitment,
+  defaultRaiseTargetForExperiment,
   defaultStartTimeForExperiment,
   defaultTrimTargetForExperiment,
   defaultWeeklyTargetForExperiment,
+  detectHabitStageNote,
   detectRevertConflicts,
+  isQuietWeekActive,
   pickKeepDoingHabit,
 } from '../../lib/weeklyExperiment.js';
-import { buildPrivateReviewInsight } from '../../lib/reviewAssistant.js';
+import {
+  buildPrivateReviewInsight,
+  detectDriftTip,
+  detectReentryHabits,
+} from '../../lib/reviewAssistant.js';
 
 const props = defineProps({
   weeklyReview: { type: Object, required: true },
@@ -45,9 +55,11 @@ const props = defineProps({
   lastWeek: { type: Object, default: null },
   habitComparisons: { type: Object, default: () => ({}) },
   habits: { type: Array, default: () => [] },
+  checkIns: { type: Array, default: () => [] },
   todayDate: { type: String, default: '' },
   weekStartDay: { type: String, default: 'mon' },
   experimentSaving: Boolean,
+  quietWeekSaving: Boolean,
   experimentMessage: { type: String, default: '' },
   experimentError: Boolean,
 });
@@ -58,6 +70,8 @@ const emit = defineEmits([
   'apply-experiment',
   'keep-experiment',
   'revert-experiment',
+  'apply-quiet-week',
+  'restore-quiet-week',
   'toast',
 ]);
 
@@ -151,7 +165,13 @@ const expTargetValue = ref(1);
 const expFloorLabel = ref('2-minute version');
 const expFloorPoints = ref(1);
 const expSubMode = ref('trim'); // 'trim' | 'floor'
+const expRaiseTarget = ref(2);
+const expRaiseNote = ref('');
 const showRevertConfirm = ref(false);
+const quietCoreIds = ref([]);
+const quietIncludeToday = ref(false);
+const newCommitmentText = ref('');
+const newCommitmentBucket = ref('tweak');
 
 const selectedExperimentHabit = computed(() => (
   activeHabits.value.find((h) => String(h.id) === String(experimentHabitId.value)) || null
@@ -172,6 +192,8 @@ const syncPresetDefaults = (habit) => {
   const isQuant = (mode === 'count' || mode === 'duration') && Number(habit.targetValue) > 0;
   expSubMode.value = isQuant ? 'trim' : 'floor';
   expTargetValue.value = isQuant ? defaultTrimTargetForExperiment(habit) : 1;
+  expRaiseTarget.value = isQuant ? defaultRaiseTargetForExperiment(habit) : 2;
+  expRaiseNote.value = habit.floorLabel || '';
   expFloorLabel.value = habit.floorLabel || '2-minute version';
   const maxPts = Math.max(1, Math.round(Number(habit.points) || 1));
   expFloorPoints.value = habit.floorPoints ? Math.min(maxPts, Number(habit.floorPoints)) : (maxPts <= 1 ? 1 : Math.max(1, Math.ceil(maxPts / 2)));
@@ -201,6 +223,7 @@ const presetOptions = [
   { value: 'shift_time', label: 'Shift start time' },
   { value: 'weekly_frequency', label: 'Lower weekly frequency' },
   { value: 'trim_or_floor', label: 'Trim target / floor' },
+  { value: 'raise_slightly', label: 'Raise slightly' },
   { value: 'pause_week', label: 'Pause 1 week' },
 ];
 
@@ -220,13 +243,179 @@ const experimentPreview = computed(() => {
       startTime: expStartTime.value,
       weeklyTarget: expWeeklyTarget.value,
       mode: expSubMode.value,
-      targetValue: expTargetValue.value,
-      floorLabel: expFloorLabel.value,
+      targetValue: experimentPreset.value === 'raise_slightly' ? expRaiseTarget.value : expTargetValue.value,
+      floorLabel: experimentPreset.value === 'raise_slightly' ? expRaiseNote.value : expFloorLabel.value,
       floorPoints: expFloorPoints.value,
     },
     baseline,
   });
 });
+
+const quietWeekState = computed(() => props.weeklyReview?.quietWeek || null);
+const quietWeekActive = computed(() => isQuietWeekActive(quietWeekState.value, props.todayDate));
+const quietCoreLabels = computed(() => {
+  const ids = new Set(quietWeekState.value?.coreHabitIds || []);
+  return activeHabits.value.filter((h) => ids.has(String(h.id))).map((h) => h.name);
+});
+
+watch(
+  activeHabits,
+  (list) => {
+    const valid = new Set(list.map((h) => String(h.id)));
+    const kept = quietCoreIds.value.filter((id) => valid.has(id));
+    if (kept.length !== quietCoreIds.value.length) {
+      quietCoreIds.value = kept;
+    } else if (!kept.length && quietWeekState.value?.coreHabitIds?.length) {
+      quietCoreIds.value = quietWeekState.value.coreHabitIds.filter((id) => valid.has(id)).slice(0, MAX_QUIET_WEEK_CORE_HABITS);
+    }
+  },
+  { immediate: true },
+);
+
+const toggleQuietCoreHabit = (habitId) => {
+  const id = String(habitId);
+  if (quietCoreIds.value.includes(id)) {
+    quietCoreIds.value = quietCoreIds.value.filter((entry) => entry !== id);
+    return;
+  }
+  if (quietCoreIds.value.length >= MAX_QUIET_WEEK_CORE_HABITS) return;
+  quietCoreIds.value = [...quietCoreIds.value, id];
+};
+
+const submitQuietWeek = () => {
+  if (props.quietWeekSaving || !activeHabits.value.length) return;
+  emit('apply-quiet-week', {
+    coreHabitIds: [...quietCoreIds.value],
+    includeToday: quietIncludeToday.value,
+  });
+};
+
+const currentSeasonModel = computed({
+  get: () => String(props.weeklyReview?.currentSeason || ''),
+  set: (value) => {
+    if (props.weeklyReview) props.weeklyReview.currentSeason = String(value || '').slice(0, 80);
+  },
+});
+
+const lastTweakOutcome = computed(() => String(props.weeklyReview?.lastTweakOutcome || ''));
+const setLastTweakOutcome = (value) => {
+  if (!props.weeklyReview || props.saveDisabled) return;
+  props.weeklyReview.lastTweakOutcome = lastTweakOutcome.value === value ? '' : value;
+};
+
+const weeklyCommitments = computed(() => (
+  Array.isArray(props.weeklyReview?.weeklyCommitments) ? props.weeklyReview.weeklyCommitments : []
+));
+
+const addWeeklyCommitment = () => {
+  const text = newCommitmentText.value.trim().slice(0, 120);
+  if (!text || !props.weeklyReview || props.saveDisabled || weeklyCommitments.value.length >= MAX_WEEKLY_COMMITMENTS) return;
+  const historyPool = [...weeklyCommitments.value, ...experimentHistory.value];
+  const repeatCount = countRepeatedCommitment(text, historyPool);
+  const next = [
+    ...weeklyCommitments.value,
+    {
+      id: `wc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      text,
+      bucket: newCommitmentBucket.value === 'friction' ? 'friction' : 'tweak',
+      status: 'open',
+      repeatCount,
+    },
+  ].slice(0, MAX_WEEKLY_COMMITMENTS);
+  props.weeklyReview.weeklyCommitments = next;
+  newCommitmentText.value = '';
+};
+
+const removeWeeklyCommitment = (id) => {
+  if (!props.weeklyReview || props.saveDisabled) return;
+  props.weeklyReview.weeklyCommitments = weeklyCommitments.value.filter((item) => item.id !== id);
+};
+
+const setCommitmentStatus = (item, status) => {
+  if (!item || props.saveDisabled) return;
+  item.status = status;
+};
+
+const applyPlayfulTwist = async () => {
+  if (!props.weeklyReview?.reflections || props.saveDisabled) return;
+  const habitName = selectedExperimentHabit.value?.name || 'one habit';
+  props.weeklyReview.reflections.nextWeekFocus = `Try a smaller, lighter version of "${habitName}" just once this week.`;
+  await nextTick();
+  nextWeekField.value?.focus();
+};
+
+const driftTip = computed(() => detectDriftTip({
+  habits: activeHabits.value,
+  weekHabits: props.weekHabits,
+  today: props.todayDate,
+}));
+
+const reentryHabits = computed(() => detectReentryHabits({
+  habits: activeHabits.value,
+  checkIns: props.checkIns,
+  today: props.todayDate,
+}));
+
+const plateauNote = computed(() => {
+  for (const habit of activeHabits.value) {
+    const note = detectHabitStageNote(habit, props.checkIns, props.todayDate);
+    if (note) return note;
+  }
+  return null;
+});
+
+const handleReentryChoice = async (entry, option) => {
+  const habit = activeHabits.value.find((h) => String(h.id) === String(entry.id));
+  if (!habit) return;
+  if (option === 'archive') {
+    emit('edit-habit', entry.id);
+    return;
+  }
+  experimentHabitId.value = String(entry.id);
+  if (option === 'move_time') {
+    experimentPreset.value = 'shift_time';
+  } else {
+    experimentPreset.value = 'trim_or_floor';
+    expSubMode.value = 'floor';
+    expFloorLabel.value = '2-minute version';
+  }
+  syncPresetDefaults(habit);
+  if (option === 'restart_small') {
+    expSubMode.value = 'floor';
+    expFloorLabel.value = '2-minute version';
+  }
+  await nextTick();
+  experimentHabitSelect.value?.focus();
+};
+
+const isFirstWeekOfMonth = computed(() => {
+  const match = String(props.todayDate || '').match(/^\d{4}-\d{2}-(\d{2})$/);
+  return Boolean(match && Number(match[1]) <= 7);
+});
+
+const secularReflectionField = (key) => computed({
+  get: () => String(props.weeklyReview?.reflections?.[key] || ''),
+  set: (value) => {
+    if (!props.weeklyReview) return;
+    if (!props.weeklyReview.reflections || typeof props.weeklyReview.reflections !== 'object') {
+      props.weeklyReview.reflections = {};
+    }
+    props.weeklyReview.reflections[key] = String(value || '');
+  },
+});
+
+const proudMomentNote = secularReflectionField('proudMoment');
+const whatHelpedNote = secularReflectionField('whatHelped');
+const energyBalanceNote = secularReflectionField('energyBalance');
+const weekendOpenBlockNote = secularReflectionField('weekendOpenBlock');
+const monthlyAlignmentNote = secularReflectionField('monthlyAlignment');
+const monthlyBalanceNote = secularReflectionField('monthlyBalance');
+
+const tweakOutcomeOptions = [
+  { value: 'kept', label: 'Kept' },
+  { value: 'partial', label: 'Partially kept' },
+  { value: 'busy', label: 'Busy week' },
+];
 
 const activeExperimentCurrentStats = computed(() => {
   const exp = activeExperiment.value;
@@ -429,9 +618,109 @@ const copyWhatsAppDebrief = async () => {
 
 <template>
   <div class="week-review">
+    <section class="week-card week-season" aria-label="Current season and Step 1">
+      <label class="week-season__field" for="week-current-season">
+        <span class="week-season__label">Current season <span class="week-review__muted">(optional)</span></span>
+        <input
+          id="week-current-season"
+          v-model="currentSeasonModel"
+          type="text"
+          maxlength="80"
+          placeholder="e.g. Steady recovery, launching a project, slow winter"
+          :readonly="saveDisabled"
+        />
+      </label>
+
+      <div class="week-step-one">
+        <div class="week-step-head">
+          <span class="week-step-tag">Step 1</span>
+          <h2 id="week-step-1-title">Check last week’s tweak</h2>
+        </div>
+        <div class="week-outcome-row" role="group" aria-label="How last week's tweak went">
+          <button
+            v-for="opt in tweakOutcomeOptions"
+            :key="opt.value"
+            type="button"
+            class="week-exp-preset"
+            :class="{ 'is-selected': lastTweakOutcome === opt.value }"
+            :aria-pressed="lastTweakOutcome === opt.value"
+            :disabled="saveDisabled"
+            @click="setLastTweakOutcome(opt.value)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
+
+      <details class="week-checklist-disclosure week-quiet-disclosure" :open="quietWeekActive">
+        <summary class="week-checklist-disclosure__trigger">
+          <span class="week-checklist-disclosure__title">Quiet week / Bare minimum</span>
+          <span class="week-checklist-disclosure__meta">
+            <span class="week-checklist-disclosure__count" :class="{ 'is-complete': quietWeekActive }">
+              {{ quietWeekActive ? `Active until ${quietWeekState.endOn}` : 'Optional pause' }}
+            </span>
+            <ChevronDown :size="18" class="week-checklist-disclosure__chevron" aria-hidden="true" />
+          </span>
+        </summary>
+        <div class="week-quiet-body">
+          <p class="week-review__muted">
+            Pause non-core habits for 7 days and protect just 1–3 essentials. Taking a lighter week protects consistency — past check-ins and points stay untouched.
+          </p>
+          <template v-if="quietWeekActive">
+            <p class="week-quiet-status">
+              <strong>Active through {{ quietWeekState.endOn }}</strong>
+              <span v-if="quietCoreLabels.length"> · Core: {{ quietCoreLabels.join(', ') }}</span>
+            </p>
+            <button
+              type="button"
+              class="week-review__button"
+              :disabled="quietWeekSaving"
+              @click="emit('restore-quiet-week')"
+            >
+              <RotateCcw :size="15" aria-hidden="true" />
+              <span>{{ quietWeekSaving ? 'Restoring…' : 'End quiet week early' }}</span>
+            </button>
+          </template>
+          <template v-else-if="activeHabits.length">
+            <p class="week-quiet-label">Keep up to 3 core habits active:</p>
+            <div class="week-quiet-chips" role="group" aria-label="Core habits to keep during quiet week">
+              <button
+                v-for="habit in activeHabits"
+                :key="`qw-${habit.id}`"
+                type="button"
+                class="week-exp-preset"
+                :class="{ 'is-selected': quietCoreIds.includes(String(habit.id)) }"
+                :aria-pressed="quietCoreIds.includes(String(habit.id))"
+                :disabled="quietWeekSaving || (!quietCoreIds.includes(String(habit.id)) && quietCoreIds.length >= 3)"
+                @click="toggleQuietCoreHabit(habit.id)"
+              >
+                {{ habit.name }}
+              </button>
+            </div>
+            <label class="week-quiet-today">
+              <input v-model="quietIncludeToday" type="checkbox" :disabled="quietWeekSaving" />
+              <span>Include today (off by default so today stays open)</span>
+            </label>
+            <div>
+              <button
+                type="button"
+                class="week-review__button week-review__button--primary"
+                :disabled="quietWeekSaving"
+                @click="submitQuietWeek"
+              >
+                {{ quietWeekSaving ? 'Applying…' : 'Start quiet week (7 days)' }}
+              </button>
+            </div>
+          </template>
+          <p v-else class="week-review__muted">Add a habit first to use Quiet week.</p>
+        </div>
+      </details>
+    </section>
+
     <section class="week-summary" :class="`week-summary--${weekStatus.tone}`" aria-labelledby="week-summary-title">
       <div class="week-summary__head">
         <div class="week-summary__title-group">
+          <span class="week-step-tag">Step 2 · Glance at your week</span>
           <h2 id="week-summary-title">{{ reviewTitle }}</h2>
           <p class="week-summary__caption">{{ summaryCaption }}</p>
         </div>
@@ -494,6 +783,35 @@ const copyWhatsAppDebrief = async () => {
             ({{ keepDoingHabit.kept }}/{{ keepDoingHabit.scheduled }} {{ keepDoingHabit.isWeeklyQuota ? 'this week' : 'kept' }})
           </span>
         </p>
+      </div>
+
+      <p v-if="plateauNote" class="week-stage-note" role="status">
+        <strong>{{ plateauNote.habitName }}:</strong> {{ plateauNote.message }}
+      </p>
+
+      <div v-if="driftTip" class="week-stage-note week-stage-note--drift" role="status">
+        <p>{{ driftTip.message }}</p>
+      </div>
+
+      <div v-if="reentryHabits.length" class="week-reentry" role="region" aria-label="Quiet habits ready for a gentle restart">
+        <p class="week-reentry__title">Quiet for 14+ days — restart gently when ready:</p>
+        <div v-for="entry in reentryHabits" :key="`re-${entry.id}`" class="week-reentry__row">
+          <span class="week-reentry__name">
+            <strong>{{ entry.name }}</strong>
+            <span class="week-review__muted mono-num"> · {{ entry.quietDays }}d quiet</span>
+          </span>
+          <div class="week-reentry__actions">
+            <button type="button" class="week-habit-row__btn" @click="handleReentryChoice(entry, 'restart_small')">
+              Restart small (2-min)
+            </button>
+            <button type="button" class="week-habit-row__btn" @click="handleReentryChoice(entry, 'move_time')">
+              Move time
+            </button>
+            <button type="button" class="week-habit-row__btn" @click="handleReentryChoice(entry, 'archive')">
+              Archive cleanly
+            </button>
+          </div>
+        </div>
       </div>
 
       <p v-if="unknownScheduleDays > 0" class="week-summary__hint">
@@ -588,6 +906,7 @@ const copyWhatsAppDebrief = async () => {
 
     <section class="week-card week-exp-card" aria-labelledby="week-exp-title">
       <div class="week-card__head">
+        <span class="week-step-tag">Step 3 · Pick 1–2 tweaks</span>
         <div class="week-exp-card__heading">
           <FlaskConical :size="17" aria-hidden="true" />
           <h2 id="week-exp-title">Weekly experiment</h2>
@@ -750,6 +1069,16 @@ const copyWhatsAppDebrief = async () => {
               <input id="week-exp-floor-pts" v-model.number="expFloorPoints" type="number" min="1" :max="Math.max(1, Number(selectedExperimentHabit?.points) || 1)" :disabled="experimentSaving" />
             </template>
           </div>
+          <div v-else-if="experimentPreset === 'raise_slightly'" class="week-exp-param week-exp-param--stack">
+            <label v-if="selectedHabitIsQuant" for="week-exp-raise-target">
+              Slightly higher target ({{ selectedExperimentHabit?.unit || (selectedExperimentHabit?.trackingMode === 'duration' ? 'min' : 'times') }})
+              <input id="week-exp-raise-target" v-model.number="expRaiseTarget" type="number" min="1" step="any" :disabled="experimentSaving" />
+            </label>
+            <label v-else for="week-exp-raise-note">
+              One small extra detail (optional)
+              <input id="week-exp-raise-note" v-model="expRaiseNote" type="text" maxlength="80" placeholder="e.g. pause 10 seconds before starting" :disabled="experimentSaving" />
+            </label>
+          </div>
           <p v-else class="week-exp-note">
             Skips the next 7 days starting tomorrow. Today stays open on your list, and Revert removes only those 7 skipped dates.
           </p>
@@ -759,14 +1088,24 @@ const copyWhatsAppDebrief = async () => {
           <p class="week-exp-preview__text">
             <strong>Preview:</strong> {{ experimentPreview.experiment.summary }}
           </p>
-          <button
-            type="button"
-            class="week-review__button week-review__button--primary"
-            :disabled="experimentSaving"
-            @click="submitApplyExperiment"
-          >
-            {{ experimentSaving ? 'Applying…' : 'Apply experiment' }}
-          </button>
+          <div class="week-exp-preview__btns">
+            <button
+              type="button"
+              class="week-habit-row__btn"
+              :disabled="saveDisabled"
+              @click="applyPlayfulTwist"
+            >
+              Try a playful twist
+            </button>
+            <button
+              type="button"
+              class="week-review__button week-review__button--primary"
+              :disabled="experimentSaving"
+              @click="submitApplyExperiment"
+            >
+              {{ experimentSaving ? 'Applying…' : 'Apply experiment' }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -800,6 +1139,66 @@ const copyWhatsAppDebrief = async () => {
           </li>
         </ul>
       </details>
+
+      <div class="week-commitments" aria-labelledby="week-commitments-title">
+        <div class="week-commitments__head">
+          <h3 id="week-commitments-title">1–2 weekly actions</h3>
+          <p class="week-review__muted">Keep it concrete — either a small habit tweak or removing one friction point.</p>
+        </div>
+
+        <ul v-if="weeklyCommitments.length" class="week-commitment-list">
+          <li v-for="item in weeklyCommitments" :key="item.id" class="week-commitment-row">
+            <div class="week-commitment-row__main">
+              <span class="week-commitment-badge">{{ item.bucket === 'friction' ? 'Remove friction' : 'Habit tweak' }}</span>
+              <span class="week-commitment-text">{{ item.text }}</span>
+              <button
+                type="button"
+                class="week-habit-row__btn"
+                :aria-label="`Remove action ${item.text}`"
+                :disabled="saveDisabled"
+                @click="removeWeeklyCommitment(item.id)"
+              >
+                Remove
+              </button>
+            </div>
+            <p v-if="item.repeatCount >= 3" class="week-commitment-hint">
+              This action has come up {{ item.repeatCount }} times — consider making it smaller or trying another angle.
+            </p>
+            <div class="week-commitment-statuses" role="group" :aria-label="`Status for ${item.text}`">
+              <button
+                v-for="st in ['open', 'kept', 'partial', 'missed']"
+                :key="`${item.id}-${st}`"
+                type="button"
+                class="week-exp-preset week-exp-preset--compact"
+                :class="{ 'is-selected': item.status === st }"
+                :aria-pressed="item.status === st"
+                :disabled="saveDisabled"
+                @click="setCommitmentStatus(item, st)"
+              >
+                {{ st === 'open' ? 'Open' : st === 'kept' ? 'Kept' : st === 'partial' ? 'Partial' : 'Missed' }}
+              </button>
+            </div>
+          </li>
+        </ul>
+
+        <form v-if="weeklyCommitments.length < 2" class="week-commitment-form" @submit.prevent="addWeeklyCommitment">
+          <input
+            v-model="newCommitmentText"
+            type="text"
+            maxlength="120"
+            placeholder="e.g. Leave shoes by the door before dinner"
+            aria-label="New weekly action"
+            :disabled="saveDisabled"
+          />
+          <select v-model="newCommitmentBucket" aria-label="Action type" :disabled="saveDisabled">
+            <option value="tweak">Habit tweak</option>
+            <option value="friction">Remove friction</option>
+          </select>
+          <button type="submit" class="week-review__button" :disabled="saveDisabled || !newCommitmentText.trim()">
+            Add action
+          </button>
+        </form>
+      </div>
     </section>
 
     <section class="week-card" aria-labelledby="week-notes-title">
@@ -873,6 +1272,42 @@ const copyWhatsAppDebrief = async () => {
               placeholder="Pace, sleep quality, stress, or focus..."
               :readonly="saveDisabled"
             ></textarea>
+          </label>
+          <label class="week-field">
+            <span class="week-field__label"><span>One small win I want to remember</span></span>
+            <textarea v-model="proudMomentNote" rows="2" placeholder="Optional private reflection..." :readonly="saveDisabled"></textarea>
+          </label>
+          <label class="week-field">
+            <span class="week-field__label"><span>What made a habit easier this week?</span></span>
+            <textarea v-model="whatHelpedNote" rows="2" placeholder="A cue, place, or smaller step that helped..." :readonly="saveDisabled"></textarea>
+          </label>
+          <label class="week-field">
+            <span class="week-field__label"><span>What gave energy vs. drained it?</span></span>
+            <textarea v-model="energyBalanceNote" rows="2" placeholder="Notice without judging..." :readonly="saveDisabled"></textarea>
+          </label>
+          <label class="week-field">
+            <span class="week-field__label"><span>Optional unstructured hour this weekend</span></span>
+            <input v-model="weekendOpenBlockNote" type="text" maxlength="120" placeholder="e.g. Saturday morning walk with no agenda" :readonly="saveDisabled" />
+          </label>
+        </div>
+      </details>
+
+      <details class="week-checklist-disclosure week-monthly-disclosure" :open="isFirstWeekOfMonth">
+        <summary class="week-checklist-disclosure__trigger">
+          <span class="week-checklist-disclosure__title">Monthly alignment &amp; balance check</span>
+          <span class="week-checklist-disclosure__meta">
+            <span class="week-checklist-disclosure__count">{{ isFirstWeekOfMonth ? 'First week' : 'Optional' }}</span>
+            <ChevronDown :size="18" class="week-checklist-disclosure__chevron" aria-hidden="true" />
+          </span>
+        </summary>
+        <div class="week-review__notes week-notes-disclosure__body">
+          <label class="week-field">
+            <span class="week-field__label"><span>Does this list still reflect what you chose?</span></span>
+            <textarea v-model="monthlyAlignmentNote" rows="2" placeholder="Keep what fits, set down what doesn't..." :readonly="saveDisabled"></textarea>
+          </label>
+          <label class="week-field">
+            <span class="week-field__label"><span>Is any habit taking energy from sleep, rest, or people you care about?</span></span>
+            <textarea v-model="monthlyBalanceNote" rows="2" placeholder="Protect recovery and relationships first..." :readonly="saveDisabled"></textarea>
           </label>
         </div>
       </details>
@@ -2199,6 +2634,202 @@ const copyWhatsAppDebrief = async () => {
   color: var(--phase-morning-ink);
 }
 
+.week-season {
+  display: grid;
+  gap: 1rem;
+}
+
+.week-season__field {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.week-season__label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--wr-ink);
+}
+
+.week-season__field input,
+.week-commitment-form input,
+.week-commitment-form select {
+  min-height: 2.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--wr-line);
+  border-radius: 12px;
+  background: var(--surface-card);
+  color: var(--wr-ink);
+  font: inherit;
+}
+
+.week-step-one {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.week-step-head {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.week-step-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.week-step-tag {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--wr-muted);
+}
+
+.week-outcome-row,
+.week-quiet-chips,
+.week-reentry__actions,
+.week-exp-preview__btns,
+.week-commitment-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.week-quiet-body {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem 0 0.25rem;
+}
+
+.week-quiet-status,
+.week-quiet-label {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--wr-ink);
+}
+
+.week-quiet-today {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  font-size: 0.875rem;
+  color: var(--wr-ink);
+}
+
+.week-stage-note {
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--wr-line);
+  border-radius: 12px;
+  background: var(--surface-card);
+  color: var(--wr-ink);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.week-stage-note p {
+  margin: 0;
+}
+
+.week-reentry {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+  padding: 0.85rem;
+  border: 1px solid var(--wr-line);
+  border-radius: 14px;
+  background: var(--surface-card);
+}
+
+.week-reentry__title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--wr-ink);
+}
+
+.week-reentry__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.week-commitments {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--wr-line);
+}
+
+.week-commitments__head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.week-commitments__head p {
+  margin: 0.2rem 0 0;
+}
+
+.week-commitment-list {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.week-commitment-row {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  border: 1px solid var(--wr-line);
+  border-radius: 12px;
+  background: var(--surface-card);
+}
+
+.week-commitment-row__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.week-commitment-badge {
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface-card));
+  color: var(--wr-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.week-commitment-text {
+  flex: 1 1 12rem;
+  color: var(--wr-ink);
+  font-size: 0.9rem;
+}
+
+.week-commitment-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--wr-muted);
+}
+
+.week-commitment-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.5rem;
+}
+
+.week-exp-preset--compact {
+  min-height: 2.75rem;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.82rem;
+}
+
 .week-review :is(button, textarea, select, summary, input):focus-visible {
   outline: 2px solid var(--wr-focus);
   outline-offset: 2px;
@@ -2225,6 +2856,10 @@ const copyWhatsAppDebrief = async () => {
   .week-share__actions {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .week-commitment-form {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

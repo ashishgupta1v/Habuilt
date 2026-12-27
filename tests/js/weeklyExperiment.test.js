@@ -6,9 +6,14 @@ import {
   appendExperimentHistory,
   applyExperimentRevert,
   buildExperimentDraft,
+  buildQuietWeekDraft,
   compareWeekCounts,
+  countRepeatedCommitment,
+  detectHabitStageNote,
   detectRevertConflicts,
+  isQuietWeekActive,
   pickKeepDoingHabit,
+  restoreQuietWeek,
   sanitizeExperimentHistory,
 } from '../../resources/js/lib/weeklyExperiment.js';
 
@@ -131,4 +136,87 @@ test('sundayReview mirrors last_week same-elapsed-days across month boundary and
   const unknownCmp = compareWeekCounts({ ...summary, unknown_schedule_days: 1 }, summary.last_week);
   assert.equal(unknownCmp.ratesComparable, false);
   assert.equal(unknownCmp.rateDelta, null);
+});
+
+test('raise_slightly increments quantitative target by stepValue and reverts cleanly', () => {
+  const quant = { id: 'walk', name: 'Walk', trackingMode: 'duration', targetValue: 15, stepValue: 5, unit: 'min', points: 2 };
+  const raised = buildExperimentDraft({ habit: quant, preset: 'raise_slightly', today: '2026-12-27' });
+  assert.equal(raised.nextHabit.targetValue, 20);
+  assert.match(raised.experiment.summary, /15 to 20 min/);
+  const reverted = applyExperimentRevert([raised.nextHabit], raised.experiment);
+  assert.equal(reverted.habits[0].targetValue, 15);
+
+  const binary = { id: 'stretch', name: 'Stretch', points: 1 };
+  const binaryRaised = buildExperimentDraft({ habit: binary, preset: 'raise_slightly', today: '2026-12-27', params: { floorLabel: 'Hold 10s longer' } });
+  assert.equal(binaryRaised.nextHabit.floorLabel, 'Hold 10s longer');
+});
+
+test('quiet week pauses non-core habits, supports includeToday, and guards overlap with pause_week experiment', () => {
+  const habits = [
+    { id: 'core-1', name: 'Water', points: 1, skippedDates: [] },
+    { id: 'core-2', name: 'Sleep', points: 1 },
+    { id: 'core-3', name: 'Walk', points: 1 },
+    { id: 'other', name: 'Read', points: 2, skippedDates: ['2026-12-01'] },
+    { id: 'extra', name: 'Journal', points: 1 },
+  ];
+
+  // Default window starts tomorrow (+1..+7) and caps core habits at 3.
+  const built = buildQuietWeekDraft(habits, ['core-1', 'core-2', 'core-3', 'extra'], '2026-12-27');
+  assert.equal(built.quietWeek.startedOn, '2026-12-28');
+  assert.equal(built.quietWeek.endOn, '2027-01-03');
+  assert.deepEqual(built.quietWeek.coreHabitIds, ['core-1', 'core-2', 'core-3']);
+  assert.equal(built.nextHabits.find((h) => h.id === 'core-1').skippedDates.length, 0);
+  assert.equal(built.nextHabits.find((h) => h.id === 'other').skippedDates.includes('2026-12-27'), false);
+  assert.equal(built.nextHabits.find((h) => h.id === 'other').skippedDates.includes('2026-12-28'), true);
+  assert.equal(built.nextHabits.find((h) => h.id === 'extra').skippedDates.includes('2026-12-28'), true);
+  assert.equal(isQuietWeekActive(built.quietWeek, '2026-12-27'), true);
+  assert.equal(isQuietWeekActive(built.quietWeek, '2027-01-04'), false);
+
+  // includeToday shifts window to 0..+6.
+  const builtToday = buildQuietWeekDraft(habits, ['core-1'], '2026-12-27', { includeToday: true });
+  assert.equal(builtToday.quietWeek.startedOn, '2026-12-27');
+  assert.equal(builtToday.quietWeek.endOn, '2027-01-02');
+  assert.equal(builtToday.nextHabits.find((h) => h.id === 'other').skippedDates.includes('2026-12-27'), true);
+
+  // Overlap guard: active pause_week experiment owns 2026-12-28..2027-01-03 on 'other'.
+  const pauseExp = {
+    id: 'exp-p',
+    habitId: 'other',
+    habitName: 'Read',
+    preset: 'pause_week',
+    summary: 'Pause',
+    startedOn: '2026-12-27',
+    weekStartDay: 'mon',
+    addedSkippedDates: ['2026-12-28', '2026-12-29'],
+  };
+  const restored = restoreQuietWeek(built.nextHabits, built.quietWeek, pauseExp);
+  const otherAfterQuietRestore = restored.find((h) => h.id === 'other');
+  assert.equal(otherAfterQuietRestore.skippedDates.includes('2026-12-01'), true);
+  assert.equal(otherAfterQuietRestore.skippedDates.includes('2026-12-28'), true);
+  assert.equal(otherAfterQuietRestore.skippedDates.includes('2026-12-29'), true);
+  assert.equal(otherAfterQuietRestore.skippedDates.includes('2026-12-30'), false);
+
+  // Reverse guard: reverting pause_week experiment keeps dates owned by quietWeek.
+  const expReverted = applyExperimentRevert(built.nextHabits, pauseExp, built.quietWeek);
+  assert.equal(expReverted.habits.find((h) => h.id === 'other').skippedDates.includes('2026-12-28'), true);
+});
+
+test('countRepeatedCommitment detects 3+ repeats and detectHabitStageNote flags week 2-4 plateau', () => {
+  const repeats = countRepeatedCommitment('Leave shoes by the door', [
+    { text: 'Leave shoes by the door' },
+    { summary: 'leave shoes by the door after dinner' },
+  ]);
+  assert.equal(repeats, 3);
+
+  const stage = detectHabitStageNote(
+    { id: 'run', name: 'Easy run', startsOn: '2026-12-07' },
+    [
+      { habit_id: 'run', completed_on: '2026-12-18', completion_tier: 'full' },
+      { habit_id: 'run', completed_on: '2026-12-20', completion_tier: 'full' },
+      { habit_id: 'run', completed_on: '2026-12-23', completion_tier: 'full' },
+    ],
+    '2026-12-27',
+  );
+  assert.equal(stage?.stage, 'plateau');
+  assert.match(stage?.message || '', /Weeks 2–4/);
 });
