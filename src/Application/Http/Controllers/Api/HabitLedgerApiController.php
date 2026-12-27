@@ -717,12 +717,28 @@ final class HabitLedgerApiController
             return $userId;
         }
 
+        $hasExpiresAt = Schema::hasColumn('partner_connections', 'expires_at');
         $records = DB::table('partner_connections')
             ->where(function ($query) use ($userId): void {
                 $query->where('user_id', $userId)
                     ->orWhere('partner_user_id', $userId);
             })
-            ->get();
+            ->get()
+            ->map(static function (object $row) use ($hasExpiresAt): object {
+                $status = strtolower((string) ($row->status ?? ''));
+                if ($status === 'pending') {
+                    $expiresRaw = $hasExpiresAt ? ($row->expires_at ?? null) : null;
+                    $expiry = $expiresRaw
+                        ? \Illuminate\Support\Carbon::parse((string) $expiresRaw, 'UTC')
+                        : \Illuminate\Support\Carbon::parse((string) ($row->updated_at ?? $row->created_at ?? now()), 'UTC')->addDays(7);
+                    $row->expires_at = $expiry->toIso8601ZuluString();
+                    $row->is_expired = $expiry->isPast();
+                } else {
+                    $row->is_expired = false;
+                }
+
+                return $row;
+            });
 
         return response()->json($records);
     }
@@ -763,13 +779,20 @@ final class HabitLedgerApiController
             'updated_at' => now(),
         ];
 
+        $hasExpiresAt = Schema::hasColumn('partner_connections', 'expires_at');
         if ($existing !== null) {
+            if ($hasExpiresAt && strtolower((string) ($existing->status ?? '')) === 'pending') {
+                $curExp = $existing->expires_at ?? null;
+                if (!$curExp || \Illuminate\Support\Carbon::parse((string) $curExp, 'UTC')->isPast()) {
+                    $fields['expires_at'] = now()->utc()->addDays(7);
+                }
+            }
             DB::table('partner_connections')->where('id', $existing->id)->update($fields);
 
             return response()->json(['success' => true]);
         }
 
-        DB::table('partner_connections')->insert([
+        $insertRow = [
             'id' => (string) Str::uuid(),
             'user_id' => $userId,
             'invite_code' => $inviteCode,
@@ -777,7 +800,11 @@ final class HabitLedgerApiController
             'status' => 'pending',
             'created_at' => now(),
             ...$fields,
-        ]);
+        ];
+        if ($hasExpiresAt) {
+            $insertRow['expires_at'] = now()->utc()->addDays(7);
+        }
+        DB::table('partner_connections')->insert($insertRow);
 
         return response()->json(['success' => true]);
     }
@@ -841,6 +868,16 @@ final class HabitLedgerApiController
             if ($status === 'revoked' || str_starts_with($inviteCode, 'PAIRED-')) {
                 return response()->json(['error' => 'That invitation is closed.'], 409);
             }
+            if ($status === 'pending') {
+                $hasExpiresAt = Schema::hasColumn('partner_connections', 'expires_at');
+                $expiresRaw = $hasExpiresAt ? ($existing->expires_at ?? null) : null;
+                $expiry = $expiresRaw
+                    ? \Illuminate\Support\Carbon::parse((string) $expiresRaw, 'UTC')
+                    : \Illuminate\Support\Carbon::parse((string) ($existing->updated_at ?? $existing->created_at ?? now()), 'UTC')->addDays(7);
+                if ($expiry->isPast()) {
+                    return response()->json(['error' => 'That invite code has expired. Ask your partner for a new one.'], 410);
+                }
+            }
             if ($currentPartner !== '' && $currentPartner !== $userId && in_array($status, ['connected', 'accepted'], true)) {
                 return response()->json(['error' => 'That invite is already paired.'], 409);
             }
@@ -893,6 +930,30 @@ final class HabitLedgerApiController
     }
 
     /**
+     * Cancel only the caller's pending invite rows without touching any connected pair.
+     */
+    public function cancelPartnerInvite(Request $request): JsonResponse
+    {
+        $userId = $this->actor($request);
+        if ($userId instanceof JsonResponse) {
+            return $userId;
+        }
+
+        $updated = 0;
+        if (Schema::hasTable('partner_connections')) {
+            $updated = DB::table('partner_connections')
+                ->where('user_id', $userId)
+                ->whereRaw('lower(status) = ?', ['pending'])
+                ->update([
+                    'status' => 'revoked',
+                    'updated_at' => now(),
+                ]);
+        }
+
+        return response()->json(['success' => true, 'updated' => $updated]);
+    }
+
+    /**
      * Mark every connection where the caller is a party as revoked.
      */
     public function revokePartnerConnections(Request $request): JsonResponse
@@ -903,6 +964,15 @@ final class HabitLedgerApiController
         }
 
         $updated = 0;
+        if (Schema::hasTable('partner_signals')) {
+            DB::table('partner_signals')
+                ->where(function ($query) use ($userId): void {
+                    $query->where('sender_id', $userId)
+                        ->orWhere('recipient_id', $userId);
+                })
+                ->delete();
+        }
+
         if (Schema::hasTable('partner_connections')) {
             $updated = DB::table('partner_connections')
                 ->where(function ($query) use ($userId): void {
@@ -970,6 +1040,15 @@ final class HabitLedgerApiController
             if (Schema::hasTable($table)) {
                 DB::table($table)->where('user_id', $userId)->delete();
             }
+        }
+
+        if (Schema::hasTable('partner_signals')) {
+            DB::table('partner_signals')
+                ->where(function ($query) use ($userId): void {
+                    $query->where('sender_id', $userId)
+                        ->orWhere('recipient_id', $userId);
+                })
+                ->delete();
         }
 
         if (Schema::hasTable('partner_connections')) {

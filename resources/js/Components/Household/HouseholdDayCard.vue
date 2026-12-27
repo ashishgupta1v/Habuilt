@@ -1,7 +1,16 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue';
-import { Check, Heart, Moon, Sun, Sunrise, UserRound } from 'lucide-vue-next';
+import { computed, onMounted, ref, watch } from 'vue';
+import { Check, Heart, Moon, Sun, Sunrise, UserRound, X } from 'lucide-vue-next';
 import { callLocalApi } from '@/lib/apiClient';
+import {
+  dismissPartnerSignal,
+  getPartnerSignals,
+  sendPartnerSignal,
+} from '@/lib/partnerPairing';
+import {
+  PARTNER_NUDGE_PRESET,
+  PARTNER_REACTION_PRESETS,
+} from '@/lib/partnerRefinements';
 
 const props = defineProps({
   partnerStatus: { type: String, default: null },
@@ -27,6 +36,13 @@ const ready = ref(false);
 const day = ref(null);
 const selectedType = ref('home');
 const selectedAnchors = ref([]);
+const incomingSignals = ref([]);
+const sentSignals = ref([]);
+const signalBusy = ref(false);
+const signalFeedback = ref('');
+
+const sentReactionCode = computed(() => sentSignals.value.find((s) => s.kind === 'reaction')?.code || '');
+const nudgeSentToday = computed(() => sentSignals.value.some((s) => s.kind === 'nudge'));
 
 const todayKey = () => {
   const now = new Date();
@@ -69,6 +85,47 @@ const loadDay = async () => {
   selectedType.value = normalizeType(data.you.day_type || props.suggestedDayType);
   selectedAnchors.value = (data.your_anchors || []).map((anchor) => anchor.key);
   ready.value = true;
+  await loadSignals();
+};
+
+const loadSignals = async () => {
+  const sig = await getPartnerSignals();
+  if (!sig || sig.error || !sig.connected) {
+    incomingSignals.value = [];
+    sentSignals.value = [];
+    return;
+  }
+  incomingSignals.value = Array.isArray(sig.incoming) ? sig.incoming : [];
+  sentSignals.value = Array.isArray(sig.sent) ? sig.sent : [];
+};
+
+const handleSendSignal = async (kind, code, label) => {
+  if (signalBusy.value) return;
+  signalBusy.value = true;
+  signalFeedback.value = '';
+  try {
+    const res = await sendPartnerSignal(kind, code);
+    if (!res?.success || !res.signal) {
+      signalFeedback.value = res?.error || 'Could not send right now.';
+      return;
+    }
+    const next = sentSignals.value.filter((s) => s.kind !== kind);
+    next.push(res.signal);
+    sentSignals.value = next;
+    signalFeedback.value = kind === 'nudge' ? 'Gentle nudge sent for today.' : `Sent: ${label}`;
+  } finally {
+    signalBusy.value = false;
+  }
+};
+
+const handleDismissSignal = async (id) => {
+  if (!id) return;
+  const previous = [...incomingSignals.value];
+  incomingSignals.value = incomingSignals.value.filter((s) => s.id !== id);
+  const res = await dismissPartnerSignal(id);
+  if (!res?.success) {
+    incomingSignals.value = previous;
+  }
 };
 
 const saveDay = async () => {
@@ -114,6 +171,27 @@ onMounted(loadDay);
     <p v-else-if="unavailable" class="household-day__note">A shared day appears once a pairing is accepted in Account &gt; Partner.</p>
 
     <template v-else-if="day">
+      <div
+        v-for="signal in incomingSignals"
+        :key="signal.id"
+        class="household-day__signal-banner"
+        role="status"
+        aria-live="polite"
+        data-partner-incoming-signal
+      >
+        <span>
+          <strong>Partner:</strong> {{ signal.label }}
+        </span>
+        <button
+          type="button"
+          class="household-day__signal-dismiss"
+          aria-label="Dismiss partner note"
+          @click="handleDismissSignal(signal.id)"
+        >
+          <X :size="15" aria-hidden="true" />
+        </button>
+      </div>
+
       <div class="household-day__grid">
         <article class="household-day__person household-day__person--you">
           <div class="household-day__person-top">
@@ -138,6 +216,30 @@ onMounted(loadDay);
           <strong class="household-day__status" :class="`household-day__status--${statusTone(partnerStatus)}`">
             {{ statusLabel(partnerStatus) }}
           </strong>
+          <div v-if="partnerStatus === 'kept'" class="household-day__reactions" role="group" aria-label="Send encouragement">
+            <button
+              v-for="preset in PARTNER_REACTION_PRESETS"
+              :key="preset.code"
+              type="button"
+              class="household-day__chip"
+              :class="{ 'is-on': sentReactionCode === preset.code }"
+              :aria-pressed="sentReactionCode === preset.code"
+              :disabled="signalBusy"
+              @click="handleSendSignal('reaction', preset.code, preset.label)"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+          <button
+            v-else-if="partnerStatus === 'not_yet'"
+            type="button"
+            class="household-day__chip"
+            :disabled="signalBusy || nudgeSentToday"
+            @click="handleSendSignal(PARTNER_NUDGE_PRESET.kind, PARTNER_NUDGE_PRESET.code, PARTNER_NUDGE_PRESET.label)"
+          >
+            {{ nudgeSentToday ? 'Nudge sent today' : 'Send a gentle nudge' }}
+          </button>
+          <p v-if="signalFeedback" class="household-day__signal-feedback" role="status">{{ signalFeedback }}</p>
         </article>
       </div>
 
@@ -400,9 +502,72 @@ onMounted(loadDay);
   }
 }
 
+.household-day__signal-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--tier-full) 40%, var(--surface-line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 34%, var(--surface-card));
+  font-size: 0.85rem;
+}
+
+.household-day__signal-dismiss {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.household-day__reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.household-day__chip {
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--surface-line);
+  border-radius: 999px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.household-day__chip.is-on {
+  background: var(--accent);
+  border-color: color-mix(in srgb, var(--tier-full) 48%, var(--surface-line));
+  color: var(--tier-full-ink);
+}
+
+.household-day__chip:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.household-day__signal-feedback {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .household-day__select,
-  .household-day__anchor {
+  .household-day__anchor,
+  .household-day__chip {
     transition: none;
   }
 }

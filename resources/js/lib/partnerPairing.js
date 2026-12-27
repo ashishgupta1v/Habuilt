@@ -19,25 +19,90 @@ const isGuestUser = (uid) => {
 };
 
 /**
- * Get or create an invite code for the current user.
+ * Get or create a pending invite code along with expiry metadata.
  */
-export async function getOrCreateInviteCode(userId) {
-  if (!userId) return '';
-
-  if (isGuestUser(userId)) return '';
+export async function getOrCreateInviteDetails(userId) {
+  if (!userId || isGuestUser(userId)) return { code: '', expiresAt: null, isExpired: false };
   const records = await callLocalApi(`/api/partner-connections?user_id=${encodeURIComponent(userId)}`);
   if (!Array.isArray(records)) throw new Error('Go online to load an invite.');
-  const own = records.find(row => row.user_id === userId && row.status === 'pending' && row.invite_code);
-  if (own) return own.invite_code;
+  const own = records.find(row => row.user_id === userId && row.status === 'pending' && row.invite_code && !row.is_expired);
+  if (own) {
+    return {
+      code: own.invite_code,
+      expiresAt: own.expires_at || null,
+      isExpired: Boolean(own.is_expired),
+    };
+  }
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = generateRandomCode();
     const created = await callLocalApi('/api/partner-connections', 'POST', {
       user_id: userId, invite_code: code,
     }, { returnError: true });
-    if (created?.success && !created.guest) return code;
+    if (created?.success && !created.guest) {
+      const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+      return { code, expiresAt, isExpired: false };
+    }
     if (created?.status !== 403 && created?.status !== 409) break;
   }
   throw new Error('Could not create an invite. Please try again.');
+}
+
+/**
+ * Get or create an invite code for the current user.
+ */
+export async function getOrCreateInviteCode(userId) {
+  const details = await getOrCreateInviteDetails(userId);
+  return details.code;
+}
+
+/**
+ * Cancel only the caller's pending invite code(s).
+ */
+export async function cancelPendingInvite(userId) {
+  if (!userId || isGuestUser(userId)) return { success: false };
+  const result = await callLocalApi('/api/partner-connections/cancel-invite', 'POST', {}, { returnError: true });
+  if (!result?.success || result.guest) throw new Error('Could not cancel invite. Try again when online.');
+  return result;
+}
+
+/**
+ * Revoke previous pending invite(s) and create a fresh 7-day code.
+ */
+export async function regenerateInviteCode(userId) {
+  await cancelPendingInvite(userId);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const code = generateRandomCode();
+    const created = await callLocalApi('/api/partner-connections', 'POST', {
+      user_id: userId, invite_code: code,
+    }, { returnError: true });
+    if (created?.success && !created.guest) {
+      return { code, expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), isExpired: false };
+    }
+    if (created?.status !== 403 && created?.status !== 409) break;
+  }
+  throw new Error('Could not regenerate invite. Please try again.');
+}
+
+export async function getPartnerSignals() {
+  return callLocalApi('/api/partner-signals', 'GET', null, { returnError: true });
+}
+
+export async function sendPartnerSignal(kind, code) {
+  return callLocalApi('/api/partner-signals', 'POST', { kind, code }, { returnError: true });
+}
+
+export async function dismissPartnerSignal(id) {
+  return callLocalApi(`/api/partner-signals/${encodeURIComponent(id)}/dismiss`, 'POST', {}, { returnError: true });
+}
+
+export async function getPartnerPreferences() {
+  return callLocalApi('/api/partner-preferences', 'GET', null, { returnError: true });
+}
+
+export async function updatePartnerPreferences(partnerNudgesEnabled) {
+  return callLocalApi('/api/partner-preferences', 'PATCH', {
+    partner_nudges_enabled: Boolean(partnerNudgesEnabled),
+  }, { returnError: true });
 }
 
 /**

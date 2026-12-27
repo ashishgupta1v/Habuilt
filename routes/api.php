@@ -77,8 +77,14 @@ Route::middleware([VerifyApiAuthorization::class])->group(function (): void {
     Route::get('/partner-connections', [HabitLedgerApiController::class, 'getPartnerConnections']);
     Route::post('/partner-connections', [HabitLedgerApiController::class, 'savePartnerConnection']);
     Route::post('/partner-connections/accept', [HabitLedgerApiController::class, 'acceptPartnerInvite']);
+    Route::post('/partner-connections/cancel-invite', [HabitLedgerApiController::class, 'cancelPartnerInvite']);
     Route::post('/partner-connections/revoke', [HabitLedgerApiController::class, 'revokePartnerConnections']);
     Route::get('/partner-metrics', [HabitLedgerApiController::class, 'getPartnerMetrics']);
+    Route::get('/partner-signals', [AccountProductController::class, 'showPartnerSignals']);
+    Route::post('/partner-signals', [AccountProductController::class, 'sendPartnerSignal']);
+    Route::post('/partner-signals/{id}/dismiss', [AccountProductController::class, 'dismissPartnerSignal']);
+    Route::get('/partner-preferences', [AccountProductController::class, 'getPartnerPreferences']);
+    Route::patch('/partner-preferences', [AccountProductController::class, 'updatePartnerPreferences']);
 
     // Shared household day, Sunday review, and the reward shop. JWT subject only.
     Route::get('/household-day', [AccountProductController::class, 'showHouseholdDay']);

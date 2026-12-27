@@ -14,7 +14,7 @@ const emit = defineEmits(['close']);
     <div class="modal-card modal-card--partner-sync" role="dialog" aria-modal="true" aria-labelledby="partner-sync-title">
       <div class="modal-header">
         <div class="modal-header__title-wrap">
-          <Users class="icon-md icon-teal" aria-hidden="true" />
+          <Users class="icon-md partner-sync-icon" aria-hidden="true" />
           <h3 id="partner-sync-title" class="modal-header__title">{{ partnerName }}’s day</h3>
         </div>
         <button type="button" class="modal-close-btn" aria-label="Close partner status" @click="emit('close')">
@@ -27,3 +27,9 @@ const emit = defineEmits(['close']);
     </div>
   </div>
 </template>
+
+<style scoped>
+.partner-sync-icon {
+  color: var(--cat-family-ink);
+}
+</style>

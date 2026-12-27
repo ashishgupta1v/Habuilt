@@ -160,7 +160,70 @@ def account_context(browser, width, height, habits, rows=(), *, schedule_history
                 route.fulfill(json={"success": True})
             return
         if path == "/api/partner-connections":
+            if modes.get("partner_mock") is not None:
+                if route.request.method == "GET":
+                    route.fulfill(json=modes["partner_mock"]["connections"])
+                    return
+                if route.request.method == "POST":
+                    body = route.request.post_data_json or {}
+                    modes["partner_mock"]["connections"] = [
+                        row for row in modes["partner_mock"]["connections"] if row.get("status") != "pending"
+                    ] + [{
+                        "id": "pending-new",
+                        "user_id": USER["id"],
+                        "partner_user_id": None,
+                        "invite_code": body.get("invite_code"),
+                        "status": "pending",
+                        "expires_at": "2026-12-14T03:45:00Z",
+                        "is_expired": False,
+                    }]
+                    route.fulfill(json={"success": True})
+                    return
             route.fulfill(json=[])
+            return
+        if path == "/api/partner-connections/cancel-invite" and route.request.method == "POST" and modes.get("partner_mock") is not None:
+            modes["partner_mock"]["connections"] = [
+                row for row in modes["partner_mock"]["connections"] if row.get("status") != "pending"
+            ]
+            route.fulfill(json={"success": True, "updated": 1})
+            return
+        if path == "/api/partner-connections/revoke" and route.request.method == "POST" and modes.get("partner_mock") is not None:
+            modes["partner_mock"]["connections"] = []
+            route.fulfill(json={"success": True, "updated": 1})
+            return
+        if path == "/api/partner-preferences" and modes.get("partner_mock") is not None:
+            if route.request.method == "PATCH":
+                body = route.request.post_data_json or {}
+                modes["partner_mock"]["partner_nudges_enabled"] = bool(body.get("partner_nudges_enabled"))
+            route.fulfill(json={"partner_nudges_enabled": modes["partner_mock"]["partner_nudges_enabled"]})
+            return
+        if path == "/api/household-day" and route.request.method == "GET" and modes.get("partner_mock") is not None and modes["partner_mock"].get("household_day"):
+            route.fulfill(json=modes["partner_mock"]["household_day"])
+            return
+        if path == "/api/partner-metrics" and modes.get("partner_mock") is not None and modes["partner_mock"].get("partner_metrics"):
+            route.fulfill(json=modes["partner_mock"]["partner_metrics"])
+            return
+        if path == "/api/partner-signals" and modes.get("partner_mock") is not None:
+            pm = modes["partner_mock"]
+            if route.request.method == "GET":
+                route.fulfill(json={
+                    "connected": pm.get("connected", False),
+                    "partner_nudges_enabled": pm["partner_nudges_enabled"],
+                    "partner_status": pm.get("partner_status"),
+                    "incoming": pm.get("incoming", []),
+                    "sent": pm.get("sent", []),
+                })
+                return
+            if route.request.method == "POST":
+                body = route.request.post_data_json or {}
+                sig = {"id": "sig-sent", "kind": body["kind"], "code": body["code"], "label": "Nice work", "day_key": "2026-12-07"}
+                pm["sent"] = [s for s in pm.get("sent", []) if s["kind"] != body["kind"]] + [sig]
+                route.fulfill(json={"success": True, "signal": sig})
+                return
+        if path.startswith("/api/partner-signals/") and path.endswith("/dismiss") and route.request.method == "POST" and modes.get("partner_mock") is not None:
+            sid = unquote(path[len("/api/partner-signals/"):-len("/dismiss")])
+            modes["partner_mock"]["incoming"] = [s for s in modes["partner_mock"].get("incoming", []) if s["id"] != sid]
+            route.fulfill(json={"success": True})
             return
         if path == "/api/rewards" and modes.get("rewards_payload") is not None:
             payload = modes["rewards_payload"]
@@ -2453,6 +2516,94 @@ def check_reward_refinements(browser, url):
         print(f"PASS {width}px Phase 5D-1 reward defaults, favorites, confirm, receipt, ledger totals, and nav dot", flush=True)
 
 
+def check_partner_refinements(browser, url):
+    for width in (390, 800, 1440):
+        # Pending invite lifecycle + redacted preview
+        context, page, modes = account_context(browser, width, 900, HABITS)
+        modes["partner_mock"] = {
+            "connected": False,
+            "partner_nudges_enabled": False,
+            "connections": [{
+                "id": "pend-1",
+                "user_id": USER["id"],
+                "partner_user_id": None,
+                "invite_code": "HAB-INITIAL",
+                "status": "pending",
+                "expires_at": "2026-12-14T03:45:00Z",
+                "is_expired": False,
+            }],
+            "incoming": [],
+            "sent": [],
+        }
+        page.goto(url, wait_until="domcontentloaded")
+        open_account_view(page, "Partner")
+        modal = page.get_by_role("dialog", name="Partner", exact=True)
+        expect(modal).to_contain_text("HAB-INITIAL")
+        expect(modal).to_contain_text("Expires in 7 days")
+        expect(modal).to_contain_text("What your partner sees")
+        expect(modal).to_contain_text("Habit names — hidden")
+        modal.locator("#btn-regenerate-invite").click()
+        expect(modal).not_to_contain_text("HAB-INITIAL")
+        expect(modal).to_contain_text("HAB-")
+        modal.locator("#btn-cancel-invite").click()
+        expect(modal).to_contain_text("Invite canceled")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+
+        # Connected: inline confirm unpair, opt-in toggle, incoming banner, preset reaction
+        context, page, modes = account_context(browser, width, 900, HABITS)
+        modes["partner_mock"] = {
+            "connected": True,
+            "partner_nudges_enabled": False,
+            "partner_status": "kept",
+            "partner_metrics": {"date": "2026-12-07", "status": "kept"},
+            "household_day": {
+                "date": "2026-12-07",
+                "you": {"status": "kept", "day_type": "home"},
+                "partner": {"date": "2026-12-07", "status": "kept", "day_type": None},
+                "your_anchors": [],
+                "shared_anchors": [],
+            },
+            "connections": [{
+                "id": "conn-1",
+                "user_id": USER["id"],
+                "partner_user_id": "partner-1",
+                "invite_code": "HAB-LIVE",
+                "status": "connected",
+                "alias": "Alex",
+                "is_expired": False,
+            }],
+            "incoming": [{"id": "sig-in-1", "kind": "reaction", "code": "cheering", "label": "Cheering you on", "day_key": "2026-12-07"}],
+            "sent": [],
+        }
+        page.goto(url, wait_until="domcontentloaded")
+        open_account_view(page, "Partner")
+        modal = page.get_by_role("dialog", name="Partner", exact=True)
+        expect(modal).to_contain_text("Active Partner Link: Alex")
+        switch = modal.get_by_role("switch", name="Allow gentle partner pings", exact=False)
+        expect(switch).to_have_attribute("aria-checked", "false")
+        switch.click()
+        expect(switch).to_have_attribute("aria-checked", "true")
+        modal.get_by_role("button", name="Unpair", exact=True).click()
+        expect(modal.get_by_role("button", name="Confirm unpair", exact=True)).to_be_visible()
+        modal.get_by_role("button", name="Cancel", exact=True).click()
+        expect(modal).to_contain_text("Active Partner Link: Alex")
+        modal.get_by_role("button", name="Done", exact=True).click()
+
+        # Expand collapsed Partner / Shared day section in Today footer
+        page.locator("details.today-plan__household summary").click()
+        card = page.locator("#household-day")
+        expect(card.locator("[data-partner-incoming-signal]")).to_contain_text("Cheering you on")
+        card.get_by_role("button", name="Dismiss partner note", exact=True).click()
+        expect(card.locator("[data-partner-incoming-signal]")).to_have_count(0)
+        nice_btn = card.get_by_role("button", name="Nice work", exact=True)
+        nice_btn.click()
+        expect(nice_btn).to_have_attribute("aria-pressed", "true")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Phase 5D-2 partner expiry, regenerate, cancel, inline unpair, redacted preview, and signals", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -2599,6 +2750,7 @@ def check():
             check_habit_stacking(browser, url)
             check_routine_sharing(browser, url)
             check_reward_refinements(browser, url)
+            check_partner_refinements(browser, url)
             browser.close()
     finally:
         server.shutdown()

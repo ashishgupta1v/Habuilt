@@ -9,6 +9,8 @@ use App\Services\Review\HabitScheduleHistory;
 use App\Services\Product\ProductTables;
 use App\Services\Product\AppearancePreferences;
 use App\Services\Product\PartnerDay;
+use App\Services\Push\ReminderPreferences;
+use App\Services\Push\WebPushService;
 use App\Services\Review\SundayWeekSummary;
 use App\Support\CurrentUserResolver;
 use Illuminate\Http\JsonResponse;
@@ -554,6 +556,292 @@ final class AccountProductController
             'rewards' => $rewards,
             'redemptions' => $redemptions,
         ];
+    }
+
+    private const PARTNER_SIGNAL_LABELS = [
+        'check_in' => 'Checking in — no rush today.',
+        'nice_work' => 'Nice work',
+        'cheering' => 'Cheering you on',
+        'with_you' => 'Right there with you',
+    ];
+
+    public function getPartnerPreferences(Request $request): JsonResponse
+    {
+        $userId = $this->actor($request);
+        if ($userId instanceof JsonResponse) {
+            return $userId;
+        }
+
+        return response()->json([
+            'partner_nudges_enabled' => $this->partnerNudgesEnabled($userId),
+        ]);
+    }
+
+    public function updatePartnerPreferences(Request $request): JsonResponse
+    {
+        $userId = $this->actor($request);
+        if ($userId instanceof JsonResponse) {
+            return $userId;
+        }
+
+        if (!$request->exists('partner_nudges_enabled')) {
+            return response()->json(['error' => 'partner_nudges_enabled is required'], 422);
+        }
+        $raw = $request->input('partner_nudges_enabled');
+        $parsed = is_bool($raw)
+            ? $raw
+            : (is_array($raw) || is_object($raw) ? null : filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE));
+        if ($parsed === null) {
+            return response()->json(['error' => 'partner_nudges_enabled must be a boolean'], 422);
+        }
+
+        if (Schema::hasTable('user_settings') && Schema::hasColumn('user_settings', 'partner_nudges_enabled')) {
+            $exists = DB::table('user_settings')->where('user_id', $userId)->exists();
+            if ($exists) {
+                DB::table('user_settings')
+                    ->where('user_id', $userId)
+                    ->update(['partner_nudges_enabled' => $parsed]);
+            } else {
+                DB::table('user_settings')->insert([
+                    'user_id' => $userId,
+                    'partner_nudges_enabled' => $parsed,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
+        return response()->json(['partner_nudges_enabled' => $parsed]);
+    }
+
+    public function showPartnerSignals(Request $request): JsonResponse
+    {
+        $userId = $this->actor($request);
+        if ($userId instanceof JsonResponse) {
+            return $userId;
+        }
+
+        $partnerId = $this->acceptedPartnerId($userId, '');
+        $prefs = $this->partnerNudgesEnabled($userId);
+        if ($partnerId === null) {
+            return response()->json([
+                'connected' => false,
+                'partner_nudges_enabled' => $prefs,
+                'partner_status' => null,
+                'incoming' => [],
+                'sent' => [],
+            ]);
+        }
+
+        $myDay = PartnerDay::current($userId);
+        $partnerDay = PartnerDay::current($partnerId);
+        $incoming = [];
+        $sent = [];
+        if (Schema::hasTable('partner_signals')) {
+            $incoming = DB::table('partner_signals')
+                ->where('recipient_id', $userId)
+                ->where('sender_id', $partnerId)
+                ->where('day_key', $myDay['date'])
+                ->whereNull('dismissed_at')
+                ->orderByDesc('updated_at')
+                ->get()
+                ->map(static fn (object $row): array => [
+                    'id' => (string) $row->id,
+                    'kind' => (string) $row->kind,
+                    'code' => (string) $row->code,
+                    'label' => self::PARTNER_SIGNAL_LABELS[(string) $row->code] ?? 'Partner note',
+                    'day_key' => (string) $row->day_key,
+                ])
+                ->all();
+
+            $sent = DB::table('partner_signals')
+                ->where('sender_id', $userId)
+                ->where('recipient_id', $partnerId)
+                ->where('day_key', $partnerDay['date'])
+                ->get()
+                ->map(static fn (object $row): array => [
+                    'id' => (string) $row->id,
+                    'kind' => (string) $row->kind,
+                    'code' => (string) $row->code,
+                    'label' => self::PARTNER_SIGNAL_LABELS[(string) $row->code] ?? 'Partner note',
+                    'day_key' => (string) $row->day_key,
+                ])
+                ->all();
+        }
+
+        return response()->json([
+            'connected' => true,
+            'partner_nudges_enabled' => $prefs,
+            'date' => $myDay['date'],
+            'partner_date' => $partnerDay['date'],
+            'partner_status' => $partnerDay['status'],
+            'incoming' => $incoming,
+            'sent' => $sent,
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function sendPartnerSignal(Request $request): JsonResponse
+    {
+        $userId = $this->actor($request);
+        if ($userId instanceof JsonResponse) {
+            return $userId;
+        }
+
+        $kind = strtolower(trim((string) $request->input('kind', '')));
+        $code = strtolower(trim((string) $request->input('code', '')));
+        $validReactionCodes = ['nice_work', 'cheering', 'with_you'];
+        if (
+            !($kind === 'nudge' && $code === 'check_in')
+            && !($kind === 'reaction' && in_array($code, $validReactionCodes, true))
+        ) {
+            return response()->json(['error' => 'Invalid signal kind or code'], 422);
+        }
+
+        $partnerId = $this->acceptedPartnerId($userId, '');
+        if ($partnerId === null) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
+        $partnerDay = PartnerDay::current($partnerId);
+        if ($kind === 'reaction' && $partnerDay['status'] !== 'kept') {
+            return response()->json(['error' => 'Encouragement reactions are available once your partner marks Kept today.'], 422);
+        }
+        if ($kind === 'nudge' && $partnerDay['status'] !== 'not_yet') {
+            return response()->json(['error' => 'Your partner has already checked in today.'], 422);
+        }
+
+        if (!Schema::hasTable('partner_signals')) {
+            return response()->json(['error' => 'Signals are unavailable right now.'], 503);
+        }
+
+        $existing = DB::table('partner_signals')
+            ->where('sender_id', $userId)
+            ->where('recipient_id', $partnerId)
+            ->where('day_key', $partnerDay['date'])
+            ->where('kind', $kind)
+            ->first();
+
+        if ($kind === 'nudge' && $existing !== null) {
+            return response()->json(['error' => 'You already sent a nudge today.'], 429);
+        }
+
+        $signalId = $existing !== null ? (string) $existing->id : (string) Str::uuid();
+        $codeChanged = $existing === null || (string) $existing->code !== $code;
+        if ($existing === null) {
+            $connectionId = DB::table('partner_connections')
+                ->where(function ($match) use ($userId, $partnerId): void {
+                    $match->where(function ($parties) use ($userId, $partnerId): void {
+                        $parties->where('user_id', $userId)->where('partner_user_id', $partnerId);
+                    })->orWhere(function ($parties) use ($userId, $partnerId): void {
+                        $parties->where('user_id', $partnerId)->where('partner_user_id', $userId);
+                    });
+                })
+                ->whereRaw('lower(status) in (?, ?)', ['connected', 'accepted'])
+                ->value('id');
+            DB::table('partner_signals')->insert([
+                'id' => $signalId,
+                'connection_id' => $connectionId ? (string) $connectionId : null,
+                'sender_id' => $userId,
+                'recipient_id' => $partnerId,
+                'day_key' => $partnerDay['date'],
+                'kind' => $kind,
+                'code' => $code,
+                'dismissed_at' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        } else {
+            DB::table('partner_signals')
+                ->where('id', $signalId)
+                ->update([
+                    'code' => $code,
+                    'dismissed_at' => $codeChanged ? null : $existing->dismissed_at,
+                    'updated_at' => now(),
+                ]);
+        }
+
+        if ($codeChanged) {
+            $this->maybeSendPartnerPush($partnerId, $kind);
+        }
+
+        return response()->json([
+            'success' => true,
+            'signal' => [
+                'id' => $signalId,
+                'kind' => $kind,
+                'code' => $code,
+                'label' => self::PARTNER_SIGNAL_LABELS[$code],
+                'day_key' => $partnerDay['date'],
+            ],
+        ]);
+    }
+
+    public function dismissPartnerSignal(Request $request, string $id): JsonResponse
+    {
+        $userId = $this->actor($request);
+        if ($userId instanceof JsonResponse) {
+            return $userId;
+        }
+        if (!Schema::hasTable('partner_signals')) {
+            return response()->json(['error' => 'Signal not found'], 404);
+        }
+
+        $signal = DB::table('partner_signals')->where('id', $id)->first();
+        if ($signal === null) {
+            return response()->json(['error' => 'Signal not found'], 404);
+        }
+        if ((string) $signal->recipient_id !== $userId) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
+        DB::table('partner_signals')
+            ->where('id', $id)
+            ->update(['dismissed_at' => now(), 'updated_at' => now()]);
+
+        return response()->json(['success' => true]);
+    }
+
+    private function partnerNudgesEnabled(string $userId): bool
+    {
+        if (!Schema::hasTable('user_settings') || !Schema::hasColumn('user_settings', 'partner_nudges_enabled')) {
+            return false;
+        }
+
+        return (bool) DB::table('user_settings')
+            ->where('user_id', $userId)
+            ->value('partner_nudges_enabled');
+    }
+
+    private function maybeSendPartnerPush(string $recipientId, string $kind): void
+    {
+        if (!$this->partnerNudgesEnabled($recipientId)) {
+            return;
+        }
+        try {
+            $settings = DB::table('user_settings')->where('user_id', $recipientId)->first();
+            $prefs = ReminderPreferences::normalize($settings->reminder_preferences ?? null);
+            $zone = ReminderPreferences::resolveTimeZone($settings->time_zone ?? null);
+            $localNow = Carbon::now('UTC')->setTimezone($zone);
+            $minute = (int) $localNow->format('G') * 60 + (int) $localNow->format('i');
+            if (ReminderPreferences::isMinuteInQuietHours($minute, $prefs['quietEnabled'], $prefs['quietStart'], $prefs['quietEnd'])) {
+                return;
+            }
+            $push = app(WebPushService::class);
+            if (!$push->isConfigured()) {
+                return;
+            }
+            $body = $kind === 'nudge'
+                ? 'Your partner sent a gentle check-in.'
+                : 'Your partner sent encouragement.';
+            $push->sendToUser($recipientId, [
+                'title' => 'Habuilt',
+                'body' => $body,
+                'url' => '/',
+                'tag' => 'habuilt-partner-signal',
+            ]);
+        } catch (\Throwable) {
+            // Optional push delivery must never fail the API request.
+        }
     }
 
     private function lockCallerRows(string $table, string $userId, string $column, string $driver): void
