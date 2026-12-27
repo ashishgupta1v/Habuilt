@@ -19,12 +19,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
@@ -130,8 +130,28 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
           sha256sum habuilt* > SHA256SUMS
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Habuilt-Android-${{ github.sha }}
+          path: android-artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish signed Android release
+    runs-on: ubuntu-latest
+    needs: [build]
+    if: ${{ github.repository == 'ashishgupta1v/Habuilt' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.signed_release) }}
+    concurrency:
+      group: habuilt-kvm-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Habuilt-Android-${{ github.sha }}
+          path: android-artifacts/
+
       - name: Publish signed APK to Hostinger KVM 2
-        if: ${{ github.repository == 'ashishgupta1v/Habuilt' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.signed_release) }}
         env:
           KVM_HOST: ${{ secrets.HOSTINGER_KVM_IP || '187.127.166.15' }}
           KVM_PORT: ${{ secrets.HOSTINGER_KVM_PORT || 22 }}
@@ -139,20 +159,35 @@ jobs:
         run: |
           set -euo pipefail
           : "${SSH_KEY:?Configure HOSTINGER_KVM_SSH_KEY to publish APK to KVM 2}"
+          test -f android-artifacts/habuilt.apk
           umask 077
           key_file=$(mktemp "$RUNNER_TEMP/kvm-deploy-key.XXXXXX")
           trap 'rm -f "$key_file"' EXIT
           printf '%s\n' "$SSH_KEY" > "$key_file"
           expected_sha=$(sha256sum android-artifacts/habuilt.apk | awk '{print $1}')
-          ssh -i "$key_file" -p "$KVM_PORT" -o StrictHostKeyChecking=accept-new "habuilt-deploy@${KVM_HOST}" \
-            "mkdir -p /var/www/Habuilt/public/downloads"
-          scp -i "$key_file" -P "$KVM_PORT" -o StrictHostKeyChecking=accept-new \
-            android-artifacts/habuilt.apk "habuilt-deploy@${KVM_HOST}:/var/www/Habuilt/public/downloads/habuilt.apk.tmp.${GITHUB_SHA}"
-          ssh -i "$key_file" -p "$KVM_PORT" -o StrictHostKeyChecking=accept-new "habuilt-deploy@${KVM_HOST}" \
-            "set -e; actual=\$(sha256sum /var/www/Habuilt/public/downloads/habuilt.apk.tmp.${GITHUB_SHA} | awk '{print \$1}'); test \"\$actual\" = \"${expected_sha}\"; chmod 644 /var/www/Habuilt/public/downloads/habuilt.apk.tmp.${GITHUB_SHA}; mv -f /var/www/Habuilt/public/downloads/habuilt.apk.tmp.${GITHUB_SHA} /var/www/Habuilt/public/downloads/habuilt.apk"
+          remote_tmp="/var/www/Habuilt/public/downloads/habuilt.apk.tmp.${GITHUB_SHA}"
+          remote_final="/var/www/Habuilt/public/downloads/habuilt.apk"
+          for attempt in 1 2 3; do
+            if ssh -i "$key_file" -p "$KVM_PORT" \
+              -o StrictHostKeyChecking=accept-new \
+              -o ConnectTimeout=20 \
+              -o ServerAliveInterval=15 \
+              -o ServerAliveCountMax=4 \
+              "habuilt-deploy@${KVM_HOST}" \
+              "set -e; mkdir -p /var/www/Habuilt/public/downloads; cat > '${remote_tmp}'; actual=\$(sha256sum '${remote_tmp}' | awk '{print \$1}'); test \"\$actual\" = '${expected_sha}'; chmod 644 '${remote_tmp}'; mv -f '${remote_tmp}' '${remote_final}'" \
+              < android-artifacts/habuilt.apk; then
+              echo "Uploaded and verified ${remote_final} on attempt ${attempt}."
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Failed to publish APK after 3 attempts." >&2
+              exit 1
+            fi
+            echo "APK SSH upload attempt ${attempt} failed; retrying in $((attempt * 10))s..."
+            sleep $((attempt * 10))
+          done
 
       - name: Publish signed APK to GitHub Release latest-build
-        if: ${{ github.repository == 'ashishgupta1v/Habuilt' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.signed_release) }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -169,11 +204,4 @@ jobs:
             android-artifacts/habuilt-release.aab \
             android-artifacts/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --clobber
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Habuilt-Android-${{ github.sha }}
-          path: android-artifacts/
-          if-no-files-found: error
-          retention-days: 14
 

@@ -1,0 +1,70 @@
+# Habuilt Real-Device QA Checklist
+
+Run this checklist after major releases on physical devices against `https://habuilt.com`. Keep personal habit titles and notes out of bug reports or screenshots.
+
+Build / commit tested: `________________`  Date: `____-__-__`  Tester: `________________`
+
+---
+
+## 1. Android (Pixel / modern Android Chrome + Signed APK)
+
+### Install, App Links & Sign-in Handoff
+- [ ] Download signed APK from `https://habuilt.com/` (`Download Android app`) and from `/help#install`.
+- [ ] Verify APK installs over an existing build without signature mismatch (`com.habuilt.app`).
+- [ ] Google Sign-In opens Custom Tab and returns cleanly into the app signed in.
+- [ ] Opening `https://habuilt.com/auth/passkey` or a deep link hands off to the app without staying stuck in the browser (`assetlinks.json` verified).
+- [ ] Register a passkey in **Settings → Account**, rename it, and confirm one-tap sign-in works after signing out.
+- [ ] Verify active session list shows this device and revoking a different session signs that device out immediately.
+
+### Home Screen Widget & Local Reminders
+- [ ] Add the Habuilt home screen widget and confirm today's kept count matches **Today**.
+- [ ] Confirm Monday vs. Sunday **Week start** setting reflects accurately on the widget and in **Habits / Review**.
+- [ ] Check in a habit from the widget, reopen the app, and confirm state reconciles with no duplicate check-ins.
+- [ ] Enable local reminders in **Settings → Reminders**, set a 5-min lead offset, test **Send test alert**, and confirm quiet hours suppress delivery.
+
+### Offline Check-in & Recovery
+- [ ] Toggle Airplane Mode, check in a habit on **Today**, confirm **Waiting to sync** appears.
+- [ ] Force-close and reopen the app offline; confirm pending check-in persists.
+- [ ] Restore connectivity; confirm pending state clears automatically and server count matches.
+
+---
+
+## 2. iPhone / iPad (Safari + Add to Home Screen Web App)
+
+- [ ] Open `https://habuilt.com` in Safari, check first fold clarity, and verify `/help` and `/changelog` links in the footer.
+- [ ] Tap **Share → Add to Home Screen**, launch the standalone Home Screen app, and confirm safe-area insets (notch / Home indicator) do not clip bottom tabs.
+- [ ] Sign in with Google or email/password; confirm session persists after closing and reopening.
+- [ ] Register Face ID / Touch ID passkey in **Settings → Account** and confirm autofill / one-tap sign-in on `/auth`.
+- [ ] Enable Web Push inside the Home Screen app (**Settings → Reminders**), confirm iOS permission prompt appears, and receive a test push.
+- [ ] Confirm quiet hours block test/scheduled Web Push overnight and **Allow gentle partner pings** stays OFF by default.
+- [ ] Confirm offline check-in persists in Airplane Mode and syncs on reconnect.
+
+---
+
+## 3. Desktop (Chrome / Edge / Safari / Firefox)
+
+### Core Flows & New Features (Phases 5C → Pilot)
+- [ ] **Natural-language habit setup:** Open **Add habit**, type `"Walk 20 minutes after lunch on weekdays, or at least 5 minutes"`, press `Enter` (does **not** submit form), inspect chips, click **Undo fill**, refill, and click **Create habit**.
+- [ ] **Edit guard:** Open **Edit habit** and confirm `"Describe a habit"` is hidden.
+- [ ] **Routine print & QR share:** Open **Habits → Share & print**, toggle **7-day grid**, trigger Print Preview (clean black-on-white sheet), copy share link, open `/#routine=...` in an incognito window, confirm Import preview opens without `"Sign out?"` popup, and import additively.
+- [ ] **Rewards (5D-1):** Star a favorite reward, verify it moves first and sets **Pinned target**; click **Redeem now**, cancel with `Escape`, then confirm redeem; verify calm receipt banner, updated balance, ledger `Earned / Spent / Available` totals, and quiet nav dot clearing on visit.
+- [ ] **Partner (5D-2):** Generate invite code, verify 7-day expiry pill, **Regenerate code**, **Cancel invite**, inspect **What your partner sees** preview. When paired, verify inline **Confirm unpair** (no browser `confirm()`), opt-in push switch, preset reactions (`Kept`), and neutral nudge (`Not yet`).
+- [ ] **Help & Changelog (5D-3):** Open `/help` (test `Kept / Not yet` toggle + FAQ search + clear) and `/changelog` (confirm zero jargon).
+
+### Appearance & Accessibility
+- [ ] Test **Light**, **Dark (Charcoal-Moss)**, **High Contrast AAA**, and **125% text size** across **Today**, **Habits**, **Rewards**, **Review**, **Settings**, and **Add habit**.
+- [ ] Tab through dialogs (`Add habit`, `Settings`, `Share & print`, `Partner`) and confirm focus stays trapped and returns to the trigger on `Escape`.
+- [ ] Verify `prefers-reduced-motion: reduce` disables receipt halo pulse and card hover motion.
+
+---
+
+## Sign-off Notes
+
+| Area | Pass / Fail | Device / OS / Browser | Notes |
+| --- | --- | --- | --- |
+| Android APK & Widget | | | |
+| iPhone Home Screen & Push | | | |
+| Passkeys & Sessions | | | |
+| Offline Sync & Recovery | | | |
+| Sharing, Rewards, Partner | | | |
+| Appearance & A11y | | | |
