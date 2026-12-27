@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0",
+  "title": "Four-Book Habuilt Superpower Atlas",
+  "updatedAt": "2026-12-27",
+  "sources": [
+    { "id": "silva", "title": "The Silva Mind Control Method", "author": "Jose Silva & Philip Miele", "year": 1977 },
+    { "id": "mtm", "title": "Mind to Matter", "author": "Dawson Church", "year": 2018 },
+    { "id": "fourdx", "title": "The 4 Disciplines of Execution (2nd ed.)", "author": "McChesney, Covey & Huling", "year": 2021 },
+    { "id": "flow", "title": "Flow: The Psychology of Optimal Experience", "author": "Mihaly Csikszentmihalyi", "year": 1990 }
+  ],
+  "visuals": [
+    {
+      "id": "weekly-operating-cycle",
+      "archetype": "cycle",
+      "title": "Calm Weekly Operating Loop",
+      "subtitle": "How Sunday Review, Today, Focus, and Insights reinforce one sustainable cycle.",
+      "docPath": "docs/superpowers/specs/2026-12-27-four-books-habuilt-superpower-blueprint.md",
+      "nodes": [
+        { "label": "1. Check last tweak", "detail": "Respect-first: Kept, Partially kept, or Busy week (4DX D4)" },
+        { "label": "2. Glance at week", "detail": "Week delta, plateau note, and 5-sec Focus pace (4DX D3)" },
+        { "label": "3. Pick 1-2 tweaks", "detail": "Reversible experiment, raise_slightly, or Quiet week (Flow + Silva)" },
+        { "label": "4. Daily Today", "detail": "Minimal checklist + Just start with floor (PRODUCT.md)" },
+        { "label": "5. Focus & reset", "detail": "Optional 60-90s pause, quiet clock, 2-tap Feel Check (MtM + Flow)" },
+        { "label": "6. Honest patterns", "detail": "Raw counts & session self-reports only, zero fake scores" }
+      ]
+    },
+    {
+      "id": "focus-priority-quadrant",
+      "archetype": "quadrant",
+      "title": "Main Focus 2x2 Picker (4DX Ch. 6)",
+      "subtitle": "Choose at most 1 active goal where impact and risk of staying still are both high.",
+      "docPath": "docs/superpowers/specs/2026-12-27-four-books-habuilt-superpower-blueprint.md",
+      "xAxis": { "low": "Low risk if unchanged", "high": "High risk if unchanged" },
+      "yAxis": { "low": "Lower impact", "high": "Highest impact" },
+      "quadrants": [
+        { "position": "top-right", "label": "Choose as Main Focus", "detail": "1 active goal max, linked to 1-2 existing habits" },
+        { "position": "top-left", "label": "Keep in Steady Routine", "detail": "Important and already working; leave in normal Today list" },
+        { "position": "bottom-right", "label": "Small Weekly Tweak", "detail": "Use reversible experiment or friction removal instead" },
+        { "position": "bottom-left", "label": "Defer or Drop", "detail": "Circling plane — protects bandwidth from busyness" }
+      ]
+    },
+    {
+      "id": "habit-plateau-curve",
+      "archetype": "curve",
+      "title": "Launch -> Plateau -> Habituation Curve (4DX p. 202 + MtM p. 28)",
+      "subtitle": "Why weeks 2-4 feel flat before new behaviors lower effort and become baseline.",
+      "docPath": "docs/superpowers/specs/2026-12-27-four-books-habuilt-superpower-blueprint.md",
+      "series": [
+        { "phase": "Week 1 (Launch)", "expectation": "Fast initial lift from novelty", "habuiltSupport": "Diagonal ramp-up target line + 1-step onboarding" },
+        { "phase": "Weeks 2-4 (Plateau)", "expectation": "Flat feel while routine settles", "habuiltSupport": "Calm plateau message + Quiet week safety valve" },
+        { "phase": "Weeks 5+ (Habituation)", "expectation": "Lower effort, steady execution", "habuiltSupport": "Craft ladder / raise_slightly or graduate goal" }
+      ]
+    },
+    {
+      "id": "evidence-translation-stack",
+      "archetype": "stack",
+      "title": "Science & PRODUCT.md Filter Stack",
+      "subtitle": "Every book insight passes all 4 layers before shipping in Habuilt.",
+      "docPath": "docs/superpowers/plans/2026-12-27-four-books-implementation-plan.md",
+      "layers": [
+        { "rank": 1, "name": "Raw Book Methods", "detail": "Silva, Mind to Matter, 4DX 2nd ed., Flow" },
+        { "rank": 2, "name": "Evidence Tier Filter", "detail": "Keep Tier-1/cautious Tier-2; hard-exclude ESP, quantum, cures" },
+        { "rank": 3, "name": "PRODUCT.md Calm Gate", "detail": "No second score, immutable ledger, Today minimal, sentence case" },
+        { "rank": 4, "name": "Privacy Wall", "detail": "Partner sees Kept / Not yet only; audio stays IndexedDB-local" }
+      ]
+    },
+    {
+      "id": "sunday-review-worksheet",
+      "archetype": "worksheet",
+      "variant": "checklist",
+      "title": "5-Minute Sunday Review & Stalled-Focus Check",
+      "subtitle": "Private weekly reset combining 4DX D4, Silva projects, and Flow alignment.",
+      "docPath": "docs/superpowers/plans/2026-12-27-four-books-implementation-plan.md",
+      "items": [
+        "Mark last week's tweak honestly: Kept, Partially kept, or Busy week.",
+        "If habits hit >=80% for 3 weeks but Focus stayed flat, run the 5 Optimizing Questions.",
+        "Check for drift: did you add >4 habits recently or skip 14+ days on an old one?",
+        "Separate outside disruptions from one small thing inside your control.",
+        "Optional monthly check: does this list still match what you chose — without crowding out rest or people you care about?",
+        "Pick 1-2 concrete tweaks for next week (flag any repeat at week 3)."
+      ]
+    }
+  ]
+}

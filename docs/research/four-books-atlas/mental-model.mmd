@@ -1,0 +1,46 @@
+flowchart LR
+  subgraph Foundations["Book Foundations (Evidence-Backed Core)"]
+    SIL["Silva 1977: Progressive Entry, Cue Anchors, Micro-Windows, Drift Paths"]
+    MTM["Mind to Matter: State-First Reset, 3-Day Transfer, Active Listening, Pruning"]
+    FDX["4DX 2nd ed.: 1 Focus Goal, Ramp-Up Line, 5-Sec Pace, 3-Step Cadence"]
+    FLW["Flow 1990: Craft Ladder, Quiet Clock, Coping Mode, Life Themes"]
+  end
+
+  subgraph DecisionGates["Translation & Evidence Gates"]
+    EVID["Tier-1 Behavioral Science Filter"]
+    PROD["PRODUCT.md Calm & No-Second-Score Gate"]
+    PRIV["Privacy Wall: Partner Kept / Not Yet Only"]
+  end
+
+  subgraph HabuiltSurfaces["Habuilt Surfaces (R1-R5)"]
+    R1["R1: Audio/Mute Fix, Dead-Code Cleanup, Label Honesty"]
+    R2["R2: 3-Step Review, Quiet Week, Craft Cues, Rest/Active Rewards"]
+    R3["R3: Focus Upgrade (Settling Pause, Quiet Clock, Local Voice)"]
+    R4["R4: Single Main Focus (From X to Y, 5-Sec Pace, Raw Counts)"]
+    R5["R5: Feel-Check Patterns, All Streaks, Zero-Text Weekly Ping"]
+  end
+
+  subgraph Guardrails["Hard Anti-Pattern Exclusions"]
+    NO_WOO["No ESP, Alpha/Theta Cures, Quantum, Manifestation"]
+    NO_FAKE["No HRV, Vitality, Flow %, or 0-4 XPS Scores"]
+    NO_CORP["No Warrior/Executive Copy, OKR Trees, Leaderboards"]
+    NO_LEAK["No Partner Names, Notes, Focus, Mood, or Audio"]
+  end
+
+  SIL --> EVID
+  MTM --> EVID
+  FDX --> EVID
+  FLW --> EVID
+  EVID --> PROD
+  PROD --> PRIV
+
+  PRIV --> R1
+  R1 --> R2
+  R2 --> R3
+  R3 --> R4
+  R4 --> R5
+
+  NO_WOO -. blocks .-> EVID
+  NO_FAKE -. blocks .-> R4
+  NO_CORP -. blocks .-> R2
+  NO_LEAK -. blocks .-> R5
