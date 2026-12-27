@@ -43,7 +43,8 @@ Build / commit tested: `________________`  Date: `____-__-__`  Tester: `________
 
 ## 3. Desktop (Chrome / Edge / Safari / Firefox)
 
-### Core Flows & New Features (Phases 5C → Release R2)
+### Core Flows & New Features (Phases 5C → Release R3)
+- [ ] **Account → Focus (Release R3):** Start a timer, reload mid-session (verify catch-up), toggle **Hide clock** (`In session`), run **Settle first** (`5→1` / `10→1` / `25→1`, verify mute silences optional chime), finish a block and log a 2-tap **Feel Check**, save a local **Bedside note**, and test `MediaRecorder` own-voice record / playback / download / delete on Android WebView (`RECORD_AUDIO` prompt) and iOS Home Screen Safari.
 - [ ] **Calm Core R2a/R2b:** Open **Review** and check the stacked `1 → 2 → 3` flow, **Current season**, **Raise slightly**, **Quiet week / Bare minimum** (also in **Settings → Schedule & daylight**), **Monthly alignment & balance check**. Check **Today** floor button reads `Just start with: …`, **Rewards** supports optional **Rest / Active** tags, **Add habit → More options** shows approach cues / `Why I chose this` / edit-only `Stuck?`, **Habits → Share & print** shows all 6 small starter packs, and onboarding **More options** exposes `Week starts on` (`Mon / Sun`).
 - [ ] **Private review assistant (Release 2):** Open **Review** with at least one missed habit and verify the **Private review assistant** card appears above the weekly experiment builder with *"Based on check-in totals only. Your private notes are never read."* Confirm **Use suggestion** pre-fills the habit and preset without auto-applying, and **Dismiss for this week** stays hidden after reloading.
 - [ ] **Natural-language habit setup:** Open **Add habit**, type `"Walk 20 minutes after lunch on weekdays, or at least 5 minutes"`, press `Enter` (does **not** submit form), inspect chips, click **Undo fill**, refill, and click **Create habit**.

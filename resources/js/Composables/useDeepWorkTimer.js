@@ -1,5 +1,14 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { getAudioContext, getSoundVolume, isSoundEnabled, triggerSafeVibrate } from '@/lib/soundEffects';
+import {
+  FOCUS_TIMER_STORAGE_KEY,
+  appendFocusSession,
+  createFocusSessionRecord,
+  readFocusSessions,
+  reconcilePersistedTimer,
+  serializeTimerState,
+  updateFocusSessionFeelCheck,
+} from '@/lib/focusSessions';
 
 // ── Web Audio Chime Sound (respects unified mute/volume preferences) ──
 export const playTimerChime = (type = 'complete') => {
@@ -298,13 +307,66 @@ const toggleSoundscapeManual = () => {
 };
 
 // Global reactive timer state across all components
-const timerState = ref(null);
+const persistTimerState = (state) => {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const clean = serializeTimerState(state);
+    if (!clean) localStorage.removeItem(FOCUS_TIMER_STORAGE_KEY);
+    else localStorage.setItem(FOCUS_TIMER_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota / private-mode errors
+  }
+};
+
+const loadInitialTimerState = () => {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(FOCUS_TIMER_STORAGE_KEY);
+    if (!raw) return null;
+    return reconcilePersistedTimer(JSON.parse(raw), Date.now());
+  } catch {
+    return null;
+  }
+};
+
+const timerState = ref(loadInitialTimerState());
 const timerLauncherDuration = ref(25);
 const customTimerMin = ref(null);
 const timerLauncherHabitId = ref('');
 const timerSoundEnabled = ref(true);
+const timerGoalText = ref(timerState.value?.goalText || '');
+const timerRitualLine = ref(timerState.value?.ritualLine || '');
+const timerHideCountdown = ref(Boolean(timerState.value?.hideCountdown));
+const lastCompletedSessionId = ref(timerState.value?._autoCompleted ? (timerState.value.sessionId || '') : '');
+const focusSessions = ref(readFocusSessions());
 const now = ref(Date.now());
 let timerInterval = null;
+
+const recordSessionIfNeeded = (state, completed) => {
+  if (!state || state.isBreak) return '';
+  const totalSec = (Number(state.elapsedBeforePause) || 0)
+    + (state.running && state.startedAt ? Math.max(0, Math.floor((Date.now() - state.startedAt) / 1000)) : 0);
+  const actualMin = Math.round((totalSec / 60) * 10) / 10;
+  if (!completed && actualMin < 1) return '';
+  const sessionId = state.sessionId || `fs-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const record = createFocusSessionRecord({
+    id: sessionId,
+    habitId: state.linkedHabitId || null,
+    goalText: state.goalText || '',
+    plannedMin: state.targetMin,
+    actualMin,
+    completed,
+  });
+  focusSessions.value = appendFocusSession(record);
+  lastCompletedSessionId.value = sessionId;
+  return sessionId;
+};
+
+if (timerState.value?.expiredOnReload && !timerState.value.isBreak) {
+  const sid = recordSessionIfNeeded(timerState.value, true);
+  if (sid) timerState.value.sessionId = sid;
+  persistTimerState(timerState.value);
+}
 
 export function useDeepWorkTimer(options = {}) {
   const { onHabitAutoComplete, onSessionComplete, allHabits = ref([]) } = options;
@@ -369,8 +431,15 @@ export function useDeepWorkTimer(options = {}) {
     if (elapsedSec >= totalSec) {
       // Completed!
       timerState.value.running = false;
+      timerState.value.startedAt = null;
       timerState.value.elapsedBeforePause = totalSec;
       timerState.value._autoCompleted = true;
+      timerState.value.expiredOnReload = false;
+      if (!isBreak) {
+        const sid = recordSessionIfNeeded(timerState.value, true);
+        if (sid) timerState.value.sessionId = sid;
+      }
+      persistTimerState(timerState.value);
 
       if (timerSoundEnabled.value) {
         playTimerChime(isBreak ? 'break' : 'complete');
@@ -410,7 +479,9 @@ export function useDeepWorkTimer(options = {}) {
 
   const startDeepWorkTimer = (durationMin, habitId = null) => {
     const finalMin = Number(customTimerMin.value) || Number(durationMin) || 25;
+    const sessionId = `fs-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     now.value = Date.now();
+    lastCompletedSessionId.value = '';
     timerState.value = {
       targetMin: finalMin,
       startedAt: Date.now(),
@@ -419,7 +490,13 @@ export function useDeepWorkTimer(options = {}) {
       running: true,
       isBreak: false,
       _autoCompleted: false,
+      expiredOnReload: false,
+      goalText: String(timerGoalText.value || '').trim().slice(0, 120),
+      ritualLine: String(timerRitualLine.value || '').trim().slice(0, 120),
+      hideCountdown: Boolean(timerHideCountdown.value),
+      sessionId,
     };
+    persistTimerState(timerState.value);
     startInterval();
 
     // Auto-trigger ambient soundscape if configured
@@ -435,6 +512,7 @@ export function useDeepWorkTimer(options = {}) {
     timerState.value.elapsedBeforePause = elapsedSec;
     timerState.value.running = false;
     timerState.value.startedAt = null;
+    persistTimerState(timerState.value);
     if (timerInterval) {
       clearInterval(timerInterval);
       timerInterval = null;
@@ -447,6 +525,7 @@ export function useDeepWorkTimer(options = {}) {
     now.value = Date.now();
     timerState.value.startedAt = Date.now();
     timerState.value.running = true;
+    persistTimerState(timerState.value);
     startInterval();
 
     if (soundscapeType.value !== 'off') {
@@ -455,8 +534,12 @@ export function useDeepWorkTimer(options = {}) {
   };
 
   const stopDeepWorkTimer = () => {
+    if (timerState.value && !timerState.value._autoCompleted && !timerState.value.isBreak) {
+      recordSessionIfNeeded(timerState.value, false);
+    }
     timerState.value = null;
     customTimerMin.value = null;
+    persistTimerState(null);
     if (timerInterval) {
       clearInterval(timerInterval);
       timerInterval = null;
@@ -474,9 +557,30 @@ export function useDeepWorkTimer(options = {}) {
       running: true,
       isBreak: true,
       _autoCompleted: false,
+      expiredOnReload: false,
+      goalText: '',
+      ritualLine: '',
+      hideCountdown: false,
+      sessionId: null,
     };
+    persistTimerState(timerState.value);
     startInterval();
     stopSoundscapeAudio();
+  };
+
+  const setHideCountdown = (hidden) => {
+    timerHideCountdown.value = Boolean(hidden);
+    if (timerState.value) {
+      timerState.value.hideCountdown = timerHideCountdown.value;
+      persistTimerState(timerState.value);
+    }
+  };
+
+  const saveFeelCheck = ({ challengeTag = null, attentionTag = null, sessionId = '' } = {}) => {
+    const id = sessionId || lastCompletedSessionId.value || timerState.value?.sessionId || '';
+    if (!id) return false;
+    focusSessions.value = updateFocusSessionFeelCheck(id, { challengeTag, attentionTag });
+    return true;
   };
 
   const onCustomTimerInput = () => {
@@ -493,10 +597,20 @@ export function useDeepWorkTimer(options = {}) {
   };
 
   onMounted(() => {
-    if (!timerInterval && timerState.value && timerState.value.running) {
-      startInterval();
-      if (soundscapeType.value !== 'off' && !isSoundscapePlaying.value) {
-        startSoundscapeAudio(soundscapeType.value);
+    if (timerState.value?.running && !timerInterval) {
+      const reconciled = reconcilePersistedTimer(timerState.value, Date.now());
+      if (reconciled) {
+        timerState.value = reconciled;
+        if (reconciled.expiredOnReload && !reconciled.isBreak) {
+          const sid = recordSessionIfNeeded(reconciled, true);
+          if (sid) timerState.value.sessionId = sid;
+          persistTimerState(timerState.value);
+        } else if (reconciled.running) {
+          startInterval();
+          if (soundscapeType.value !== 'off' && !isSoundscapePlaying.value) {
+            startSoundscapeAudio(soundscapeType.value);
+          }
+        }
       }
     }
     if (typeof document !== 'undefined') {
@@ -516,6 +630,11 @@ export function useDeepWorkTimer(options = {}) {
     customTimerMin,
     timerLauncherHabitId,
     timerSoundEnabled,
+    timerGoalText,
+    timerRitualLine,
+    timerHideCountdown,
+    lastCompletedSessionId,
+    focusSessions,
     timerProgressPct,
     timerElapsedFormatted,
     timerRemainingFormatted,
@@ -528,6 +647,8 @@ export function useDeepWorkTimer(options = {}) {
     setSoundscapeType,
     updateSoundscapeVolume,
     toggleSoundscapeManual,
+    setHideCountdown,
+    saveFeelCheck,
     startDeepWorkTimer,
     pauseDeepWorkTimer,
     resumeDeepWorkTimer,

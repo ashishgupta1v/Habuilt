@@ -832,6 +832,10 @@ const {
   customTimerMin,
   timerLauncherHabitId,
   timerSoundEnabled,
+  timerGoalText,
+  timerRitualLine,
+  timerHideCountdown,
+  lastCompletedSessionId,
   timerProgressPct,
   timerElapsedFormatted,
   timerRemainingFormatted,
@@ -843,6 +847,8 @@ const {
   setSoundscapeType,
   updateSoundscapeVolume,
   toggleSoundscapeManual,
+  setHideCountdown,
+  saveFeelCheck,
   startDeepWorkTimer,
   pauseDeepWorkTimer,
   resumeDeepWorkTimer,
@@ -5229,6 +5235,10 @@ onBeforeUnmount(() => {
           :custom-timer-min="customTimerMin"
           :timer-launcher-habit-id="timerLauncherHabitId"
           :timer-sound-enabled="timerSoundEnabled"
+          :timer-goal-text="timerGoalText"
+          :timer-ritual-line="timerRitualLine"
+          :timer-hide-countdown="timerHideCountdown"
+          :last-completed-session-id="lastCompletedSessionId"
           :timer-progress-pct="timerProgressPct"
           :timer-elapsed-formatted="timerElapsedFormatted"
           :timer-remaining-formatted="timerRemainingFormatted"
@@ -5243,6 +5253,9 @@ onBeforeUnmount(() => {
           @update:timer-launcher-duration="val => timerLauncherDuration = val"
           @update:timer-launcher-habit-id="val => timerLauncherHabitId = val"
           @update:timer-sound-enabled="val => timerSoundEnabled = val"
+          @update:timer-goal-text="val => timerGoalText = val"
+          @update:timer-ritual-line="val => timerRitualLine = val"
+          @update:timer-hide-countdown="setHideCountdown"
           @set-soundscape-type="setSoundscapeType"
           @update-soundscape-volume="updateSoundscapeVolume"
           @toggle-soundscape-manual="toggleSoundscapeManual"
@@ -5251,6 +5264,9 @@ onBeforeUnmount(() => {
           @resume-timer="resumeDeepWorkTimer"
           @stop-timer="stopDeepWorkTimer"
           @start-break="startBreakTimer"
+          @save-feel-check="saveFeelCheck"
+          @mark-linked-kept="(hid) => { const h = (localHabits || []).find(item => String(item.id) === String(hid)); if (h && !hasCompletedDay(h, props.currentDay)) toggleHabitForDay(h, props.currentDay); }"
+          @back-to-today="shellTab = 'today'"
         />
       </div>
 

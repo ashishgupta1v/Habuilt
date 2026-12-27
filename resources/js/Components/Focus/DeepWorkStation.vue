@@ -2,18 +2,40 @@
 import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { gsap } from 'gsap';
 import { prefersReducedMotion } from '@/lib/calmMotion';
+import { playTimerChime } from '@/Composables/useDeepWorkTimer';
+import {
+  ATTENTION_OPTIONS,
+  CHALLENGE_OPTIONS,
+  DEFAULT_SETTLING_SCRIPT,
+  FOCUS_MAX_VOICE_SECONDS,
+  FOCUS_SETTLING_SCRIPT_KEY,
+  SETTLING_PRESETS,
+  describeFeelCheckFeedback,
+} from '@/lib/focusSessions';
+import {
+  deleteVoiceClip,
+  downloadVoiceClip,
+  listVoiceClips,
+  loadBedsideNote,
+  saveBedsideNote,
+  saveVoiceClip,
+} from '@/lib/focusLocalStore';
 import {
   Check,
   ChevronDown,
   Clock,
   CloudRain,
   Coffee,
+  Download,
   Headphones,
+  Mic,
   Pause,
   Play,
   Radio,
   Sparkles,
+  Square,
   Timer,
+  Trash2,
   Volume2,
   VolumeX,
   Waves,
@@ -27,6 +49,10 @@ const props = defineProps({
   customTimerMin: { type: Number, default: null },
   timerLauncherHabitId: { type: String, default: '' },
   timerSoundEnabled: { type: Boolean, default: true },
+  timerGoalText: { type: String, default: '' },
+  timerRitualLine: { type: String, default: '' },
+  timerHideCountdown: { type: Boolean, default: false },
+  lastCompletedSessionId: { type: String, default: '' },
   timerProgressPct: { type: Number, default: 0 },
   timerElapsedFormatted: { type: String, default: '00:00' },
   timerRemainingFormatted: { type: String, default: '00:00' },
@@ -44,6 +70,9 @@ const emit = defineEmits([
   'update:timerLauncherDuration',
   'update:timerLauncherHabitId',
   'update:timerSoundEnabled',
+  'update:timerGoalText',
+  'update:timerRitualLine',
+  'update:timerHideCountdown',
   'set-soundscape-type',
   'update-soundscape-volume',
   'toggle-soundscape-manual',
@@ -52,6 +81,9 @@ const emit = defineEmits([
   'resume-timer',
   'stop-timer',
   'start-break',
+  'save-feel-check',
+  'mark-linked-kept',
+  'back-to-today',
 ]);
 
 const stationRef = ref(null);
@@ -86,7 +118,252 @@ const stationTone = computed(() => {
   return 'idle';
 });
 
+const isClockHidden = computed(() => (
+  Boolean(props.timerState?.running && !props.timerState?._autoCompleted && props.timerHideCountdown)
+));
+
+const linkedHabitAlreadyKept = computed(() => (
+  Boolean(props.timerLinkedHabit && props.hasCompletedDay(props.timerLinkedHabit, props.currentDay))
+));
+
+// Feel Check (2-tap, skippable, zero numeric score)
+const feelChallenge = ref('');
+const feelAttention = ref('');
+const feelSaved = ref(false);
+const feelFeedbackText = computed(() => describeFeelCheckFeedback(feelChallenge.value, feelAttention.value));
+
+watch(() => props.lastCompletedSessionId, () => {
+  feelChallenge.value = '';
+  feelAttention.value = '';
+  feelSaved.value = false;
+});
+
+function pickFeelChallenge(id) {
+  feelChallenge.value = feelChallenge.value === id ? '' : id;
+  feelSaved.value = false;
+  if (feelChallenge.value || feelAttention.value) {
+    emit('save-feel-check', { challengeTag: feelChallenge.value || null, attentionTag: feelAttention.value || null });
+    feelSaved.value = true;
+  }
+}
+
+function pickFeelAttention(id) {
+  feelAttention.value = feelAttention.value === id ? '' : id;
+  feelSaved.value = false;
+  if (feelChallenge.value || feelAttention.value) {
+    emit('save-feel-check', { challengeTag: feelChallenge.value || null, attentionTag: feelAttention.value || null });
+    feelSaved.value = true;
+  }
+}
+
+// Settling Pause (60-90s visual ring + editable script + optional mute-aware end chime)
+const settlePresetId = ref('25');
+const settleRunning = ref(false);
+const settleRemainingCount = ref(25);
+const settleElapsedSec = ref(0);
+const settleEndChime = ref(true);
+const settleDone = ref(false);
+const settlePreSelfCheck = ref(5);
+const settlePostSelfCheck = ref(5);
+let settleTimer = null;
+
+function readSettlingScript() {
+  if (typeof localStorage === 'undefined') return { ...DEFAULT_SETTLING_SCRIPT };
+  try {
+    const raw = localStorage.getItem(FOCUS_SETTLING_SCRIPT_KEY);
+    if (!raw) return { ...DEFAULT_SETTLING_SCRIPT };
+    const parsed = JSON.parse(raw);
+    return {
+      start: typeof parsed?.start === 'string' && parsed.start.trim() ? parsed.start.trim().slice(0, 260) : DEFAULT_SETTLING_SCRIPT.start,
+      exit: typeof parsed?.exit === 'string' && parsed.exit.trim() ? parsed.exit.trim().slice(0, 260) : DEFAULT_SETTLING_SCRIPT.exit,
+    };
+  } catch {
+    return { ...DEFAULT_SETTLING_SCRIPT };
+  }
+}
+
+const settleScript = ref(readSettlingScript());
+const activeSettlePreset = computed(() => SETTLING_PRESETS.find((p) => p.id === settlePresetId.value) || SETTLING_PRESETS[2]);
+const settleProgressPct = computed(() => (
+  Math.min(100, Math.round((settleElapsedSec.value / Math.max(1, activeSettlePreset.value.seconds)) * 100))
+));
+
+function saveSettleScript() {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(FOCUS_SETTLING_SCRIPT_KEY, JSON.stringify({
+      start: String(settleScript.value.start || '').slice(0, 260),
+      exit: String(settleScript.value.exit || '').slice(0, 260),
+    }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function stopSettlingPause() {
+  if (settleTimer) {
+    clearInterval(settleTimer);
+    settleTimer = null;
+  }
+  settleRunning.value = false;
+}
+
+function startSettlingPause() {
+  stopSettlingPause();
+  const preset = activeSettlePreset.value;
+  settleDone.value = false;
+  settleElapsedSec.value = 0;
+  settleRemainingCount.value = preset.count;
+  settleRunning.value = true;
+  const stepMs = (preset.seconds * 1000) / preset.count;
+  const startedAt = Date.now();
+  settleTimer = setInterval(() => {
+    const elapsedSec = (Date.now() - startedAt) / 1000;
+    settleElapsedSec.value = Math.min(preset.seconds, elapsedSec);
+    const stepsDone = Math.floor((Date.now() - startedAt) / stepMs);
+    const left = Math.max(0, preset.count - stepsDone);
+    settleRemainingCount.value = left;
+    if (elapsedSec >= preset.seconds || left <= 0) {
+      stopSettlingPause();
+      settleRemainingCount.value = 1;
+      settleDone.value = true;
+      if (settleEndChime.value) {
+        playTimerChime('break');
+      }
+    }
+  }, 200);
+}
+
+// Local-only Bedside Note & Own-Voice Clips (IndexedDB, never uploaded)
+const bedsideNote = ref('');
+const bedsideSaveMsg = ref('');
+const voiceClips = ref([]);
+const clipUrls = ref({});
+const clipTitle = ref('');
+const recording = ref(false);
+const recordingSec = ref(0);
+const micError = ref('');
+let mediaRecorder = null;
+let mediaStream = null;
+let recordedChunks = [];
+let recordInterval = null;
+
+function syncClipUrl(clip) {
+  if (!clip?.id || !clip?.blob || typeof URL === 'undefined') return '';
+  if (clipUrls.value[clip.id]) return clipUrls.value[clip.id];
+  const url = URL.createObjectURL(clip.blob);
+  clipUrls.value = { ...clipUrls.value, [clip.id]: url };
+  return url;
+}
+
+function revokeAllClipUrls() {
+  if (typeof URL === 'undefined') return;
+  for (const url of Object.values(clipUrls.value)) {
+    try { URL.revokeObjectURL(url); } catch {}
+  }
+  clipUrls.value = {};
+}
+
+async function refreshLocalFocusVault() {
+  bedsideNote.value = await loadBedsideNote();
+  const clips = await listVoiceClips();
+  voiceClips.value = clips;
+  clips.forEach(syncClipUrl);
+}
+
+async function handleSaveBedsideNote() {
+  bedsideSaveMsg.value = '';
+  const res = await saveBedsideNote(bedsideNote.value);
+  bedsideSaveMsg.value = res.ok ? 'Saved on this device.' : (res.error || 'Could not save note.');
+}
+
+function stopRecordingStream() {
+  if (recordInterval) {
+    clearInterval(recordInterval);
+    recordInterval = null;
+  }
+  if (mediaStream) {
+    mediaStream.getTracks().forEach((t) => t.stop());
+    mediaStream = null;
+  }
+  recording.value = false;
+}
+
+async function startVoiceRecording() {
+  micError.value = '';
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    micError.value = 'Voice recording is unavailable on this browser. You can still save a written note above.';
+    return;
+  }
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const preferred = MediaRecorder.isTypeSupported?.('audio/webm')
+      ? 'audio/webm'
+      : (MediaRecorder.isTypeSupported?.('audio/mp4') ? 'audio/mp4' : '');
+    mediaRecorder = preferred ? new MediaRecorder(mediaStream, { mimeType: preferred }) : new MediaRecorder(mediaStream);
+    recordedChunks = [];
+    const startedMs = Date.now();
+    recordingSec.value = 0;
+    recording.value = true;
+
+    mediaRecorder.ondataavailable = (evt) => {
+      if (evt.data && evt.data.size > 0) recordedChunks.push(evt.data);
+    };
+    mediaRecorder.onstop = async () => {
+      const durationSec = Math.max(1, Math.min(FOCUS_MAX_VOICE_SECONDS, Math.round((Date.now() - startedMs) / 1000)));
+      const mimeType = mediaRecorder?.mimeType || preferred || 'audio/webm';
+      const blob = new Blob(recordedChunks, { type: mimeType });
+      stopRecordingStream();
+      const res = await saveVoiceClip({
+        title: clipTitle.value || `Voice memo (${new Date().toLocaleDateString()})`,
+        blob,
+        mimeType,
+        durationSec,
+      });
+      if (!res.ok) {
+        micError.value = res.error || 'Could not save recording on this device.';
+        return;
+      }
+      clipTitle.value = '';
+      voiceClips.value = [res.clip, ...voiceClips.value];
+      syncClipUrl(res.clip);
+    };
+    mediaRecorder.start();
+    recordInterval = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startedMs) / 1000);
+      recordingSec.value = Math.min(FOCUS_MAX_VOICE_SECONDS, elapsed);
+      if (elapsed >= FOCUS_MAX_VOICE_SECONDS && mediaRecorder?.state === 'recording') {
+        mediaRecorder.stop();
+      }
+    }, 250);
+  } catch {
+    stopRecordingStream();
+    micError.value = 'Microphone access was denied or unavailable. Use the written bedside note instead.';
+  }
+}
+
+function stopVoiceRecording() {
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    mediaRecorder.stop();
+  } else {
+    stopRecordingStream();
+  }
+}
+
+async function handleDeleteClip(id) {
+  await deleteVoiceClip(id);
+  const url = clipUrls.value[id];
+  if (url && typeof URL !== 'undefined') {
+    try { URL.revokeObjectURL(url); } catch {}
+    const next = { ...clipUrls.value };
+    delete next[id];
+    clipUrls.value = next;
+  }
+  voiceClips.value = voiceClips.value.filter((c) => c.id !== id);
+}
+
 onMounted(() => {
+  void refreshLocalFocusVault();
   if (prefersReducedMotion()) return;
   if (stationRef.value) {
     gsapCtx = gsap.context(() => {
@@ -119,6 +396,9 @@ watch(() => props.timerState?.running, (isRunning) => {
 
 onUnmounted(() => {
   pulseTween?.kill();
+  stopSettlingPause();
+  stopRecordingStream();
+  revokeAllClipUrls();
   if (gsapCtx) {
     try { gsapCtx.revert(); } catch {}
   }
@@ -192,11 +472,25 @@ onUnmounted(() => {
         </svg>
 
         <div class="focus-deck__clock-face">
-          <span class="focus-deck__clock mono-num" role="timer">{{ timerRemainingFormatted }}</span>
+          <span v-if="isClockHidden" class="focus-deck__clock focus-deck__clock--quiet">In session</span>
+          <span v-else class="focus-deck__clock mono-num" role="timer">{{ timerRemainingFormatted }}</span>
           <span class="focus-deck__target mono-num">{{ timerState.targetMin }} minute session</span>
-          <span class="focus-deck__pct mono-num">{{ progressRounded }}% complete</span>
+          <span v-if="!isClockHidden" class="focus-deck__pct mono-num">{{ progressRounded }}% complete</span>
+          <button
+            v-if="timerState.running && !timerState._autoCompleted"
+            type="button"
+            class="focus-deck__quiet-toggle"
+            @click="emit('update:timerHideCountdown', !timerHideCountdown)"
+          >
+            {{ timerHideCountdown ? 'Show clock' : 'Hide clock' }}
+          </button>
         </div>
       </div>
+
+      <p v-if="timerState.goalText || timerState.ritualLine" class="focus-deck__session-meta">
+        <strong v-if="timerState.goalText">{{ timerState.goalText }}</strong>
+        <span v-if="timerState.ritualLine"> · {{ timerState.ritualLine }}</span>
+      </p>
 
       <div class="focus-deck__linked">
         <div v-if="timerLinkedHabit" class="focus-deck__linked-pill focus-deck__linked-pill--habit">
@@ -216,9 +510,54 @@ onUnmounted(() => {
       <div v-if="timerState._autoCompleted" class="focus-deck__complete">
         <div class="focus-deck__complete-copy">
           <strong class="focus-deck__complete-title">Focus finished.</strong>
-          <span class="focus-deck__complete-sub">Take a short rest before the next block.</span>
+          <span class="focus-deck__complete-sub">
+            {{ timerState.expiredOnReload ? 'Session finished while away. Review your check-in below before marking anything kept.' : 'Take a short rest before the next block.' }}
+          </span>
         </div>
+
+        <div v-if="!timerState.isBreak" class="focus-feel-check" role="group" aria-label="Optional session feel check">
+          <span class="focus-feel-check__label">Quick Feel Check <small>(optional · saved on this device)</small></span>
+          <div class="focus-feel-check__row">
+            <button
+              v-for="opt in CHALLENGE_OPTIONS"
+              :key="`fc-${opt.id}`"
+              type="button"
+              class="focus-feel-chip"
+              :class="{ 'is-active': feelChallenge === opt.id }"
+              :aria-pressed="feelChallenge === opt.id"
+              @click="pickFeelChallenge(opt.id)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+          <div class="focus-feel-check__row">
+            <button
+              v-for="opt in ATTENTION_OPTIONS"
+              :key="`fa-${opt.id}`"
+              type="button"
+              class="focus-feel-chip"
+              :class="{ 'is-active': feelAttention === opt.id }"
+              :aria-pressed="feelAttention === opt.id"
+              @click="pickFeelAttention(opt.id)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+          <p v-if="feelFeedbackText" class="focus-feel-check__note">{{ feelFeedbackText }}</p>
+          <p v-else-if="feelSaved" class="focus-feel-check__note">Saved on this device.</p>
+        </div>
+
         <div class="focus-deck__btn-row">
+          <button
+            v-if="timerLinkedHabit && !timerState.isBreak && !linkedHabitAlreadyKept"
+            id="focus-btn-mark-kept"
+            type="button"
+            class="focus-deck__btn focus-deck__btn--primary"
+            @click="emit('mark-linked-kept', timerLinkedHabit.id)"
+          >
+            <Check :size="16" aria-hidden="true" />
+            <span>Mark habit kept</span>
+          </button>
           <button id="focus-btn-break-5" type="button" class="focus-deck__btn focus-deck__btn--secondary" @click="emit('start-break', 5)">
             <Coffee :size="16" aria-hidden="true" />
             <span>5m Break</span>
@@ -230,6 +569,9 @@ onUnmounted(() => {
           <button id="focus-btn-finish" type="button" class="focus-deck__btn focus-deck__btn--primary" @click="emit('stop-timer')">
             <Check :size="16" aria-hidden="true" />
             <span>Finish &amp; Log</span>
+          </button>
+          <button type="button" class="focus-deck__btn focus-deck__btn--secondary" @click="emit('back-to-today')">
+            Back to Today
           </button>
         </div>
       </div>
@@ -428,6 +770,39 @@ onUnmounted(() => {
             </div>
           </div>
 
+          <label class="focus-deck__field" for="focus-goal-input">
+            <span>One thing to finish in this block <small>(optional)</small></span>
+            <input
+              id="focus-goal-input"
+              :value="timerGoalText"
+              type="text"
+              maxlength="120"
+              placeholder="e.g. Finish outline draft"
+              class="focus-deck__input"
+              @input="emit('update:timerGoalText', $event.target.value)"
+            />
+          </label>
+          <label class="focus-deck__field" for="focus-ritual-input">
+            <span>Pre-block ritual line <small>(optional)</small></span>
+            <input
+              id="focus-ritual-input"
+              :value="timerRitualLine"
+              type="text"
+              maxlength="120"
+              placeholder="Water, desk clear, phone away"
+              class="focus-deck__input"
+              @input="emit('update:timerRitualLine', $event.target.value)"
+            />
+          </label>
+          <label class="focus-check-row">
+            <input
+              type="checkbox"
+              :checked="timerHideCountdown"
+              @change="emit('update:timerHideCountdown', $event.target.checked)"
+            />
+            <span>Hide countdown while running (quiet timer)</span>
+          </label>
+
           <label class="focus-deck__field" for="focus-select-habit">
             <span class="focus-deck__label">
               <Sparkles :size="14" aria-hidden="true" />
@@ -445,6 +820,165 @@ onUnmounted(() => {
               </option>
             </select>
           </label>
+        </div>
+      </details>
+
+      <details class="focus-deck__options">
+        <summary>
+          <span>Settle first (60–90s countdown pause)</span>
+          <ChevronDown :size="16" class="focus-deck__chevron" aria-hidden="true" />
+        </summary>
+        <div class="focus-deck__options-body focus-settle">
+          <div class="focus-settle__presets" role="group" aria-label="Settling pause duration">
+            <button
+              v-for="preset in SETTLING_PRESETS"
+              :key="preset.id"
+              type="button"
+              class="focus-feel-chip"
+              :class="{ 'is-active': settlePresetId === preset.id }"
+              :aria-pressed="settlePresetId === preset.id"
+              :disabled="settleRunning"
+              @click="settlePresetId = preset.id; settleRemainingCount = preset.count; settleDone = false"
+            >
+              {{ preset.label }} <small>({{ preset.hint }})</small>
+            </button>
+          </div>
+
+          <div class="focus-settle__ring-row">
+            <svg viewBox="0 0 120 120" class="focus-settle__svg" aria-hidden="true">
+              <circle cx="60" cy="60" r="50" class="focus-deck__ring-track" stroke-width="8" fill="none" />
+              <circle
+                cx="60"
+                cy="60"
+                r="50"
+                class="focus-settle__ring-fill"
+                stroke-width="8"
+                stroke-dasharray="314.16"
+                :stroke-dashoffset="314.16 - (314.16 * settleProgressPct / 100)"
+                transform="rotate(-90 60 60)"
+                stroke-linecap="round"
+                fill="none"
+              />
+            </svg>
+            <div class="focus-settle__meta">
+              <strong class="focus-settle__count mono-num">{{ settleDone ? 'Ready' : settleRemainingCount }}</strong>
+              <p class="focus-settle__script">{{ settleDone ? settleScript.exit : settleScript.start }}</p>
+            </div>
+          </div>
+
+          <div class="focus-deck__btn-row">
+            <button v-if="!settleRunning" type="button" class="focus-deck__btn focus-deck__btn--primary" @click="startSettlingPause">
+              <Play :size="15" aria-hidden="true" />
+              <span>Start settle pause</span>
+            </button>
+            <button v-else type="button" class="focus-deck__btn focus-deck__btn--secondary" @click="stopSettlingPause">
+              <Square :size="15" aria-hidden="true" />
+              <span>Stop</span>
+            </button>
+            <label class="focus-check-row">
+              <input v-model="settleEndChime" type="checkbox" />
+              <span>Soft end chime (respects mute)</span>
+            </label>
+          </div>
+
+          <div class="focus-settle__selfcheck">
+            <span class="focus-deck__label">Optional 0–10 self-check (only for you — this isn’t a health score)</span>
+            <div class="focus-settle__sliders">
+              <label>
+                <span>Before: <strong class="mono-num">{{ settlePreSelfCheck }}</strong></span>
+                <input v-model.number="settlePreSelfCheck" type="range" min="0" max="10" step="1" />
+              </label>
+              <label>
+                <span>After: <strong class="mono-num">{{ settlePostSelfCheck }}</strong></span>
+                <input v-model.number="settlePostSelfCheck" type="range" min="0" max="10" step="1" />
+              </label>
+            </div>
+          </div>
+
+          <p class="focus-settle__guide">
+            <strong>Practice in real life:</strong> 1. Close eyes and picture the first calm step. 2. Open eyes and keep that posture. 3. Tie it to one everyday cue.
+          </p>
+
+          <label class="focus-deck__field" for="focus-settle-start">
+            <span>Custom start cue</span>
+            <textarea id="focus-settle-start" v-model="settleScript.start" rows="2" maxlength="260" class="focus-deck__input" @change="saveSettleScript"></textarea>
+          </label>
+          <label class="focus-deck__field" for="focus-settle-exit">
+            <span>Custom exit cue</span>
+            <textarea id="focus-settle-exit" v-model="settleScript.exit" rows="2" maxlength="260" class="focus-deck__input" @change="saveSettleScript"></textarea>
+          </label>
+        </div>
+      </details>
+
+      <details class="focus-deck__options">
+        <summary>
+          <span>Bedside note &amp; own-voice clip (this device only)</span>
+          <ChevronDown :size="16" class="focus-deck__chevron" aria-hidden="true" />
+        </summary>
+        <div class="focus-deck__options-body focus-vault">
+          <p class="focus-vault__privacy">Stored only on this device — never uploaded.</p>
+          <label class="focus-deck__field" for="focus-bedside-note">
+            <span>Bedside note</span>
+            <textarea
+              id="focus-bedside-note"
+              v-model="bedsideNote"
+              rows="3"
+              maxlength="2000"
+              placeholder="Write down tomorrow’s thought so your mind can rest..."
+              class="focus-deck__input"
+            ></textarea>
+          </label>
+          <div class="focus-deck__btn-row">
+            <button type="button" class="focus-deck__btn focus-deck__btn--secondary" @click="handleSaveBedsideNote">
+              Save note on device
+            </button>
+            <span v-if="bedsideSaveMsg" class="focus-vault__msg">{{ bedsideSaveMsg }}</span>
+          </div>
+
+          <div class="focus-vault__voice">
+            <label class="focus-deck__field" for="focus-voice-title">
+              <span>Own-voice clip (up to 90s)</span>
+              <input
+                id="focus-voice-title"
+                v-model="clipTitle"
+                type="text"
+                maxlength="80"
+                placeholder="e.g. Tomorrow morning reminder"
+                class="focus-deck__input"
+              />
+            </label>
+            <div class="focus-deck__btn-row">
+              <button v-if="!recording" type="button" class="focus-deck__btn focus-deck__btn--secondary" @click="startVoiceRecording">
+                <Mic :size="15" aria-hidden="true" />
+                <span>Record clip</span>
+              </button>
+              <button v-else type="button" class="focus-deck__btn focus-deck__btn--danger" @click="stopVoiceRecording">
+                <Square :size="15" aria-hidden="true" />
+                <span class="mono-num">Stop ({{ recordingSec }}s / 90s)</span>
+              </button>
+            </div>
+            <p v-if="micError" class="focus-vault__error" role="alert">{{ micError }}</p>
+
+            <ul v-if="voiceClips.length" class="focus-clip-list">
+              <li v-for="clip in voiceClips" :key="clip.id" class="focus-clip-row">
+                <div class="focus-clip-row__head">
+                  <strong>{{ clip.title }}</strong>
+                  <span class="focus-clip-row__meta mono-num">{{ clip.durationSec }}s · Replay {{ clip.replayAfterDate }}</span>
+                </div>
+                <audio v-if="clipUrls[clip.id]" :src="clipUrls[clip.id]" controls class="focus-clip-audio"></audio>
+                <div class="focus-deck__btn-row">
+                  <button type="button" class="focus-feel-chip" @click="downloadVoiceClip(clip)">
+                    <Download :size="14" aria-hidden="true" />
+                    <span>Download</span>
+                  </button>
+                  <button type="button" class="focus-feel-chip" @click="handleDeleteClip(clip.id)">
+                    <Trash2 :size="14" aria-hidden="true" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              </li>
+            </ul>
+          </div>
         </div>
       </details>
     </div>
@@ -1204,7 +1738,179 @@ onUnmounted(() => {
   font-size: 0.8rem;
 }
 
-.focus-deck :is(button, summary, input, select):focus-visible {
+.focus-deck__clock--quiet {
+  font-size: 1.5rem;
+}
+
+.focus-deck__quiet-toggle {
+  min-height: 2.75rem;
+  margin-top: 0.35rem;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--surface-border);
+  border-radius: 999px;
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.focus-deck__session-meta {
+  margin: 0;
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.focus-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  font-size: 0.86rem;
+  color: var(--text-primary);
+}
+
+.focus-feel-check,
+.focus-settle,
+.focus-vault,
+.focus-vault__voice {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.focus-feel-check__label,
+.focus-vault__privacy,
+.focus-settle__guide {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.focus-feel-check__row,
+.focus-settle__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.focus-feel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--surface-border);
+  border-radius: 999px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.focus-feel-chip.is-active {
+  border-color: var(--text-primary);
+  background: var(--accent);
+  color: var(--text-primary);
+}
+
+.focus-feel-check__note,
+.focus-vault__msg {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+
+.focus-vault__error {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+
+.focus-settle__ring-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.focus-settle__svg {
+  width: 84px;
+  height: 84px;
+  flex-shrink: 0;
+}
+
+.focus-settle__ring-fill {
+  stroke: var(--accent);
+  transition: stroke-dashoffset 0.2s linear;
+}
+
+.focus-settle__meta {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.focus-settle__count {
+  font-size: 1.65rem;
+  font-weight: 700;
+}
+
+.focus-settle__script {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.focus-settle__sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.focus-settle__sliders label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.84rem;
+}
+
+.focus-clip-list {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.focus-clip-row {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.7rem;
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  background: var(--surface-card);
+}
+
+.focus-clip-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.focus-clip-row__meta {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.focus-clip-audio {
+  width: 100%;
+}
+
+.focus-deck :is(button, summary, input, select, textarea):focus-visible {
   outline: 2px solid var(--semantic-success);
   outline-offset: 2px;
 }
@@ -1230,7 +1936,8 @@ onUnmounted(() => {
   .focus-deck__sound-toggle,
   .focus-deck__launch-btn,
   .focus-deck__quick-btn,
-  .focus-deck__chevron {
+  .focus-deck__chevron,
+  .focus-settle__ring-fill {
     transition: none;
   }
 }

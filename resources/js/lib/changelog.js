@@ -5,6 +5,17 @@
 
 export const CHANGELOG_ENTRIES = Object.freeze([
   {
+    id: '2026-12-27-focus-upgrade-r3',
+    date: 'December 27, 2026',
+    title: 'Calmer Focus timer, settling pause, and device-only voice memos',
+    summary: 'Account → Focus now keeps running across reloads and adds optional quiet tools stored strictly on your device.',
+    items: [
+      'Focus timers survive reloads; expired-while-away timers open quietly with a 2-tap Feel Check and explicit Mark habit kept button.',
+      'Optional session goal, pre-block ritual line, Hide countdown quiet timer, and 60–90s Settle first pause (respects unified mute).',
+      'Optional Bedside note & up to 90s own-voice clips stored locally via IndexedDB — never uploaded.',
+    ],
+  },
+  {
     id: '2026-12-27-calm-core-r2',
     date: 'December 27, 2026',
     title: 'Calm Review, Quiet week, and Rest / Active rewards',
@@ -141,6 +152,12 @@ export const CHANGELOG_ENTRIES = Object.freeze([
 ]);
 
 export const HELP_FAQ_ITEMS = Object.freeze([
+  {
+    id: 'unstuck-recall',
+    category: 'Focus & rhythm',
+    q: 'What if I feel stuck on a habit or forgot a step I practiced before?',
+    a: 'Use a quick unstuck recall: pause for a breath, picture the setting where it went smoothly last time, and do just the first tiny step. Mastering one simple step before adding the next keeps momentum steady.',
+  },
   {
     id: 'faq-offline',
     topic: 'Offline & syncing',
