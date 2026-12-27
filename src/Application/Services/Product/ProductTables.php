@@ -50,8 +50,13 @@ final class ProductTables
                 $table->string('user_id')->index();
                 $table->string('name');
                 $table->unsignedInteger('cost_points');
+                $table->boolean('is_favorite')->default(false);
                 $table->timestamp('created_at')->nullable();
                 $table->timestamp('updated_at')->nullable();
+            });
+        } elseif (!Schema::hasColumn('user_reward_items', 'is_favorite')) {
+            Schema::table('user_reward_items', function (Blueprint $table): void {
+                $table->boolean('is_favorite')->default(false);
             });
         }
 

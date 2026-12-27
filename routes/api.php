@@ -86,6 +86,7 @@ Route::middleware([VerifyApiAuthorization::class])->group(function (): void {
     Route::get('/sunday-review', [AccountProductController::class, 'sundayReview']);
     Route::get('/rewards', [AccountProductController::class, 'rewards']);
     Route::post('/rewards', [AccountProductController::class, 'saveRewards']);
+    Route::patch('/rewards/{id}/favorite', [AccountProductController::class, 'toggleRewardFavorite']);
     Route::post('/rewards/{id}/redeem', [AccountProductController::class, 'redeemReward']);
 
     // Account & Data Management (Apple Guideline 5.1.1(v) & GDPR Right to Erasure)

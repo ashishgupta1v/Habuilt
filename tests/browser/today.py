@@ -7,7 +7,7 @@ from pathlib import Path
 from re import compile as pattern
 from sys import exc_info
 from threading import Thread
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -162,8 +162,59 @@ def account_context(browser, width, height, habits, rows=(), *, schedule_history
         if path == "/api/partner-connections":
             route.fulfill(json=[])
             return
-        if path == "/api/rewards" and route.request.method == "GET" and modes.get("rewards_payload") is not None:
-            route.fulfill(json=modes["rewards_payload"])
+        if path == "/api/rewards" and modes.get("rewards_payload") is not None:
+            payload = modes["rewards_payload"]
+            if route.request.method == "GET":
+                route.fulfill(json=payload)
+                return
+            if route.request.method == "POST":
+                body = route.request.post_data_json or {}
+                incoming = body.get("rewards") or []
+                existing_favs = {r["id"]: bool(r.get("is_favorite")) for r in payload.get("rewards", [])}
+                saved = []
+                for idx, item in enumerate(incoming):
+                    rid = str(item.get("id") or f"rew-{idx}")
+                    saved.append({
+                        "id": rid,
+                        "name": str(item.get("name") or item.get("item") or "").strip(),
+                        "cost_points": int(item.get("cost_points") or item.get("cost") or 1),
+                        "is_favorite": bool(item["is_favorite"]) if "is_favorite" in item else existing_favs.get(rid, False),
+                    })
+                saved.sort(key=lambda r: (not r["is_favorite"], r["name"].lower()))
+                payload["rewards"] = saved
+                route.fulfill(json=payload)
+                return
+        if path.startswith("/api/rewards/") and path.endswith("/favorite") and route.request.method == "PATCH" and modes.get("rewards_payload") is not None:
+            payload = modes["rewards_payload"]
+            rid = unquote(path[len("/api/rewards/"):-len("/favorite")])
+            body = route.request.post_data_json or {}
+            if modes.get("reject_reward_favorite"):
+                route.fulfill(status=500, json={"error": "Failed"})
+                return
+            for item in payload.get("rewards", []):
+                if item["id"] == rid:
+                    item["is_favorite"] = bool(body.get("is_favorite"))
+            payload["rewards"] = sorted(payload.get("rewards", []), key=lambda r: (not r.get("is_favorite"), r["name"].lower()))
+            route.fulfill(json=payload)
+            return
+        if path.startswith("/api/rewards/") and path.endswith("/redeem") and route.request.method == "POST" and modes.get("rewards_payload") is not None:
+            payload = modes["rewards_payload"]
+            rid = unquote(path[len("/api/rewards/"):-len("/redeem")])
+            target = next((r for r in payload.get("rewards", []) if r["id"] == rid), None)
+            if not target or int(payload.get("balance", 0)) < int(target["cost_points"]):
+                route.fulfill(status=422, json={"error": "Not enough points", "balance": payload.get("balance", 0)})
+                return
+            cost = int(target["cost_points"])
+            payload["spent"] = int(payload.get("spent", 0)) + cost
+            payload["balance"] = max(0, int(payload.get("balance", 0)) - cost)
+            payload.setdefault("redemptions", []).insert(0, {
+                "id": f"red-{len(payload.get('redemptions', [])) + 1}",
+                "reward_id": rid,
+                "reward_name": target["name"],
+                "cost_points": cost,
+                "redeemed_at": "2026-12-07T09:15:00Z",
+            })
+            route.fulfill(json=payload)
             return
         if path == "/api/user-biomarkers" and route.request.method == "GET" and modes.get("observation_rows") is not None:
             route.fulfill(json=modes["observation_rows"])
@@ -2326,6 +2377,82 @@ def check_routine_sharing(browser, url):
         print(f"PASS {width}px Phase 5C-2b print card, QR share, starters, and /#routine= import preview", flush=True)
 
 
+def check_reward_refinements(browser, url):
+    for width in (390, 800, 1440):
+        context, page, modes = account_context(browser, width, 900, HABITS, [
+            {"habit_id": "water", "month_key": MONTH, "day": DAY, "points": 2},
+            {"habit_id": "tidy", "month_key": MONTH, "day": DAY, "points": 3},
+        ])
+        modes["rewards_payload"] = {
+            "balance": 5,
+            "earned": 5,
+            "spent": 0,
+            "rewards": [
+                {"id": "tea", "name": "Loose leaf tea", "cost_points": 2, "is_favorite": False},
+                {"id": "meal", "name": "Favorite lunch", "cost_points": 8, "is_favorite": False},
+                {"id": "hike", "name": "Weekend hike", "cost_points": 15, "is_favorite": False},
+            ],
+            "redemptions": [],
+        }
+        page.goto(url, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        # Quiet dot appears on Today while button accessible name stays strictly "Rewards"
+        rewards_btn = nav.get_by_role("button", name="Rewards", exact=True)
+        expect(rewards_btn).to_be_visible()
+        expect(rewards_btn.locator("[data-reward-ready-dot]")).to_be_visible()
+
+        # Visiting Rewards clears dot and stays clear on Today until balance grows
+        rewards_btn.click()
+        rewards = page.locator("#rewards")
+        expect(rewards.get_by_text("Next target: Favorite lunch")).to_be_visible()
+        nav.get_by_role("button", name="Today", exact=True).click()
+        expect(rewards_btn.locator("[data-reward-ready-dot]")).to_have_count(0)
+
+        # Favorite Weekend hike -> pinned first and becomes hero Pinned target
+        rewards_btn.click()
+        rewards.get_by_role("button", name="Favorite Weekend hike", exact=True).click()
+        expect(rewards.get_by_text("Pinned target: Weekend hike")).to_be_visible()
+        expect(rewards.locator("[data-reward-card]").first).to_have_attribute("data-reward-card", "hike")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Two-step inline confirm: Escape cancels cleanly without deducting points
+        tea_card = rewards.locator('[data-reward-card="tea"]')
+        tea_card.get_by_role("button", name="Redeem now", exact=True).click()
+        expect(tea_card.get_by_role("button", name="Confirm redeem", exact=True)).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(tea_card.get_by_role("button", name="Redeem now", exact=True)).to_be_visible()
+        expect(rewards.locator(".reward-shop__value strong")).to_have_text("5")
+
+        # Confirm redeem -> calm receipt banner + append-only history summary totals
+        tea_card.get_by_role("button", name="Redeem now", exact=True).click()
+        tea_card.get_by_role("button", name="Confirm redeem", exact=True).click()
+        receipt = rewards.locator("[data-reward-receipt]")
+        expect(receipt).to_contain_text("Claimed: Loose leaf tea")
+        expect(receipt).to_contain_text("3 pts left")
+        expect(rewards.locator(".reward-shop__value strong")).to_have_text("3")
+        rewards.locator(".reward-shop__history summary").click()
+        summary = rewards.locator(".reward-ledger-summary")
+        expect(summary).to_contain_text("5 pts")
+        expect(summary).to_contain_text("2 pts")
+        expect(summary).to_contain_text("3 pts")
+        receipt.get_by_role("button", name="Dismiss claimed reward message", exact=True).click()
+        expect(receipt).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+
+        # Empty catalog one-tap starter chip adds reward cleanly
+        context, page, modes = account_context(browser, width, 900, HABITS)
+        modes["rewards_payload"] = {"balance": 0, "earned": 0, "spent": 0, "rewards": [], "redemptions": []}
+        page.goto(url, wait_until="domcontentloaded")
+        page.get_by_role("navigation", name="Habuilt", exact=True).get_by_role("button", name="Rewards", exact=True).click()
+        rewards = page.locator("#rewards")
+        rewards.get_by_role("button", name="Coffee or tea outside 4 pts", exact=True).click()
+        expect(rewards.get_by_role("heading", name="Coffee or tea outside", exact=True)).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Phase 5D-1 reward defaults, favorites, confirm, receipt, ledger totals, and nav dot", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -2471,6 +2598,7 @@ def check():
             check_weekly_experiment(browser, url)
             check_habit_stacking(browser, url)
             check_routine_sharing(browser, url)
+            check_reward_refinements(browser, url)
             browser.close()
     finally:
         server.shutdown()

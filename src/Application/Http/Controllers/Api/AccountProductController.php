@@ -159,6 +159,14 @@ final class AccountProductController
             return response()->json(['error' => 'Invalid reward catalog'], 422);
         }
 
+        $existingFavorites = Schema::hasColumn('user_reward_items', 'is_favorite')
+            ? DB::table('user_reward_items')
+                ->where('user_id', $userId)
+                ->pluck('is_favorite', 'id')
+                ->map(static fn (mixed $v): bool => (bool) $v)
+                ->all()
+            : [];
+
         $clean = [];
         $seenIds = [];
         foreach ($incoming as $reward) {
@@ -170,31 +178,80 @@ final class AccountProductController
             if ($name === '' || $cost < 1 || $cost > 100000) {
                 continue;
             }
-            $id = trim((string) ($reward['id'] ?? ''));
+            $rawId = trim((string) ($reward['id'] ?? ''));
+            $id = $rawId;
             if ($id === '' || isset($seenIds[$id]) || $this->rewardOwnedBySomeoneElse($id, $userId)) {
                 $id = (string) Str::uuid();
             }
             $seenIds[$id] = true;
+            $isFavorite = array_key_exists('is_favorite', $reward)
+                ? (filter_var($reward['is_favorite'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? false)
+                : ($existingFavorites[$id] ?? false);
             $clean[] = [
                 'id' => $id,
                 'name' => mb_substr($name, 0, 80),
                 'cost_points' => $cost,
+                'is_favorite' => $isFavorite,
             ];
         }
 
-        DB::transaction(function () use ($userId, $clean): void {
+        $hasFavoriteCol = Schema::hasColumn('user_reward_items', 'is_favorite');
+        DB::transaction(function () use ($userId, $clean, $hasFavoriteCol): void {
             DB::table('user_reward_items')->where('user_id', $userId)->delete();
             foreach ($clean as $reward) {
-                DB::table('user_reward_items')->insert([
+                $row = [
                     'id' => $reward['id'],
                     'user_id' => $userId,
                     'name' => $reward['name'],
                     'cost_points' => $reward['cost_points'],
                     'created_at' => now(),
                     'updated_at' => now(),
-                ]);
+                ];
+                if ($hasFavoriteCol) {
+                    $row['is_favorite'] = $reward['is_favorite'];
+                }
+                DB::table('user_reward_items')->insert($row);
             }
         });
+
+        return response()->json($this->rewardPayload($userId));
+    }
+
+    public function toggleRewardFavorite(Request $request, string $id): JsonResponse
+    {
+        $userId = $this->actor($request);
+        if ($userId instanceof JsonResponse) {
+            return $userId;
+        }
+
+        $reward = DB::table('user_reward_items')->where('id', $id)->first();
+        if ($reward === null) {
+            return response()->json(['error' => 'Reward not found'], 404);
+        }
+        if ((string) $reward->user_id !== $userId) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
+        if (!$request->exists('is_favorite')) {
+            return response()->json(['error' => 'is_favorite is required'], 422);
+        }
+        $rawFavorite = $request->input('is_favorite');
+        $parsedFavorite = is_bool($rawFavorite)
+            ? $rawFavorite
+            : filter_var($rawFavorite, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($parsedFavorite === null || is_array($rawFavorite) || is_object($rawFavorite)) {
+            return response()->json(['error' => 'is_favorite must be a boolean'], 422);
+        }
+
+        if (Schema::hasColumn('user_reward_items', 'is_favorite')) {
+            DB::table('user_reward_items')
+                ->where('id', $id)
+                ->where('user_id', $userId)
+                ->update([
+                    'is_favorite' => $parsedFavorite,
+                    'updated_at' => now(),
+                ]);
+        }
 
         return response()->json($this->rewardPayload($userId));
     }
@@ -461,14 +518,19 @@ final class AccountProductController
     {
         $earned = $this->earnedFor($userId);
         $spent = $this->spentFor($userId);
-        $rewards = DB::table('user_reward_items')
-            ->where('user_id', $userId)
+        $hasFavoriteCol = Schema::hasColumn('user_reward_items', 'is_favorite');
+        $rewardsQuery = DB::table('user_reward_items')->where('user_id', $userId);
+        if ($hasFavoriteCol) {
+            $rewardsQuery->orderByDesc('is_favorite');
+        }
+        $rewards = $rewardsQuery
             ->orderBy('name')
             ->get()
             ->map(static fn (object $row): array => [
                 'id' => (string) $row->id,
                 'name' => (string) $row->name,
                 'cost_points' => (int) $row->cost_points,
+                'is_favorite' => (bool) ($row->is_favorite ?? false),
             ])
             ->all();
         $catalogNames = array_column($rewards, 'name', 'id');

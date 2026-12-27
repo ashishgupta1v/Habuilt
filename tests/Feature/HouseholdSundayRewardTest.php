@@ -478,6 +478,76 @@ final class HouseholdSundayRewardTest extends TestCase
         $this->assertCount(2, array_unique($ids));
     }
 
+    public function test_reward_favorite_toggle_auth_ownership_and_save_preservation(): void
+    {
+        $this->givePoints('usr_alice', 10);
+        $alice = 'Bearer '.$this->createMockJwt('usr_alice');
+        $bob = 'Bearer '.$this->createMockJwt('usr_bob');
+
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/rewards', [
+                'rewards' => [
+                    ['id' => 'zeta-treat', 'name' => 'Zeta treat', 'cost' => 4],
+                    ['id' => 'alpha-trip', 'name' => 'Alpha trip', 'cost' => 25],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('rewards.0.id', 'alpha-trip')
+            ->assertJsonPath('rewards.0.is_favorite', false);
+
+        // Toggle favorite on Zeta -> sorts first immediately
+        $this->withHeader('Authorization', $alice)
+            ->patchJson('/api/rewards/zeta-treat/favorite', ['is_favorite' => true])
+            ->assertOk()
+            ->assertJsonPath('rewards.0.id', 'zeta-treat')
+            ->assertJsonPath('rewards.0.is_favorite', true)
+            ->assertJsonPath('rewards.1.id', 'alpha-trip')
+            ->assertJsonPath('rewards.1.is_favorite', false);
+
+        // Validation / 404 / 403 ownership checks
+        $this->withHeader('Authorization', $alice)
+            ->patchJson('/api/rewards/zeta-treat/favorite', ['is_favorite' => 'maybe'])
+            ->assertStatus(422);
+        $this->withHeader('Authorization', $alice)
+            ->patchJson('/api/rewards/does-not-exist/favorite', ['is_favorite' => true])
+            ->assertStatus(404);
+        $this->withHeader('Authorization', $bob)
+            ->patchJson('/api/rewards/zeta-treat/favorite', ['is_favorite' => false])
+            ->assertStatus(403);
+        $this->assertTrue((bool) DB::table('user_reward_items')->where('id', 'zeta-treat')->value('is_favorite'));
+
+        // Legacy client omitting is_favorite preserves existing favorite flag
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/rewards', [
+                'rewards' => [
+                    ['id' => 'zeta-treat', 'name' => 'Zeta treat', 'cost' => 5],
+                    ['id' => 'alpha-trip', 'name' => 'Alpha trip', 'cost' => 25],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('rewards.0.id', 'zeta-treat')
+            ->assertJsonPath('rewards.0.is_favorite', true)
+            ->assertJsonPath('rewards.0.cost_points', 5);
+
+        // Explicit is_favorite: false clears it
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/rewards', [
+                'rewards' => [
+                    ['id' => 'zeta-treat', 'name' => 'Zeta treat', 'cost' => 5, 'is_favorite' => false],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('rewards.0.is_favorite', false);
+
+        // Redeem returns server-authoritative earned, spent, balance totals
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/rewards/zeta-treat/redeem')
+            ->assertOk()
+            ->assertJsonPath('earned', 10)
+            ->assertJsonPath('spent', 5)
+            ->assertJsonPath('balance', 5);
+    }
+
     private function connect(string $id, string $userId, string $partnerId, string $status): void
     {
         DB::table('partner_connections')->insert([

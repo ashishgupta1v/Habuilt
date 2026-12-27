@@ -8,13 +8,22 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
+  Star,
   Trash2,
   ArrowUpRight,
+  X,
 } from 'lucide-vue-next';
+import {
+  STARTER_REWARD_CHIPS,
+  pickHeroTargetReward,
+  sortRewardsFavoritesFirst,
+} from '@/lib/rewardHelpers';
 
 const props = defineProps({
   availableWallet: { type: Number, default: 0 },
   monthlyTotalEarned: { type: Number, default: 0 },
+  totalEarned: { type: Number, default: 0 },
+  totalSpent: { type: Number, default: 0 },
   rewardsEditing: { type: Boolean, default: false },
   rewardsDraft: { type: Array, default: () => [] },
   rewardsSaving: { type: Boolean, default: false },
@@ -22,6 +31,8 @@ const props = defineProps({
   activeRewards: { type: Array, default: () => [] },
   rewardLedger: { type: Array, default: () => [] },
   isRedeeming: { type: Boolean, default: false },
+  favoriteSavingId: { type: String, default: '' },
+  lastClaimedReceipt: { type: Object, default: null },
   canAffordReward: { type: Function, required: true },
 });
 
@@ -33,31 +44,34 @@ const emit = defineEmits([
   'add-draft-reward',
   'remove-draft-reward',
   'redeem-reward',
+  'toggle-favorite',
+  'quick-add-reward',
+  'dismiss-receipt',
 ]);
 
 const filterMode = ref('all');
 const lastRedeemedKey = ref('');
+const pendingRedeemKey = ref('');
 let redeemPulseTimer = null;
 
 const rewardKey = (reward) => String(reward?.id || reward?.item || '');
 
-const nextMilestoneReward = computed(() => {
-  const higherRewards = (props.activeRewards || [])
-    .filter((r) => (Number(r.cost) || 0) > props.availableWallet)
-    .sort((a, b) => (Number(a.cost) || 0) - (Number(b.cost) || 0));
-
-  return higherRewards[0] || null;
-});
+const nextMilestoneReward = computed(() => (
+  pickHeroTargetReward(props.activeRewards, props.availableWallet)
+));
 
 const affordableCount = computed(() => (
   (props.activeRewards || []).filter((r) => props.canAffordReward(r)).length
 ));
 
 const displayedRewards = computed(() => {
-  const list = props.activeRewards || [];
-  if (filterMode.value !== 'ready') return list;
-  return list.filter((r) => props.canAffordReward(r));
+  const sorted = sortRewardsFavoritesFirst(props.activeRewards || []);
+  if (filterMode.value !== 'ready') return sorted;
+  return sorted.filter((r) => props.canAffordReward(r));
 });
+
+const safeTotalEarned = computed(() => Math.max(0, Number(props.totalEarned) || 0));
+const safeTotalSpent = computed(() => Math.max(0, Number(props.totalSpent) || 0));
 
 function rewardTierTone(reward) {
   if (props.canAffordReward(reward)) return 'ready';
@@ -84,9 +98,29 @@ function rewardProgressPct(reward) {
   return Math.round((rewardClampedValue(reward) / cost) * 100);
 }
 
-function handleRedeemClick(reward) {
+function requestRedeemConfirm(reward) {
   if (props.isRedeeming || !props.canAffordReward(reward)) return;
-  lastRedeemedKey.value = rewardKey(reward);
+  pendingRedeemKey.value = rewardKey(reward);
+  nextTick(() => {
+    document.querySelector(`[data-reward-confirm-btn="${rewardKey(reward)}"]`)?.focus();
+  });
+}
+
+function cancelRedeemConfirm(key = '') {
+  const target = key || pendingRedeemKey.value;
+  pendingRedeemKey.value = '';
+  if (target) {
+    nextTick(() => {
+      document.querySelector(`[data-reward-redeem-btn="${target}"]`)?.focus();
+    });
+  }
+}
+
+function confirmRedeem(reward) {
+  if (props.isRedeeming || !props.canAffordReward(reward)) return;
+  const key = rewardKey(reward);
+  pendingRedeemKey.value = '';
+  lastRedeemedKey.value = key;
   if (redeemPulseTimer) clearTimeout(redeemPulseTimer);
   redeemPulseTimer = setTimeout(() => {
     lastRedeemedKey.value = '';
@@ -137,11 +171,43 @@ const showOlderRedemptions = async () => {
         </span>
       </div>
       <div v-if="nextMilestoneReward" class="reward-shop__target">
-        <span class="reward-shop__target-label">Next target: {{ nextMilestoneReward.item }}</span>
+        <span class="reward-shop__target-label">
+          <Star v-if="nextMilestoneReward.is_favorite" :size="13" class="reward-shop__target-star" aria-hidden="true" />
+          <span>{{ nextMilestoneReward.is_favorite ? 'Pinned target' : 'Next target' }}: {{ nextMilestoneReward.item }}</span>
+        </span>
         <progress :value="Math.max(0, availableWallet)" :max="nextMilestoneReward.cost" :aria-label="'Points toward ' + nextMilestoneReward.item" />
         <small>{{ nextMilestoneReward.cost - availableWallet }} points to go</small>
       </div>
     </section>
+
+    <div
+      v-if="lastClaimedReceipt"
+      class="reward-receipt"
+      role="status"
+      aria-live="polite"
+      data-reward-receipt
+    >
+      <span class="reward-receipt__badge" aria-hidden="true">
+        <svg class="reward-receipt__halo" viewBox="0 0 36 36" width="36" height="36">
+          <circle cx="18" cy="18" r="15" fill="none" stroke="currentColor" stroke-width="2" />
+        </svg>
+        <Check :size="18" />
+      </span>
+      <div class="reward-receipt__text">
+        <strong>Claimed: {{ lastClaimedReceipt.name }}</strong>
+        <span class="mono-num">
+          {{ lastClaimedReceipt.remaining }} {{ lastClaimedReceipt.remaining === 1 ? 'pt' : 'pts' }} left
+        </span>
+      </div>
+      <button
+        type="button"
+        class="reward-receipt__dismiss"
+        aria-label="Dismiss claimed reward message"
+        @click="emit('dismiss-receipt')"
+      >
+        <X :size="16" aria-hidden="true" />
+      </button>
+    </div>
 
     <div v-if="rewardsEditing" class="rewards-editor-card">
       <div class="rewards-editor-head">
@@ -250,6 +316,20 @@ const showOlderRedemptions = async () => {
 
       <div v-if="!activeRewards.length" class="reward-shop__empty-card">
         <p class="reward-shop__empty">Add a reward you’ll look forward to.</p>
+        <div class="reward-shop__starters" role="group" aria-label="Suggested first rewards">
+          <button
+            v-for="starter in STARTER_REWARD_CHIPS"
+            :key="starter.id"
+            type="button"
+            class="reward-starter-chip"
+            :disabled="rewardsSaving"
+            @click="emit('quick-add-reward', starter)"
+          >
+            <Plus :size="14" aria-hidden="true" />
+            <span>{{ starter.item }}</span>
+            <span class="reward-starter-chip__cost mono-num">{{ starter.cost }} pts</span>
+          </button>
+        </div>
         <button type="button" class="btn btn--secondary btn--sm" @click="emit('start-editing')">
           Add a reward
         </button>
@@ -263,13 +343,16 @@ const showOlderRedemptions = async () => {
           v-for="reward in displayedRewards"
           :key="rewardKey(reward)"
           class="reward-catalog-card"
+          :data-reward-card="rewardKey(reward)"
           :class="[
             `reward-catalog-card--${rewardTierTone(reward)}`,
             {
               'reward-catalog-card--affordable': canAffordReward(reward),
+              'reward-catalog-card--favorite': Boolean(reward.is_favorite),
               'reward-catalog-card--pulsing': lastRedeemedKey === rewardKey(reward),
             },
           ]"
+          @keydown.escape="pendingRedeemKey === rewardKey(reward) && cancelRedeemConfirm(rewardKey(reward))"
         >
           <div class="reward-catalog-card-body">
             <div class="reward-catalog-card-tag-row">
@@ -280,6 +363,17 @@ const showOlderRedemptions = async () => {
               <span class="reward-catalog-status-pill" :class="{ 'is-ready': canAffordReward(reward) }">
                 {{ canAffordReward(reward) ? 'Ready' : `${rewardProgressPct(reward)}%` }}
               </span>
+              <button
+                type="button"
+                class="reward-favorite-btn"
+                :class="{ 'is-favorite': Boolean(reward.is_favorite) }"
+                :aria-pressed="Boolean(reward.is_favorite)"
+                :aria-label="reward.is_favorite ? `Remove favorite ${reward.item}` : `Favorite ${reward.item}`"
+                :disabled="favoriteSavingId === rewardKey(reward)"
+                @click="emit('toggle-favorite', reward)"
+              >
+                <Star :size="16" :fill="reward.is_favorite ? 'currentColor' : 'none'" aria-hidden="true" />
+              </button>
             </div>
             <h3 class="reward-catalog-item-name">{{ reward.item }}</h3>
             <progress
@@ -294,15 +388,42 @@ const showOlderRedemptions = async () => {
             <p v-if="canAffordReward(reward)" class="reward-catalog-balance mono-num">
               {{ availableWallet - reward.cost }} {{ availableWallet - reward.cost === 1 ? 'pt' : 'pts' }} left after redeeming
             </p>
+            <div v-if="pendingRedeemKey === rewardKey(reward)" class="reward-confirm-box" role="group" :aria-label="`Confirm redeeming ${reward.item}`">
+              <p class="reward-confirm-box__text">
+                Redeem <strong>{{ reward.item }}</strong> for <span class="mono-num">{{ reward.cost }} pts</span>?
+                <span class="mono-num">{{ availableWallet - reward.cost }} {{ availableWallet - reward.cost === 1 ? 'pt' : 'pts' }}</span> remaining.
+              </p>
+              <div class="reward-confirm-box__actions">
+                <button
+                  type="button"
+                  class="btn btn--primary-action btn--sm reward-confirm-btn"
+                  :data-reward-confirm-btn="rewardKey(reward)"
+                  :disabled="isRedeeming"
+                  @click="confirmRedeem(reward)"
+                >
+                  {{ isRedeeming ? 'Saving…' : 'Confirm redeem' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn--secondary btn--sm reward-confirm-cancel"
+                  :disabled="isRedeeming"
+                  @click="cancelRedeemConfirm(rewardKey(reward))"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
             <button
+              v-else
               type="button"
               class="btn reward-redeem-btn"
+              :data-reward-redeem-btn="rewardKey(reward)"
               :class="{
                 'reward-redeem-btn--affordable': canAffordReward(reward),
                 'reward-redeem-btn--locked': !canAffordReward(reward),
               }"
               :disabled="isRedeeming || !canAffordReward(reward)"
-              @click="handleRedeemClick(reward)"
+              @click="requestRedeemConfirm(reward)"
             >
               <span v-if="isRedeeming && lastRedeemedKey === rewardKey(reward)">Saving…</span>
               <template v-else-if="canAffordReward(reward)">Redeem now <ArrowUpRight :size="15" aria-hidden="true" /></template>
@@ -315,6 +436,21 @@ const showOlderRedemptions = async () => {
 
     <details class="reward-shop__history" v-if="rewardLedger.length > 0">
       <summary>Redemption history ({{ rewardLedger.length }})</summary>
+
+      <dl class="reward-ledger-summary" aria-label="Points summary">
+        <div class="reward-ledger-summary__cell">
+          <dt>Earned</dt>
+          <dd class="mono-num">{{ safeTotalEarned }} pts</dd>
+        </div>
+        <div class="reward-ledger-summary__cell">
+          <dt>Spent</dt>
+          <dd class="mono-num">{{ safeTotalSpent }} pts</dd>
+        </div>
+        <div class="reward-ledger-summary__cell">
+          <dt>Available</dt>
+          <dd class="mono-num">{{ availableWallet }} pts</dd>
+        </div>
+      </dl>
 
       <ul id="reward-redemption-list" ref="redemptionList" class="reward-ledger-list" role="list">
         <li
@@ -786,9 +922,221 @@ const showOlderRedemptions = async () => {
   outline-offset: 2px;
 }
 
+.reward-shop__target-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.reward-shop__target-star {
+  color: var(--reward-warm-ink);
+  fill: currentColor;
+  flex-shrink: 0;
+}
+
+.reward-receipt {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--tier-full) 45%, var(--surface-line));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 42%, var(--surface-card));
+  color: var(--text-primary);
+}
+
+.reward-receipt__badge {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--tier-full-ink);
+  flex-shrink: 0;
+}
+
+.reward-receipt__halo {
+  position: absolute;
+  inset: 0;
+  color: var(--tier-full);
+  opacity: 0;
+  animation: reward-halo-pulse 1100ms ease-out 1;
+}
+
+@keyframes reward-halo-pulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+.reward-receipt__text {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.reward-receipt__text span {
+  font-size: 0.84rem;
+  color: var(--tier-full-ink);
+  font-weight: 650;
+}
+
+.reward-receipt__dismiss {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.reward-receipt__dismiss:hover {
+  background: color-mix(in srgb, var(--surface-card) 72%, var(--page-bg));
+}
+
+.reward-shop__starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.reward-starter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  padding: 0 0.85rem;
+  border: 1px solid var(--surface-line);
+  border-radius: 999px;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.reward-starter-chip:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 32%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--tier-full) 45%, var(--surface-line));
+}
+
+.reward-starter-chip:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.reward-starter-chip__cost {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.reward-favorite-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -0.45rem -0.45rem -0.45rem 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background-color 0.15s ease, transform 0.12s var(--spring-smooth);
+}
+
+.reward-favorite-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--reward-warm) 14%, var(--surface-card));
+  color: var(--reward-warm-ink);
+}
+
+.reward-favorite-btn.is-favorite {
+  color: var(--reward-warm-ink);
+}
+
+.reward-favorite-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.reward-confirm-box {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--tier-full) 48%, var(--surface-line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-card) 88%, var(--accent));
+}
+
+.reward-confirm-box__text {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.reward-confirm-box__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.reward-confirm-btn,
+.reward-confirm-cancel {
+  min-height: 44px;
+  flex: 1 1 auto;
+}
+
+.reward-ledger-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin: 0.4rem 0 0.9rem;
+}
+
+.reward-ledger-summary__cell {
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--surface-line);
+  border-radius: 12px;
+  background: var(--surface-card);
+}
+
+.reward-ledger-summary__cell dt {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.reward-ledger-summary__cell dd {
+  margin: 0.15rem 0 0;
+  font-size: 1rem;
+  font-weight: 750;
+  color: var(--text-primary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .reward-filter-chip,
   .reward-catalog-card,
+  .reward-starter-chip,
+  .reward-favorite-btn,
+  .reward-receipt__halo,
   .reward-shop .reward-redeem-btn,
   .reward-shop .reward-vault-edit-btn {
     transition: none;

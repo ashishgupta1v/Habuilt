@@ -116,6 +116,7 @@ import { useDueNowNotifications } from '@/Composables/useDueNowNotifications';
 import { useNativeWidget } from '@/Composables/useNativeWidget';
 import { widgetConfirmedDays, mergeGuestWidgetDays } from '@/lib/widgetSnapshot';
 import { normalizeHabuiltTab } from '@/lib/habuiltDeepLink';
+import { CALM_DEFAULT_REWARDS, shouldShowRewardReadyNudge } from '@/lib/rewardHelpers';
 import { defaultReminderPreferences, normalizeReminderPreferences, effectiveHabitOffsetMinutes, scheduleAlertWithOffset, isTimestampInQuietHours } from '@/lib/reminderPreferences';
 import {
   APPEARANCE_CHANGED_EVENT,
@@ -860,17 +861,7 @@ const rewardsDraft = ref([]);
 const rewardsSaving = ref(false);
 const rewardSaveError = ref('');
 
-const defaultRewards = [
-  { id: 'rew-daily-social', item: '1 Hour+ social media', cost: 8 },
-  { id: 'rew-weekly-gadget', item: 'New gadget/supplement under 500', cost: 12 },
-  { id: 'rew-weekly-cheat', item: 'Cheat Meal', cost: 15 },
-  { id: 'rew-weekly-meetup', item: 'Social Meetup/Night Out/Movie', cost: 20 },
-  { id: 'rew-month-tech', item: 'New Tech/Clothing', cost: 30 },
-  { id: 'rew-month-sub', item: 'Purchase 1 Useful Subscription/Plan', cost: 40 },
-  { id: 'rew-quarter-major', item: 'Major Purchase', cost: 100 },
-  { id: 'rew-halfyr-vacation', item: 'Vacation', cost: 500 },
-  { id: 'rew-yr-intl-vacation', item: 'International Vacation', cost: 2000 },
-];
+const defaultRewards = CALM_DEFAULT_REWARDS.map(r => ({ ...r, is_favorite: false }));
 const rewards = ref(defaultRewards.map(r => ({ ...r })));
 
 const createDefaultWeeklyReview = () => ({
@@ -1768,6 +1759,11 @@ const monthlyTotalEarned = computed(() => {
 });
 
 const rewardBalanceFromServer = ref(null);
+const rewardEarnedFromServer = ref(null);
+const rewardSpentFromServer = ref(null);
+const rewardFavoriteSavingId = ref('');
+const lastClaimedReward = ref(null);
+const rewardNudgeSeenBalance = ref(null);
 const serverSundaySummary = ref(null);
 
 const reviewDate = computed(() => {
@@ -1829,11 +1825,14 @@ const sundayShareText = computed(() => sundaySummary.value.share_text);
 const applyRewardPayload = (data) => {
   if (!data || data.balance === undefined) return;
   rewardBalanceFromServer.value = Number(data.balance) || 0;
+  if (data.earned !== undefined) rewardEarnedFromServer.value = Number(data.earned) || 0;
+  if (data.spent !== undefined) rewardSpentFromServer.value = Number(data.spent) || 0;
   if (Array.isArray(data.rewards)) {
     rewards.value = data.rewards.map((reward) => ({
       id: reward.id,
       item: reward.name,
       cost: Number(reward.cost_points) || 0,
+      is_favorite: Boolean(reward.is_favorite),
     }));
   }
   if (Array.isArray(data.redemptions)) {
@@ -1855,6 +1854,7 @@ const saveRewardCatalogToServer = async (catalog) => {
       id: reward.id,
       name: String(reward.item).trim(),
       cost: Math.max(1, Number(reward.cost) || 1),
+      is_favorite: Boolean(reward.is_favorite),
     }));
   const data = await callLocalApi('/api/rewards', 'POST', { rewards: rewardsPayload }, { returnError: true });
   if (data && data.balance !== undefined && !data.error) {
@@ -1911,6 +1911,65 @@ const availableWallet = computed(() => {
   const currentMonthRedeemed = (rewardLedger.value || []).reduce((sum, r) => sum + (Number(r.cost) || 0), 0);
   const totalRedeemed = redeemedBeforeCurrentMonth.value + currentMonthRedeemed;
   return Math.max(0, totalEarned - totalRedeemed);
+});
+
+const totalPointsEarned = computed(() => {
+  if (!isGuestActive.value && rewardEarnedFromServer.value !== null) {
+    return rewardEarnedFromServer.value;
+  }
+  return Math.max(0, earnedBeforeCurrentMonth.value + monthlyTotalEarned.value);
+});
+
+const totalPointsSpent = computed(() => {
+  if (!isGuestActive.value && rewardSpentFromServer.value !== null) {
+    return rewardSpentFromServer.value;
+  }
+  const currentMonthRedeemed = (rewardLedger.value || []).reduce((sum, r) => sum + (Number(r.cost) || 0), 0);
+  return Math.max(0, redeemedBeforeCurrentMonth.value + currentMonthRedeemed);
+});
+
+const affordableRewardsCount = computed(() => (
+  (rewards.value || []).filter((r) => availableWallet.value >= (Number(r.cost) || 0)).length
+));
+
+const rewardNudgeStorageKey = () => `habuilt_reward_nudge_seen:${isGuestActive.value ? 'guest' : (effectiveUserId.value || 'anon')}`;
+
+const readRewardNudgeSeen = () => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(rewardNudgeStorageKey());
+    if (raw === null || raw === '') return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeRewardNudgeSeen = (value) => {
+  rewardNudgeSeenBalance.value = value;
+  if (typeof window === 'undefined') return;
+  try {
+    if (value === null || value === undefined) window.localStorage.removeItem(rewardNudgeStorageKey());
+    else window.localStorage.setItem(rewardNudgeStorageKey(), String(value));
+  } catch { /* ignore quota errors */ }
+};
+
+const showRewardReadyNudge = computed(() => shouldShowRewardReadyNudge({
+  affordableCount: affordableRewardsCount.value,
+  availableWallet: availableWallet.value,
+  seenBalance: rewardNudgeSeenBalance.value,
+  isOnRewardsTab: shellTab.value === 'rewards',
+}));
+
+watch([() => isGuestActive.value, () => effectiveUserId.value], () => {
+  rewardNudgeSeenBalance.value = readRewardNudgeSeen();
+}, { immediate: true });
+
+watch([shellTab, availableWallet], ([tab, wallet]) => {
+  if (tab === 'rewards') {
+    writeRewardNudgeSeen(wallet);
+  }
 });
 
 // Streaks & Grade
@@ -3412,6 +3471,7 @@ const applyLoadedState = (data, isRemote = false) => {
       type: r.type || 'Weekly',
       item: r.item || '',
       cost: Number(r.cost) || 10,
+      is_favorite: Boolean(r.is_favorite),
     }));
   }
   if (Array.isArray(data.rewardLedger)) rewardLedger.value = data.rewardLedger;
@@ -4332,6 +4392,7 @@ const startEditingRewards = () => {
     id: r.id || `reward-${Date.now()}-${idx}`,
     item: r.item || '',
     cost: Number(r.cost) !== undefined && !isNaN(Number(r.cost)) ? Number(r.cost) : 10,
+    is_favorite: Boolean(r.is_favorite),
   }));
   rewardsEditing.value = true;
   rewardSaveError.value = '';
@@ -4353,6 +4414,7 @@ const saveRewardsCatalog = async () => {
       id: r.id || `reward-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
       item: r.item.trim(),
       cost: Math.max(1, Number(r.cost) || 10),
+      is_favorite: Boolean(r.is_favorite),
     }));
 
   if (isGuestActive.value) {
@@ -4378,9 +4440,80 @@ const saveRewardsCatalog = async () => {
   showToast('Reward list saved.');
 };
 
+const handleQuickAddReward = async (starter) => {
+  if (!starter?.item || rewardsSaving.value) return;
+  const entry = {
+    id: `reward-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    item: String(starter.item).trim(),
+    cost: Math.max(1, Number(starter.cost) || 4),
+    is_favorite: false,
+  };
+  const nextCatalog = [...(rewards.value || []), entry];
+  if (isGuestActive.value) {
+    rewards.value = nextCatalog;
+    saveState();
+    showToast(`Added: ${entry.item}`);
+    return;
+  }
+  rewardsSaving.value = true;
+  let saved;
+  try {
+    saved = await saveRewardCatalogToServer(nextCatalog);
+  } catch {
+    saved = null;
+  } finally {
+    rewardsSaving.value = false;
+  }
+  if (!saved) {
+    showToast('Could not add that reward right now.');
+    return;
+  }
+  saveState();
+  showToast(`Added: ${entry.item}`);
+};
+
+const handleToggleRewardFavorite = async (reward) => {
+  if (!reward?.id || rewardFavoriteSavingId.value) return;
+  const targetId = String(reward.id);
+  const previousFav = Boolean(reward.is_favorite);
+  const nextFav = !previousFav;
+  rewards.value = (rewards.value || []).map((r) => (
+    String(r.id) === targetId ? { ...r, is_favorite: nextFav } : r
+  ));
+  if (isGuestActive.value) {
+    saveState();
+    return;
+  }
+  rewardFavoriteSavingId.value = targetId;
+  try {
+    const result = await callLocalApi(
+      `/api/rewards/${encodeURIComponent(targetId)}/favorite`,
+      'PATCH',
+      { is_favorite: nextFav },
+      { returnError: true },
+    );
+    if (!result || result.error || result.balance === undefined) {
+      rewards.value = (rewards.value || []).map((r) => (
+        String(r.id) === targetId ? { ...r, is_favorite: previousFav } : r
+      ));
+      showToast('Could not update favorite right now.');
+      return;
+    }
+    applyRewardPayload(result);
+    saveState();
+  } catch {
+    rewards.value = (rewards.value || []).map((r) => (
+      String(r.id) === targetId ? { ...r, is_favorite: previousFav } : r
+    ));
+    showToast('Could not update favorite right now.');
+  } finally {
+    rewardFavoriteSavingId.value = '';
+  }
+};
+
 const restoreDefaultRewards = () => {
   if (rewardsSaving.value) return;
-  rewardsDraft.value = defaultRewards.map(reward => ({ ...reward }));
+  rewardsDraft.value = defaultRewards.map(reward => ({ ...reward, is_favorite: false }));
   rewardSaveError.value = '';
 };
 
@@ -4389,6 +4522,7 @@ const addDraftReward = () => {
     id: `reward-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
     item: '',
     cost: 10,
+    is_favorite: false,
   });
 };
 
@@ -4416,6 +4550,14 @@ const handleRedeemReward = async (r) => {
       return;
     }
     applyRewardPayload(result);
+    const remaining = Number(result.balance) || 0;
+    lastClaimedReward.value = {
+      id: `${Date.now()}`,
+      name: r.item,
+      cost: Number(r.cost) || 0,
+      remaining,
+    };
+    writeRewardNudgeSeen(remaining);
     showToast(`Claimed: ${r.item}`);
   } finally {
     isRedeemingReward.value = false;
@@ -4871,11 +5013,18 @@ onBeforeUnmount(() => {
             type="button"
             :data-tab="tab.id"
             :aria-current="shellTab === tab.id ? 'page' : undefined"
+            :aria-describedby="tab.id === 'rewards' && showRewardReadyNudge ? 'rewards-ready-hint' : undefined"
             @click="shellTab = tab.id"
           >
-            <span class="calm-tab-icon"><component :is="tab.icon" :size="20" aria-hidden="true" /></span>
+            <span class="calm-tab-icon">
+              <component :is="tab.icon" :size="20" aria-hidden="true" />
+              <span v-if="tab.id === 'rewards' && showRewardReadyNudge" class="calm-tab-dot" data-reward-ready-dot aria-hidden="true"></span>
+            </span>
             <span>{{ tab.label }}</span>
           </button>
+          <span v-if="showRewardReadyNudge" id="rewards-ready-hint" class="sr-only">
+            {{ affordableRewardsCount }} {{ affordableRewardsCount === 1 ? 'reward' : 'rewards' }} ready to redeem
+          </span>
         </nav>
         <button
           ref="calmAccountBtnRef"
@@ -5250,6 +5399,8 @@ onBeforeUnmount(() => {
         <RewardShop
           :available-wallet="availableWallet"
           :monthly-total-earned="monthlyTotalEarned"
+          :total-earned="totalPointsEarned"
+          :total-spent="totalPointsSpent"
           :rewards-editing="rewardsEditing"
           :rewards-draft="rewardsDraft"
           :rewards-saving="rewardsSaving"
@@ -5257,6 +5408,8 @@ onBeforeUnmount(() => {
           :active-rewards="rewards"
           :reward-ledger="rewardLedger"
           :is-redeeming="isRedeemingReward"
+          :favorite-saving-id="rewardFavoriteSavingId"
+          :last-claimed-receipt="lastClaimedReward"
           :can-afford-reward="r => availableWallet >= r.cost"
           @start-editing="startEditingRewards"
           @cancel-editing="cancelEditingRewards"
@@ -5265,6 +5418,9 @@ onBeforeUnmount(() => {
           @add-draft-reward="addDraftReward"
           @remove-draft-reward="removeDraftReward"
           @redeem-reward="handleRedeemReward"
+          @toggle-favorite="handleToggleRewardFavorite"
+          @quick-add-reward="handleQuickAddReward"
+          @dismiss-receipt="lastClaimedReward = null"
         />
       </section>
 
@@ -5713,10 +5869,22 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .calm-tab-icon {
+  position: relative;
   display: inline-grid;
   place-items: center;
   color: var(--tab-accent, var(--text-primary));
   transition: transform 0.16s var(--spring-smooth), background-color 0.16s ease, color 0.16s ease;
+}
+.calm-tab-dot {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--tier-full);
+  border: 1.5px solid var(--surface-card);
+  pointer-events: none;
 }
 .calm-tabs button[data-tab='today'] { --tab-accent: var(--tab-today, #10b981); }
 .calm-tabs button[data-tab='habits'] { --tab-accent: var(--tab-habits, #0284c7); }
