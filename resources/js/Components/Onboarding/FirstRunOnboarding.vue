@@ -1,28 +1,78 @@
 <script setup>
 import { onMounted, ref } from 'vue';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
+import { parseNaturalHabit } from '@/lib/naturalHabitParser';
 
 const props = defineProps({
   saving: Boolean,
   saveError: { type: String, default: '' },
 });
 
-const emit = defineEmits(['complete']);
+const emit = defineEmits(['complete', 'update-week-start']);
 const heading = ref(null);
 const habitName = ref('');
+const naturalPhrase = ref('');
+const timeSlot = ref('anytime');
+const scheduleType = ref('daily');
+const floorLabel = ref('');
+const weekStart = ref('mon');
+const naturalChips = ref([]);
 const starterExamples = [
   'Drink a glass of water',
   'Walk for 10 minutes',
   'Read 5 pages',
 ];
 
+const slotOptions = [
+  { value: 'anytime', label: 'Anytime', start: '' },
+  { value: 'morning', label: 'Morning', start: '07:30' },
+  { value: 'work', label: 'Midday', start: '13:00' },
+  { value: 'evening', label: 'Evening', start: '20:00' },
+];
+
+const scheduleOptions = [
+  { value: 'daily', label: 'Every day' },
+  { value: 'weekdays', label: 'Weekdays' },
+  { value: 'weekends', label: 'Weekends' },
+];
+
 onMounted(() => heading.value?.focus());
+
+function applyNaturalPhrase() {
+  const raw = naturalPhrase.value.trim();
+  if (!raw) return;
+  const parsed = parseNaturalHabit(raw);
+  if (!parsed?.draft) return;
+  habitName.value = parsed.draft.name || raw;
+  timeSlot.value = parsed.draft.timeSlot || 'anytime';
+  if (['daily', 'weekdays', 'weekends'].includes(parsed.draft.scheduleType)) {
+    scheduleType.value = parsed.draft.scheduleType;
+  }
+  if (parsed.draft.floorLabel) floorLabel.value = parsed.draft.floorLabel;
+  naturalChips.value = Array.isArray(parsed.chips) ? parsed.chips : [];
+}
+
+function chooseWeekStart(next) {
+  const val = next === 'sun' ? 'sun' : 'mon';
+  weekStart.value = val;
+  emit('update-week-start', val);
+}
 
 function saveHabit() {
   const name = habitName.value.trim();
   if (!name || props.saving) return;
   const id = globalThis.crypto?.randomUUID?.() ?? `first-${Date.now()}`;
-  emit('complete', [{ id, name, points: 1, timeSlot: 'anytime', scheduleType: 'daily' }]);
+  const slotMeta = slotOptions.find((opt) => opt.value === timeSlot.value) || slotOptions[0];
+  const entry = {
+    id,
+    name,
+    points: 1,
+    timeSlot: slotMeta.value,
+    scheduleType: scheduleType.value,
+    ...(slotMeta.start ? { isTimed: true, startTime: slotMeta.start, time: slotMeta.start } : {}),
+    ...(floorLabel.value.trim() ? { floorLabel: floorLabel.value.trim().slice(0, 80), floorPoints: 1 } : {}),
+  };
+  emit('complete', [entry]);
 }
 </script>
 
@@ -65,6 +115,106 @@ function saveHabit() {
           </button>
         </div>
       </div>
+
+      <details class="onb-more">
+        <summary class="onb-more__summary">More options</summary>
+        <div class="onb-more__body">
+          <div class="onb-field">
+            <label for="onboarding-natural-phrase">Describe it in a sentence (optional)</label>
+            <div class="onb-phrase-row">
+              <input
+                id="onboarding-natural-phrase"
+                v-model="naturalPhrase"
+                type="text"
+                maxlength="140"
+                placeholder="Walk 10 min after lunch on weekdays"
+                :disabled="saving"
+                @keydown.enter.prevent="applyNaturalPhrase"
+              />
+              <button type="button" class="onb-starter-chip" :disabled="saving || !naturalPhrase.trim()" @click="applyNaturalPhrase">
+                Fill
+              </button>
+            </div>
+            <div v-if="naturalChips.length" class="onb-starters__chips">
+              <span v-for="chip in naturalChips" :key="chip.label" class="onb-meta-chip">{{ chip.label }}</span>
+            </div>
+          </div>
+
+          <div class="onb-starters" role="group" aria-label="Preferred time of day">
+            <span class="onb-starters__label">Time of day</span>
+            <div class="onb-starters__chips">
+              <button
+                v-for="opt in slotOptions"
+                :key="opt.value"
+                type="button"
+                class="onb-starter-chip"
+                :class="{ 'is-selected': timeSlot === opt.value }"
+                :aria-pressed="timeSlot === opt.value"
+                :disabled="saving"
+                @click="timeSlot = opt.value"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+
+          <div class="onb-starters" role="group" aria-label="Schedule">
+            <span class="onb-starters__label">Schedule</span>
+            <div class="onb-starters__chips">
+              <button
+                v-for="opt in scheduleOptions"
+                :key="opt.value"
+                type="button"
+                class="onb-starter-chip"
+                :class="{ 'is-selected': scheduleType === opt.value }"
+                :aria-pressed="scheduleType === opt.value"
+                :disabled="saving"
+                @click="scheduleType = opt.value"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+
+          <div class="onb-field">
+            <label for="onboarding-floor-label">Smallest version on busy days (optional)</label>
+            <input
+              id="onboarding-floor-label"
+              v-model="floorLabel"
+              type="text"
+              maxlength="80"
+              placeholder="e.g. 2-minute version"
+              :disabled="saving"
+            />
+          </div>
+
+          <div class="onb-starters" role="group" aria-label="Week starts on">
+            <span class="onb-starters__label">Week starts on</span>
+            <div class="onb-starters__chips">
+              <button
+                type="button"
+                class="onb-starter-chip"
+                :class="{ 'is-selected': weekStart === 'mon' }"
+                :aria-pressed="weekStart === 'mon'"
+                :disabled="saving"
+                @click="chooseWeekStart('mon')"
+              >
+                Monday
+              </button>
+              <button
+                type="button"
+                class="onb-starter-chip"
+                :class="{ 'is-selected': weekStart === 'sun' }"
+                :aria-pressed="weekStart === 'sun'"
+                :disabled="saving"
+                @click="chooseWeekStart('sun')"
+              >
+                Sunday
+              </button>
+            </div>
+          </div>
+        </div>
+      </details>
 
       <p v-if="habitName.trim()" class="onb-preview">
         Saves "{{ habitName.trim() }}" as 1 daily habit (+1 pt). Edit details anytime in Habits.
@@ -205,5 +355,39 @@ function saveHabit() {
   .onb-actions button {
     transition: none;
   }
+}
+
+.onb-more {
+  border-top: 1px solid var(--surface-border);
+  padding-top: 0.75rem;
+}
+
+.onb-more__summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.onb-more__body {
+  display: grid;
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.onb-phrase-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+
+.onb-meta-chip {
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface-card));
+  font-size: 0.8rem;
+  color: var(--text-primary);
 }
 </style>

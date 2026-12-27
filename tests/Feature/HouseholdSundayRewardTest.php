@@ -548,6 +548,46 @@ final class HouseholdSundayRewardTest extends TestCase
             ->assertJsonPath('balance', 5);
     }
 
+    public function test_reward_kind_create_preserve_on_omit_clear_and_reject_invalid(): void
+    {
+        $alice = 'Bearer '.$this->createMockJwt('usr_alice_kind');
+
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/rewards', [
+                'rewards' => [
+                    ['id' => 'r-rest', 'name' => 'Afternoon tea', 'cost' => 4, 'kind' => 'rest'],
+                    ['id' => 'r-active', 'name' => 'Solo walk', 'cost' => 5, 'kind' => 'active'],
+                    ['id' => 'r-invalid', 'name' => 'Bad tag', 'cost' => 3, 'kind' => 'other'],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('rewards.0.kind', 'rest')
+            ->assertJsonPath('rewards.1.kind', null)
+            ->assertJsonPath('rewards.2.kind', 'active');
+
+        // Legacy client omitting kind preserves existing kind values.
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/rewards', [
+                'rewards' => [
+                    ['id' => 'r-rest', 'name' => 'Afternoon tea', 'cost' => 4],
+                    ['id' => 'r-active', 'name' => 'Solo walk', 'cost' => 5],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('rewards.0.kind', 'rest')
+            ->assertJsonPath('rewards.1.kind', 'active');
+
+        // Explicit null clears kind cleanly.
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/rewards', [
+                'rewards' => [
+                    ['id' => 'r-rest', 'name' => 'Afternoon tea', 'cost' => 4, 'kind' => null],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('rewards.0.kind', null);
+    }
+
     private function connect(string $id, string $userId, string $partnerId, string $status): void
     {
         DB::table('partner_connections')->insert([

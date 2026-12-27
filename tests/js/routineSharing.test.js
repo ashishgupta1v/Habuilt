@@ -13,6 +13,7 @@ import {
   resolveShareOrigin,
   ROUTINE_PRODUCTION_ORIGIN,
   ROUTINE_QR_MAX_CHARS,
+  SMALL_STARTER_PACKS,
 } from '../../resources/js/lib/routineSharing.js';
 
 test('resolveShareOrigin forces habuilt.com for Capacitor and localhost origins', () => {
@@ -126,5 +127,13 @@ test('prepareRoutineImport remaps IDs, keeps internal stacks, dedupes in merge m
     postpartum: { id: 'arch-p', habits: [{ id: 'p1', name: 'Rest', points: 1, category: 'rest' }] },
     athlete: { id: 'arch-a', habits: [{ id: 'a1', name: 'Train', points: 2, category: 'fitness' }] },
   });
-  assert.equal(catalog.length, 7); // 3 small packs + 4 archetypes
+  assert.equal(catalog.length, 10); // 6 small packs + 4 archetypes
+  assert.equal(SMALL_STARTER_PACKS.length, 6);
+  const titles = SMALL_STARTER_PACKS.map((p) => p.title);
+  assert.ok(titles.includes('Create before scrolling'));
+  assert.ok(titles.includes('Screen-free minds'));
+  assert.ok(titles.includes('Relationship & household'));
+  for (const pack of SMALL_STARTER_PACKS) {
+    assert.ok(pack.habits.length <= 6, `Pack too large: ${pack.title}`);
+  }
 });

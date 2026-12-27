@@ -14,7 +14,10 @@ import {
   X,
 } from 'lucide-vue-next';
 import {
+  ACTIVE_REWARD_CHIPS,
   STARTER_REWARD_CHIPS,
+  countMonthlyRewardKinds,
+  normalizeRewardKind,
   pickHeroTargetReward,
   sortRewardsFavoritesFirst,
 } from '@/lib/rewardHelpers';
@@ -63,6 +66,14 @@ const nextMilestoneReward = computed(() => (
 const affordableCount = computed(() => (
   (props.activeRewards || []).filter((r) => props.canAffordReward(r)).length
 ));
+
+const monthlyKindCounts = computed(() => countMonthlyRewardKinds(props.rewardLedger, props.activeRewards));
+
+const toggleDraftKind = (reward, nextKind) => {
+  if (!reward) return;
+  const current = normalizeRewardKind(reward.kind);
+  reward.kind = current === nextKind ? null : nextKind;
+};
 
 const displayedRewards = computed(() => {
   const sorted = sortRewardsFavoritesFirst(props.activeRewards || []);
@@ -169,6 +180,9 @@ const showOlderRedemptions = async () => {
           <Sparkles :size="14" aria-hidden="true" />
           <span>{{ monthlyTotalEarned }} earned this month</span>
         </span>
+        <p v-if="monthlyKindCounts.total > 0" class="reward-shop__kind-caption mono-num">
+          This month: {{ monthlyKindCounts.rest }} rest · {{ monthlyKindCounts.active }} active claimed.
+        </p>
       </div>
       <div v-if="nextMilestoneReward" class="reward-shop__target">
         <span class="reward-shop__target-label">
@@ -231,6 +245,28 @@ const showOlderRedemptions = async () => {
             aria-label="Reward Name"
           />
           <div class="rewards-editor-row-meta">
+            <div class="rewards-editor-kind-group" role="group" aria-label="Reward type">
+              <button
+                type="button"
+                class="reward-kind-chip"
+                :class="{ 'is-active': reward.kind === 'rest' }"
+                :aria-pressed="reward.kind === 'rest'"
+                :disabled="rewardsSaving"
+                @click="toggleDraftKind(reward, 'rest')"
+              >
+                Rest
+              </button>
+              <button
+                type="button"
+                class="reward-kind-chip"
+                :class="{ 'is-active': reward.kind === 'active' }"
+                :aria-pressed="reward.kind === 'active'"
+                :disabled="rewardsSaving"
+                @click="toggleDraftKind(reward, 'active')"
+              >
+                Active
+              </button>
+            </div>
             <div class="rewards-editor-cost-wrap">
               <input
                 v-model.number="reward.cost"
@@ -330,6 +366,21 @@ const showOlderRedemptions = async () => {
             <span class="reward-starter-chip__cost mono-num">{{ starter.cost }} pts</span>
           </button>
         </div>
+        <p class="reward-shop__starter-sub">Active ideas</p>
+        <div class="reward-shop__starters" role="group" aria-label="Active reward ideas">
+          <button
+            v-for="starter in ACTIVE_REWARD_CHIPS"
+            :key="starter.id"
+            type="button"
+            class="reward-starter-chip"
+            :disabled="rewardsSaving"
+            @click="emit('quick-add-reward', starter)"
+          >
+            <Plus :size="14" aria-hidden="true" />
+            <span>{{ starter.item }}</span>
+            <span class="reward-starter-chip__cost mono-num">{{ starter.cost }} pts</span>
+          </button>
+        </div>
         <button type="button" class="btn btn--secondary btn--sm" @click="emit('start-editing')">
           Add a reward
         </button>
@@ -358,6 +409,9 @@ const showOlderRedemptions = async () => {
             <div class="reward-catalog-card-tag-row">
               <span class="reward-catalog-icon" aria-hidden="true">
                 <component :is="rewardIcon(reward)" :size="16" />
+              </span>
+              <span v-if="reward.kind === 'rest' || reward.kind === 'active'" class="reward-kind-badge">
+                {{ reward.kind === 'rest' ? 'Rest' : 'Active' }}
               </span>
               <span class="reward-catalog-cost-pill mono-num">{{ reward.cost }} pts</span>
               <span class="reward-catalog-status-pill" :class="{ 'is-ready': canAffordReward(reward) }">
@@ -1129,6 +1183,52 @@ const showOlderRedemptions = async () => {
   font-size: 1rem;
   font-weight: 750;
   color: var(--text-primary);
+}
+
+.reward-shop__kind-caption,
+.reward-shop__starter-sub {
+  margin: 0.45rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.reward-shop__starter-sub {
+  font-weight: 600;
+}
+
+.rewards-editor-kind-group {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
+.reward-kind-chip {
+  min-height: 2.75rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--surface-line);
+  border-radius: 999px;
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.reward-kind-chip.is-active {
+  border-color: var(--text-primary);
+  background: var(--accent);
+  color: var(--text-primary);
+}
+
+.reward-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-card));
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: reduce) {

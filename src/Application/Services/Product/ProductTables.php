@@ -51,13 +51,21 @@ final class ProductTables
                 $table->string('name');
                 $table->unsignedInteger('cost_points');
                 $table->boolean('is_favorite')->default(false);
+                $table->string('kind', 16)->nullable();
                 $table->timestamp('created_at')->nullable();
                 $table->timestamp('updated_at')->nullable();
             });
-        } elseif (!Schema::hasColumn('user_reward_items', 'is_favorite')) {
-            Schema::table('user_reward_items', function (Blueprint $table): void {
-                $table->boolean('is_favorite')->default(false);
-            });
+        } else {
+            if (!Schema::hasColumn('user_reward_items', 'is_favorite')) {
+                Schema::table('user_reward_items', function (Blueprint $table): void {
+                    $table->boolean('is_favorite')->default(false);
+                });
+            }
+            if (!Schema::hasColumn('user_reward_items', 'kind')) {
+                Schema::table('user_reward_items', function (Blueprint $table): void {
+                    $table->string('kind', 16)->nullable();
+                });
+            }
         }
 
         if (!Schema::hasTable('user_reward_redemptions')) {

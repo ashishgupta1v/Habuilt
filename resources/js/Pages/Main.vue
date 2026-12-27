@@ -7,6 +7,7 @@ import { clearReminderSession } from '@/Composables/useDueNowNotifications';
 import { parseHabuiltDeepLink, applyHabuiltTabLink } from '@/lib/habuiltDeepLink';
 import { importGuestListForSignedInUser } from '@/lib/guestImport';
 import { settingsColumns, unmarkedEmptyList } from '@/lib/savedHabitList';
+import { applyAppearance, readStoredAppearance, writeStoredAppearance } from '@/lib/appearancePreferences';
 import { telemetry } from '@/lib/telemetry';
 import {
   clearBrowserSession,
@@ -180,6 +181,17 @@ async function saveStartingList(userId, habits) {
   }
   return result?.success === true && !result.guest;
 }
+
+const handleOnboardingWeekStart = async (nextWeekStart) => {
+  const val = nextWeekStart === 'sun' ? 'sun' : 'mon';
+  const merged = { ...readStoredAppearance(), weekStart: val };
+  writeStoredAppearance(merged);
+  applyAppearance(merged);
+  const uid = activeUser.value?.id;
+  if (uid && uid !== 'guest') {
+    callLocalApi('/api/user-settings/appearance', 'POST', { weekStart: val }, { returnError: true, expectedUserId: uid }).catch(() => {});
+  }
+};
 
 const handleOnboardingComplete = async (startingHabits) => {
   const uid = activeUser.value?.id;
@@ -569,6 +581,7 @@ onUnmounted(() => {
         :saving="onboardingSaving"
         :save-error="onboardingSaveError"
         @complete="handleOnboardingComplete"
+        @update-week-start="handleOnboardingWeekStart"
       />
 
       <!-- Main Habit Matrix & Workspace -->

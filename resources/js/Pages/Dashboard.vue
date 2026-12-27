@@ -1858,6 +1858,7 @@ const applyRewardPayload = (data) => {
       item: reward.name,
       cost: Number(reward.cost_points) || 0,
       is_favorite: Boolean(reward.is_favorite),
+      kind: reward.kind === 'rest' || reward.kind === 'active' ? reward.kind : null,
     }));
   }
   if (Array.isArray(data.redemptions)) {
@@ -4480,6 +4481,7 @@ const startEditingRewards = () => {
     item: r.item || '',
     cost: Number(r.cost) !== undefined && !isNaN(Number(r.cost)) ? Number(r.cost) : 10,
     is_favorite: Boolean(r.is_favorite),
+    kind: r.kind === 'rest' || r.kind === 'active' ? r.kind : null,
   }));
   rewardsEditing.value = true;
   rewardSaveError.value = '';
@@ -4502,6 +4504,7 @@ const saveRewardsCatalog = async () => {
       item: r.item.trim(),
       cost: Math.max(1, Number(r.cost) || 10),
       is_favorite: Boolean(r.is_favorite),
+      kind: r.kind === 'rest' || r.kind === 'active' ? r.kind : null,
     }));
 
   if (isGuestActive.value) {
@@ -4534,6 +4537,7 @@ const handleQuickAddReward = async (starter) => {
     item: String(starter.item).trim(),
     cost: Math.max(1, Number(starter.cost) || 4),
     is_favorite: false,
+    kind: starter.kind === 'rest' || starter.kind === 'active' ? starter.kind : null,
   };
   const nextCatalog = [...(rewards.value || []), entry];
   if (isGuestActive.value) {
@@ -4600,7 +4604,11 @@ const handleToggleRewardFavorite = async (reward) => {
 
 const restoreDefaultRewards = () => {
   if (rewardsSaving.value) return;
-  rewardsDraft.value = defaultRewards.map(reward => ({ ...reward, is_favorite: false }));
+  rewardsDraft.value = defaultRewards.map(reward => ({
+    ...reward,
+    is_favorite: false,
+    kind: reward.kind === 'rest' || reward.kind === 'active' ? reward.kind : null,
+  }));
   rewardSaveError.value = '';
 };
 
@@ -4610,6 +4618,7 @@ const addDraftReward = () => {
     item: '',
     cost: 10,
     is_favorite: false,
+    kind: null,
   });
 };
 

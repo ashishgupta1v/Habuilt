@@ -223,15 +223,16 @@ function stepButtonLabel(habit) {
 
 function floorButtonLabel(habit) {
   const floorVal = habitFloorValue(habit);
-  if (floorVal !== null) return `Floor (${formatProgressValue(floorVal)} ${habitUnitLabel(habit)})`;
-  return 'Floor';
+  if (floorVal !== null) return `Just start with: ${formatProgressValue(floorVal)} ${habitUnitLabel(habit)}`;
+  const label = habitFloorLabel(habit);
+  return label ? `Just start with: ${label}` : 'Just start small';
 }
 
 function floorButtonTitle(habit) {
   const label = habitFloorLabel(habit);
   const pts = habitFloorPoints(habit);
   const ptsText = `+${pts} ${pts === 1 ? 'pt' : 'pts'}`;
-  return label ? `Floor: ${label} (${ptsText})` : `Log floor version (${ptsText})`;
+  return label ? `Just start with: ${label} (${ptsText})` : `Log smallest version (${ptsText})`;
 }
 
 function progressPercentValue(habit) {
@@ -524,7 +525,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
                       :disabled="isWaiting(status)"
                       @click="emit('log-floor', habit)"
                     >
-                      {{ habitFloorLabel(habit) ? `Floor · ${habitFloorLabel(habit)}` : 'Floor' }}
+                      {{ habitFloorLabel(habit) ? `Just start with: ${habitFloorLabel(habit)}` : 'Just start small' }}
                     </button>
                   </div>
                 </div>

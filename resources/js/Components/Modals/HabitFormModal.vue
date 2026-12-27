@@ -17,7 +17,10 @@ import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 import { normalizeHabitReminderMode, applyHabitReminderMode } from '@/lib/reminderPreferences';
 import {
   ANCHOR_CUE_CHIPS,
+  APPROACH_CUE_CHIPS,
+  CRAFT_LADDER_CHIPS,
   FOLLOW_UP_DELAY_OPTIONS,
+  STUCK_HELP_OPTIONS,
   availableAnchorHabits,
   normalizeAfterHabitId,
   normalizeFollowUpDelay,
@@ -54,6 +57,7 @@ const weeklyTarget = ref(3); // 1..6 times per Mon-Sun week
 const startsOn = ref('');
 const endsOn = ref('');
 const hint = ref('');
+const purposeNote = ref('');
 const pausedUntil = ref('');
 const skippedDates = ref([]);
 const reminderMode = ref('default');
@@ -422,6 +426,7 @@ watch(() => props.isOpen, (newVal) => {
       weeklyTarget.value = schedule.weeklyTarget || 3;
       startsOn.value = isIsoDateKey(props.habit.startsOn) ? props.habit.startsOn.trim() : '';
       endsOn.value = isIsoDateKey(props.habit.endsOn) ? props.habit.endsOn.trim() : '';
+      purposeNote.value = String(props.habit.purposeNote || '').trim().slice(0, 120);
       const rawMode = String(props.habit.trackingMode || 'binary').trim().toLowerCase();
       trackingMode.value = (rawMode === 'count' || rawMode === 'duration') ? rawMode : 'binary';
       targetValue.value = props.habit.targetValue != null && Number(props.habit.targetValue) > 0
@@ -440,6 +445,7 @@ watch(() => props.isOpen, (newVal) => {
       points.value = 1;
       category.value = 'fitness';
       hint.value = '';
+      purposeNote.value = '';
       pausedUntil.value = '';
       skippedDates.value = [];
       reminderMode.value = 'default';
@@ -496,6 +502,7 @@ function formValues() {
   const trimmedFloorLabel = floorLabel.value.trim().slice(0, 80);
   return {
     name: name.value.trim(), points: Number(points.value), category: category.value, hint: hint.value.trim(),
+    purposeNote: purposeNote.value.trim().slice(0, 120) || null,
     pausedUntil: isIsoDateKey(pausedUntil.value) && pausedUntil.value > effectiveTodayKey.value
       ? pausedUntil.value.trim() : null,
     startsOn: isIsoDateKey(startsOn.value) ? startsOn.value.trim() : null,
@@ -605,7 +612,7 @@ function handleSave() {
 
   const payload = { id: props.habit?.id ?? `c-${crypto.randomUUID?.() || Date.now()}` };
   for (const field of [
-    'points', 'category', 'hint', 'pausedUntil', 'startsOn', 'endsOn', 'skippedDates',
+    'points', 'category', 'hint', 'purposeNote', 'pausedUntil', 'startsOn', 'endsOn', 'skippedDates',
     'afterHabitId', 'followUpDelayMinutes',
     'trackingMode', 'targetValue', 'unit', 'stepValue', 'floorLabel', 'floorValue', 'floorPoints',
   ]) {
@@ -650,7 +657,29 @@ function confirmHabitAction() {
   else emit('archive', { id: props.habit.id, archived: !props.habit.archived });
 }
 
-function duplicateCurrentHabit() {
+const applyStuckHelp = (optionId) => {
+  if (optionId === 'too_big') {
+    if (!floorLabel.value.trim()) floorLabel.value = '2-minute version';
+  } else if (optionId === 'wrong_time') {
+    const match = String(startTime.value || '').match(/^(\d{2}):(\d{2})$/);
+    if (isTimed.value && match) {
+      const startM = Number(match[1]) * 60 + Number(match[2]) + 30;
+      const endMatch = String(endTime.value || '').match(/^(\d{2}):(\d{2})$/);
+      const dur = endMatch
+        ? Math.max(15, (Number(endMatch[1]) * 60 + Number(endMatch[2])) - (Number(match[1]) * 60 + Number(match[2])))
+        : 30;
+      const fmt = (m) => `${String(Math.floor((((m % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(((m % 1440) + 1440) % 1440 % 60).padStart(2, '0')}`;
+      startTime.value = fmt(startM);
+      endTime.value = fmt(startM + dur);
+    }
+  } else if (optionId === 'need_rest') {
+    pausedUntil.value = addIsoDays(effectiveTodayKey.value, 7);
+  }
+  clearError();
+};
+
+const duplicateCurrentHabit = () => duplicateCurrentHabitImpl();
+function duplicateCurrentHabitImpl() {
   if (props.saving || !props.habit || confirmAction.value) return;
   const values = formValues();
   if (!validateHabit(values, () => true)) return;
@@ -661,6 +690,7 @@ function duplicateCurrentHabit() {
     points: values.points,
     category: values.category,
     hint: values.hint,
+    ...(values.purposeNote ? { purposeNote: values.purposeNote } : {}),
     ...(values.afterHabitId ? { afterHabitId: values.afterHabitId } : {}),
     isTimed: isTimed.value,
     startTime: isTimed.value ? startTime.value : null,
@@ -1021,6 +1051,57 @@ function duplicateCurrentHabit() {
                   {{ chip }}
                 </button>
               </div>
+              <p class="habit-pause-hint">What counts as done well? Name a small, clear starting cue.</p>
+              <div class="schedule-type-row habit-cue-chips" role="group" aria-label="Approach cue ideas">
+                <button
+                  v-for="chip in APPROACH_CUE_CHIPS"
+                  :key="chip"
+                  type="button"
+                  class="schedule-pill habit-cue-chip"
+                  :class="{ 'schedule-pill--active': hint.trim() === chip }"
+                  @click="hint = chip"
+                >
+                  {{ chip }}
+                </button>
+              </div>
+              <div v-if="habit" class="schedule-type-row habit-cue-chips" role="group" aria-label="Craft ladder ideas">
+                <button
+                  v-for="chip in CRAFT_LADDER_CHIPS"
+                  :key="chip"
+                  type="button"
+                  class="schedule-pill habit-cue-chip"
+                  :class="{ 'schedule-pill--active': hint.trim() === chip }"
+                  @click="hint = chip"
+                >
+                  {{ chip }}
+                </button>
+              </div>
+            </div>
+            <div class="habit-form-group">
+              <label class="habit-form-label" for="habit-purpose">Why I chose this <small>(optional)</small></label>
+              <input
+                id="habit-purpose"
+                v-model="purposeNote"
+                type="text"
+                maxlength="120"
+                class="habit-form-input"
+                placeholder="Private reminder of why this habit matters to you"
+              />
+            </div>
+            <div v-if="habit" class="habit-form-group">
+              <span class="habit-form-label" id="habit-stuck-label">Stuck? <small>(quick friction helpers)</small></span>
+              <div class="schedule-type-row" role="group" aria-labelledby="habit-stuck-label">
+                <button
+                  v-for="opt in STUCK_HELP_OPTIONS"
+                  :key="opt.id"
+                  type="button"
+                  class="schedule-pill"
+                  @click="applyStuckHelp(opt.id)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+              <p class="habit-pause-hint">Too big adds a 2-minute floor, wrong time shifts start +30 min, need rest pauses for 7 days.</p>
             </div>
             <div v-if="anchorHabitOptions.length || afterHabitId" class="habit-form-group">
               <label class="habit-form-label" for="habit-after">Stack after habit <small>(optional)</small></label>
@@ -1214,6 +1295,7 @@ function duplicateCurrentHabit() {
                   />
                 </label>
               </div>
+              <p class="habit-pause-hint">One window tip: try a realistic 4–8 week target date and keep the start small.</p>
               <p v-if="startsOn || endsOn" class="habit-pause-hint">
                 <template v-if="startsOn && endsOn">Active from {{ startsOn }} through {{ endsOn }}.</template>
                 <template v-else-if="startsOn">Starts {{ startsOn }}.</template>

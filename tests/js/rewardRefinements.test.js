@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
+  ACTIVE_REWARD_CHIPS,
   CALM_DEFAULT_REWARDS,
   STARTER_REWARD_CHIPS,
+  countMonthlyRewardKinds,
+  normalizeRewardKind,
   pickHeroTargetReward,
   shouldShowRewardReadyNudge,
   sortRewardsFavoritesFirst,
@@ -70,4 +73,26 @@ test('global stylesheet defines .sr-only so visually hidden labels do not overfl
   assert.match(match[1], /height:\s*1px/);
   assert.match(match[1], /overflow:\s*hidden/);
   assert.match(match[1], /clip-path:\s*inset\(50%\)/);
+});
+
+test('reward kind helpers count monthly rest and active redemptions cleanly', () => {
+  assert.equal(ACTIVE_REWARD_CHIPS.length, 3);
+  assert.equal(normalizeRewardKind('rest'), 'rest');
+  assert.equal(normalizeRewardKind('ACTIVE'), 'active');
+  assert.equal(normalizeRewardKind('invalid'), null);
+  const counts = countMonthlyRewardKinds(
+    [
+      { reward_id: 'r1', claimed_at: '2026-12-03T10:00:00Z' },
+      { reward_id: 'r2', claimed_at: '2026-12-10T10:00:00Z' },
+      { reward_id: 'r1', claimed_at: '2026-12-20T10:00:00Z' },
+      { reward_id: 'r1', claimed_at: '2026-11-28T10:00:00Z' }, // prior month ignored
+      { reward_id: 'deleted', claimed_at: '2026-12-21T10:00:00Z' }, // untagged ignored
+    ],
+    [
+      { id: 'r1', kind: 'rest' },
+      { id: 'r2', kind: 'active' },
+    ],
+    '2026-12',
+  );
+  assert.deepEqual(counts, { rest: 2, active: 1, total: 3, monthKey: '2026-12' });
 });

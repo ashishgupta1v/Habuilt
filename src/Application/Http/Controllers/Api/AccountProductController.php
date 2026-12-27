@@ -161,11 +161,20 @@ final class AccountProductController
             return response()->json(['error' => 'Invalid reward catalog'], 422);
         }
 
-        $existingFavorites = Schema::hasColumn('user_reward_items', 'is_favorite')
+        $hasFavoriteCol = Schema::hasColumn('user_reward_items', 'is_favorite');
+        $hasKindCol = Schema::hasColumn('user_reward_items', 'kind');
+        $existingFavorites = $hasFavoriteCol
             ? DB::table('user_reward_items')
                 ->where('user_id', $userId)
                 ->pluck('is_favorite', 'id')
                 ->map(static fn (mixed $v): bool => (bool) $v)
+                ->all()
+            : [];
+        $existingKinds = $hasKindCol
+            ? DB::table('user_reward_items')
+                ->where('user_id', $userId)
+                ->pluck('kind', 'id')
+                ->map(static fn (mixed $v): ?string => in_array($v, ['rest', 'active'], true) ? (string) $v : null)
                 ->all()
             : [];
 
@@ -189,16 +198,21 @@ final class AccountProductController
             $isFavorite = array_key_exists('is_favorite', $reward)
                 ? (filter_var($reward['is_favorite'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? false)
                 : ($existingFavorites[$id] ?? false);
+            $kind = $existingKinds[$id] ?? null;
+            if (array_key_exists('kind', $reward)) {
+                $rawKind = is_string($reward['kind']) ? strtolower(trim($reward['kind'])) : '';
+                $kind = in_array($rawKind, ['rest', 'active'], true) ? $rawKind : null;
+            }
             $clean[] = [
                 'id' => $id,
                 'name' => mb_substr($name, 0, 80),
                 'cost_points' => $cost,
                 'is_favorite' => $isFavorite,
+                'kind' => $kind,
             ];
         }
 
-        $hasFavoriteCol = Schema::hasColumn('user_reward_items', 'is_favorite');
-        DB::transaction(function () use ($userId, $clean, $hasFavoriteCol): void {
+        DB::transaction(function () use ($userId, $clean, $hasFavoriteCol, $hasKindCol): void {
             DB::table('user_reward_items')->where('user_id', $userId)->delete();
             foreach ($clean as $reward) {
                 $row = [
@@ -211,6 +225,9 @@ final class AccountProductController
                 ];
                 if ($hasFavoriteCol) {
                     $row['is_favorite'] = $reward['is_favorite'];
+                }
+                if ($hasKindCol) {
+                    $row['kind'] = $reward['kind'];
                 }
                 DB::table('user_reward_items')->insert($row);
             }
@@ -533,6 +550,7 @@ final class AccountProductController
                 'name' => (string) $row->name,
                 'cost_points' => (int) $row->cost_points,
                 'is_favorite' => (bool) ($row->is_favorite ?? false),
+                'kind' => in_array($row->kind ?? null, ['rest', 'active'], true) ? (string) $row->kind : null,
             ])
             ->all();
         $catalogNames = array_column($rewards, 'name', 'id');

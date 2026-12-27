@@ -51,6 +51,42 @@ export const SMALL_STARTER_PACKS = Object.freeze([
       { id: 'ew-3', name: 'Charge phone outside bedroom', points: 1, category: 'rest', isTimed: true, startTime: '22:00', endTime: '22:05', timeSlot: 'evening', scheduleType: 'daily', afterHabitId: 'ew-2', hint: 'Right after reading.' },
     ],
   },
+  {
+    id: 'starter-create-before-scroll',
+    title: 'Create before scrolling',
+    badge: '5 habits',
+    description: 'Start with a few quiet breaths, one line written, and fresh air before checking feeds.',
+    habits: [
+      { id: 'cb-1', name: '6 slow breaths before news', points: 1, category: 'rest', isTimed: true, startTime: '07:00', endTime: '07:05', timeSlot: 'morning', scheduleType: 'daily', floorLabel: '2 slow breaths', floorPoints: 1, hint: 'Before unlocking any news or social app.' },
+      { id: 'cb-2', name: 'Write 1 line before feeds', points: 1, category: 'work', isTimed: true, startTime: '07:05', endTime: '07:10', timeSlot: 'morning', scheduleType: 'daily', afterHabitId: 'cb-1', hint: 'One plain sentence on paper or notes.' },
+      { id: 'cb-3', name: '5 min fresh air', points: 1, category: 'fitness', isTimed: true, startTime: '07:15', endTime: '07:20', timeSlot: 'morning', scheduleType: 'daily', afterHabitId: 'cb-2', floorLabel: 'Open window for 1 min', floorPoints: 1, hint: 'Step outside with no earbuds.' },
+      { id: 'cb-4', name: 'Clear 1 surface before bed', points: 1, category: 'rest', isTimed: true, startTime: '21:15', endTime: '21:20', timeSlot: 'evening', scheduleType: 'daily', hint: 'Reset one desk or counter for tomorrow.' },
+      { id: 'cb-5', name: 'Quiet audio wind-down (5 min)', points: 1, category: 'rest', isTimed: true, startTime: '21:30', endTime: '21:35', timeSlot: 'evening', scheduleType: 'daily', hint: 'Calm music or silence before sleep.' },
+    ],
+  },
+  {
+    id: 'starter-screen-free-minds',
+    title: 'Screen-free minds',
+    badge: '4 habits',
+    description: 'Small offline prompts for recall, writing, noticing, and everyday family stories.',
+    habits: [
+      { id: 'sf-1', name: 'Recall 3 details from yesterday', points: 1, category: 'rest', isTimed: false, timeSlot: 'anytime', scheduleType: 'daily', hint: 'Pause for 1 minute before checking your phone.' },
+      { id: 'sf-2', name: 'Write 1 short paragraph offline', points: 1, category: 'work', isTimed: false, timeSlot: 'anytime', scheduleType: 'daily', floorLabel: 'Write 1 sentence', floorPoints: 1, hint: 'Notebook and pen on the table.' },
+      { id: 'sf-3', name: 'Notice 1 pattern outside', points: 1, category: 'fitness', isTimed: false, timeSlot: 'anytime', scheduleType: 'daily', hint: 'Light, trees, or sounds during any walk.' },
+      { id: 'sf-4', name: 'Ask 1 family story', points: 1, category: 'family', isTimed: true, startTime: '19:30', endTime: '19:40', timeSlot: 'evening', scheduleType: 'daily', hint: 'One open question at dinner or a call.' },
+    ],
+  },
+  {
+    id: 'starter-relationship-household',
+    title: 'Relationship & household',
+    badge: '3 habits',
+    description: 'Small daily touchpoints for listening closely, appreciation, and calm hellos.',
+    habits: [
+      { id: 'rh-1', name: '10-min uninterrupted check-in', points: 2, category: 'family', isTimed: true, startTime: '19:00', endTime: '19:10', timeSlot: 'evening', scheduleType: 'daily', floorLabel: '2-min phone-free check-in', floorPoints: 1, hint: 'Phones away; reflect back what you heard before replying.' },
+      { id: 'rh-2', name: '1 honest thank-you note', points: 1, category: 'family', isTimed: false, timeSlot: 'anytime', scheduleType: 'daily', hint: 'Name one specific small thing someone did.' },
+      { id: 'rh-3', name: 'Unhurried hello or hug', points: 1, category: 'family', isTimed: true, startTime: '18:15', endTime: '18:20', timeSlot: 'evening', scheduleType: 'daily', hint: 'Pause at the door for ten full seconds.' },
+    ],
+  },
 ]);
 
 function stripClockPrefix(name) {

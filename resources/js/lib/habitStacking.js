@@ -20,6 +20,24 @@ export const ANCHOR_CUE_CHIPS = Object.freeze([
   'When I close my laptop',
 ]);
 
+export const APPROACH_CUE_CHIPS = Object.freeze([
+  'Start by taking 3 slow breaths',
+  'Keep tools visible where I start',
+  'Notice how I feel right after',
+]);
+
+export const CRAFT_LADDER_CHIPS = Object.freeze([
+  'Add one quiet detail',
+  'Focus on smooth form first',
+  'Trim distractions for the first 2 min',
+]);
+
+export const STUCK_HELP_OPTIONS = Object.freeze([
+  { id: 'too_big', label: 'Too big?', suggestion: '2-minute version' },
+  { id: 'wrong_time', label: 'Wrong time?', suggestion: '+30 min' },
+  { id: 'need_rest', label: 'Need rest?', suggestion: 'pause_7d' },
+]);
+
 export function normalizeAfterHabitId(value) {
   const text = typeof value === 'string' ? value.trim() : '';
   return text ? text.slice(0, 120) : null;

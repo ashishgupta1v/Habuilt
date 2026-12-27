@@ -5,6 +5,18 @@
 
 export const CHANGELOG_ENTRIES = Object.freeze([
   {
+    id: '2026-12-27-calm-core-r2',
+    date: 'December 27, 2026',
+    title: 'Calm Review, Quiet week, and Rest / Active rewards',
+    summary: 'Gentler weekly adjustments, calmer onboarding options, and optional reward tags.',
+    items: [
+      'Review now flows in three calm steps with an optional Current season line, Raise slightly preset, 1–2 weekly actions, and monthly alignment check.',
+      'Quiet week / Bare minimum pauses non-core habits for 7 days while protecting 1–3 essentials — past check-ins and points stay untouched.',
+      'Add habit More options now includes approach cues, Why I chose this, craft ideas, and edit-only Stuck? helpers; Today floor buttons read “Just start with: …”.',
+      'Rewards adds optional Rest / Active tags with a quiet monthly count, plus 3 new calm starter packs and onboarding More options.',
+    ],
+  },
+  {
     id: '2026-12-27-calm-cleanup-audio',
     date: 'December 27, 2026',
     title: 'Unified mute controls and clearer labels',
