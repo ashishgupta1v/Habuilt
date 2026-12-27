@@ -34,6 +34,8 @@ const HABIT_FIELDS = [
   'skippedDates',
   'reminderOffsetMinutes',
   'reminderMuted',
+  'afterHabitId',
+  'followUpDelayMinutes',
 ];
 
 export function habitDefinition(habit) {

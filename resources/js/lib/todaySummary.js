@@ -1,4 +1,5 @@
 import { isHabitScheduledOnDate } from './habitSchedule.js';
+import { normalizeAfterHabitId, orderHabitsWithStacks } from './habitStacking.js';
 
 export function buildTodaySummary(input) {
   const due = Number(input.habitsDue) || 0;
@@ -90,8 +91,21 @@ export function groupRemainingHabits({ remaining, nextHabitId, startTimeFor, pha
   if (tail.length === 0) return sections;
 
   const grouped = new Map(PHASE_BUCKETS.map((bucket) => [bucket.id, []]));
+  const phaseById = new Map();
   for (const row of tail) {
-    const phase = phaseForHabit?.(row.habit) ?? habitPhaseForStart(startFn(row.habit)).id;
+    const id = String(row?.habit?.id ?? '');
+    if (id) phaseById.set(id, phaseForHabit?.(row.habit) ?? habitPhaseForStart(startFn(row.habit)).id);
+  }
+  for (const row of tail) {
+    let phase = phaseForHabit?.(row.habit) ?? habitPhaseForStart(startFn(row.habit)).id;
+    // Let an Anytime stacked child join its open parent's phase directly.
+    if (phase === 'anytime') {
+      const parentId = normalizeAfterHabitId(row?.habit?.afterHabitId);
+      const parentPhase = parentId ? phaseById.get(parentId) : null;
+      if (parentPhase && parentPhase !== 'anytime') {
+        phase = parentPhase;
+      }
+    }
     grouped.get(phase).push(row);
   }
 
@@ -102,7 +116,7 @@ export function groupRemainingHabits({ remaining, nextHabitId, startTimeFor, pha
         id: bucket.id,
         label: bucket.label,
         isNext: false,
-        rows,
+        rows: orderHabitsWithStacks(rows),
       });
     }
   }

@@ -47,6 +47,12 @@ import {
 } from '@/lib/habitTracking';
 import { checkInDayCounts, checkInsFromHabits, scheduleDefinitionsOnDate, summarizeSundayReview, summarizeWeekByHabit } from '@/lib/sundayReview';
 import { appendExperimentHistory, applyExperimentRevert } from '@/lib/weeklyExperiment';
+import {
+  clearStackReferences,
+  eligibleFollowUpChildren,
+  normalizeFollowUpDelay,
+  resolveStackAnchorMeta,
+} from '@/lib/habitStacking';
 import { buildTodayChecklist, todayMutationIds } from '@/lib/todaySummary';
 import { CHECKLIST_REPLACE_COPY, starterListReplacesChecklist } from '@/lib/protocolChecklist';
 import { accountMenuAction, guestBlobIsWaiting } from '@/lib/followUpGates';
@@ -2141,6 +2147,13 @@ const toggleHabitForDay = async (habit, day, isUndo = false, requestedState = nu
   const nextDone = requestedState ?? !isCurrentlyDone;
   const canonKey = getCanonicalHabitKey(habit.name);
   applyLocalHabitCompletion(habit, numDay, nextDone, requestedState === null);
+  if (!nextDone) {
+    cancelStackFollowUpForParentOrChild(habit, numDay);
+  } else if (habit.afterHabitId) {
+    clearStackHandoffForHabit(habit.id);
+    const dk = `${props.year}-${String(props.month).padStart(2, '0')}-${String(numDay).padStart(2, '0')}`;
+    void cancelFollowUpReminder?.({ parentId: String(habit.afterHabitId), childId: String(habit.id), dateKey: dk });
+  }
 
   const signedIn = effectiveUserId.value && effectiveUserId.value !== 'guest';
   const offerUndo = () => {
@@ -2155,6 +2168,9 @@ const toggleHabitForDay = async (habit, day, isUndo = false, requestedState = nu
   };
 
   if (!signedIn) {
+    if (nextDone && !isCurrentlyDone) {
+      triggerStackFollowUp(habit, numDay, 'full');
+    }
     offerUndo();
   } else {
     const checkInDate = `${props.year}-${String(props.month).padStart(2, '0')}-${String(numDay).padStart(2, '0')}`;
@@ -2170,7 +2186,11 @@ const toggleHabitForDay = async (habit, day, isUndo = false, requestedState = nu
         source: 'web',
       });
       if (saved && typeof saved === 'object' && saved.rejected) {
+        cancelStackFollowUpForParentOrChild(habit, numDay);
         return false;
+      }
+      if (!isCurrentlyDone) {
+        triggerStackFollowUp(habit, numDay, 'full');
       }
       offerUndo();
 
@@ -2230,6 +2250,7 @@ const logHabitProgress = async (habit, day, { progressValue = null, completionTi
   }
 
   const isKept = completionTier !== 'partial';
+  const wasKeptBefore = hasCompletedDay(habit, numDay);
   const rowKey = `${monthScope.value}|${numDay}|${String(habit.id).toLowerCase()}`;
   const checkInDate = `${props.year}-${String(props.month).padStart(2, '0')}-${String(numDay).padStart(2, '0')}`;
   const meta = {
@@ -2255,6 +2276,9 @@ const logHabitProgress = async (habit, day, { progressValue = null, completionTi
       },
     };
     applyLocalHabitCompletion(habit, numDay, isKept, false);
+    if (isKept && !wasKeptBefore) {
+      triggerStackFollowUp(habit, numDay, completionTier);
+    }
     if (completionTier === 'floor') showToast(`Floor kept (${fallbackPts} ${fallbackPts === 1 ? 'pt' : 'pts'}).`, 2200);
     else if (completionTier === 'partial' && progressValue != null) {
       showToast(`Logged ${formatProgressValue(progressValue)}${habit.unit ? ` ${habit.unit}` : ''}.`, 1800);
@@ -2280,6 +2304,9 @@ const logHabitProgress = async (habit, day, { progressValue = null, completionTi
       completionTier,
     });
     if (saved === true) {
+      if (isKept && !wasKeptBefore) {
+        triggerStackFollowUp(habit, numDay, completionTier);
+      }
       if (completionTier === 'floor') showToast(`Floor kept (+${fallbackPts} ${fallbackPts === 1 ? 'pt' : 'pts'}).`, 2200);
       else if (completionTier === 'partial' && progressValue != null) {
         showToast(`Saved ${formatProgressValue(progressValue)}${habit.unit ? ` ${habit.unit}` : ''}.`, 1800);
@@ -2305,21 +2332,117 @@ const handleLogHabitFull = (habit, day = props.currentDay) => {
   return logHabitProgress(habit, day, next);
 };
 
+const stackHandoff = ref(null);
+const habitsByIdMap = computed(() => new Map((localHabits.value || []).filter((h) => h && h.id != null).map((h) => [String(h.id), h])));
+
+const stackAnchorFor = (habit, day = props.currentDay) => {
+  const numDay = Number(day || props.currentDay);
+  const dateKey = `${props.year}-${String(props.month).padStart(2, '0')}-${String(numDay).padStart(2, '0')}`;
+  const dayDate = new Date(props.year, props.month - 1, numDay);
+  return resolveStackAnchorMeta(habit, habitsByIdMap.value, {
+    dateKey,
+    isParentKept: (parent) => hasCompletedDay(parent, numDay),
+    isParentDue: (parent) => isHabitDueOnDate(parent, dayDate, visibleHabits.value, [], weekStart.value),
+  });
+};
+
+const clearStackHandoffForHabit = (habitId) => {
+  if (stackHandoff.value && String(stackHandoff.value.childHabit?.id) === String(habitId)) {
+    stackHandoff.value = null;
+  }
+  if (stackHandoff.value && String(stackHandoff.value.parentId) === String(habitId)) {
+    stackHandoff.value = null;
+  }
+};
+
+const triggerStackFollowUp = (parentHabit, day, tier = 'full') => {
+  if (!parentHabit || !props.isCurrentMonth || Number(day) !== Number(props.currentDay)) return;
+  if (String(tier || 'full').toLowerCase() === 'partial') return;
+  const dateKey = `${props.year}-${String(props.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const dayDate = new Date(props.year, props.month - 1, Number(day));
+  const children = eligibleFollowUpChildren({
+    habits: visibleHabits.value,
+    parentHabitId: parentHabit.id,
+    dateKey,
+    isDue: (child) => isHabitDueOnDate(child, dayDate, visibleHabits.value, sundayReviewCheckIns.value, weekStart.value),
+    isKept: (child) => hasCompletedDay(child, Number(day)),
+  });
+  if (!children.length) return;
+  const nextChild = children[0];
+  const parentName = String(parentHabit.name || '').replace(/^\d{1,2}:\d{2}\s+(?=\S)/, '').trim() || 'Habit';
+  stackHandoff.value = {
+    parentId: String(parentHabit.id),
+    parentName,
+    childHabit: nextChild,
+    moreCount: Math.max(0, children.length - 1),
+    dateKey,
+  };
+  const nextTitle = String(nextChild.name || '').replace(/^\d{1,2}:\d{2}\s+(?=\S)/, '').trim() || 'Habit';
+  if (shellTab.value !== 'today') {
+    showToast(`Next up in stack: ${nextTitle}`);
+  }
+  for (const child of children) {
+    const delay = normalizeFollowUpDelay(child.followUpDelayMinutes);
+    if (delay !== null) {
+      void scheduleFollowUpReminder?.({
+        parentId: String(parentHabit.id),
+        childHabit: child,
+        delayMinutes: delay,
+        dateKey,
+      });
+    }
+  }
+};
+
+const cancelStackFollowUpForParentOrChild = (habit, day) => {
+  if (!habit) return;
+  const dateKey = `${props.year}-${String(props.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  clearStackHandoffForHabit(habit.id);
+  if (habit.afterHabitId) {
+    void cancelFollowUpReminder?.({ parentId: String(habit.afterHabitId), childId: String(habit.id), dateKey });
+  }
+  for (const child of visibleHabits.value || []) {
+    if (String(child?.afterHabitId || '') === String(habit.id)) {
+      void cancelFollowUpReminder?.({ parentId: String(habit.id), childId: String(child.id), dateKey });
+    }
+  }
+};
+
+const handleStartStackedHabit = async (childHabit) => {
+  if (!childHabit?.id) return;
+  const targetId = String(childHabit.id);
+  stackHandoff.value = null;
+  await nextTick();
+  const el = document.querySelector(`[data-habit-id="${CSS.escape ? CSS.escape(targetId) : targetId}"] [data-today-check-in]`);
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.focus();
+  }
+};
+
 const handleCheckInSaved = (event) => {
   const { userId, habitId, monthKey, day, kept, points, completionTier, progressValue, targetValue, unit } = event.detail;
   if (userId !== effectiveUserId.value || monthKey !== monthScope.value) return;
   storedCheckInRevision += 1;
   delete todayRejected.value[todayRowKey(habitId, day)];
+  const target = localHabits.value.find(h => String(h.id).toLowerCase() === String(habitId).toLowerCase());
+  const wasKeptBefore = target ? hasCompletedDay(target, day) : false;
   if (completionTier === 'partial') {
     noteStoredCheckIn(habitId, day, 0, false, { completionTier, progressValue, targetValue, unit });
-    const target = localHabits.value.find(h => String(h.id).toLowerCase() === String(habitId).toLowerCase());
     if (target) applyLocalHabitCompletion(target, day, false, false, false);
   } else if (kept) {
     noteStoredCheckIn(habitId, day, points, false, completionTier ? { completionTier, progressValue, targetValue, unit } : null);
-    const target = localHabits.value.find(h => String(h.id).toLowerCase() === String(habitId).toLowerCase());
-    if (target && !hasCompletedDay(target, day)) applyLocalHabitCompletion(target, day, true, false, false);
+    if (target && !wasKeptBefore) applyLocalHabitCompletion(target, day, true, false, false);
+    if (target) {
+      clearStackHandoffForHabit(target.id);
+      if (target.afterHabitId) {
+        const dk = `${props.year}-${String(props.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        void cancelFollowUpReminder?.({ parentId: String(target.afterHabitId), childId: String(target.id), dateKey: dk });
+      }
+    }
   } else {
     forgetStoredCheckIn(habitId, day);
+    if (target) cancelStackFollowUpForParentOrChild(target, day);
   }
   if (shellTab.value === 'review') void refreshSundayReview();
 };
@@ -2343,6 +2466,7 @@ const handleCheckInRejected = (event) => {
   } else {
     forgetStoredCheckIn(detail.habitId, detail.day);
   }
+  if (habit) cancelStackFollowUpForParentOrChild(habit, Number(detail.day));
   showToast('That habit is not on the saved list. The check-in was removed.');
 };
 
@@ -2513,6 +2637,8 @@ const {
   syncWebPushConfig,
   toggleWebPush,
   snoozeReminder,
+  scheduleFollowUpReminder,
+  cancelFollowUpReminder,
   recheckPermission: recheckNotificationPermission,
   openExactAlarmSettings,
   armSavedSchedule,
@@ -4088,14 +4214,22 @@ function cleanUpdatedHabit(existing, patch) {
   if (patch.skippedDates === null) delete merged.skippedDates;
   if (patch.reminderOffsetMinutes === null) delete merged.reminderOffsetMinutes;
   if (patch.reminderMuted === false) delete merged.reminderMuted;
+  if (patch.afterHabitId === null) {
+    delete merged.afterHabitId;
+    delete merged.followUpDelayMinutes;
+  }
+  if (patch.followUpDelayMinutes === null) delete merged.followUpDelayMinutes;
   return merged;
 }
 
 function handleSaveHabitForm(habitData) {
-  const next = editDefinitions(recoveredHabitList.value || editBase.value);
+  let next = editDefinitions(recoveredHabitList.value || editBase.value);
   const index = next.findIndex(habit => String(habit.id) === String(habitData.id));
   if (index < 0) next.push(cleanUpdatedHabit(null, habitData));
   else next[index] = cleanUpdatedHabit(next[index], habitData);
+  if (habitData.archived === true) {
+    next = clearStackReferences(next, habitData.id);
+  }
   return submitSingleHabit(habitData.id, next);
 }
 
@@ -4111,7 +4245,8 @@ function handleEditHabitById(habitId) {
 }
 
 function handleDeleteHabitFromForm(habitId) {
-  const next = (recoveredHabitList.value || editBase.value).filter(habit => String(habit.id) !== String(habitId));
+  const filtered = (recoveredHabitList.value || editBase.value).filter(habit => String(habit.id) !== String(habitId));
+  const next = clearStackReferences(filtered, habitId);
   return submitSingleHabit(habitId, next);
 }
 
@@ -4721,9 +4856,13 @@ onBeforeUnmount(() => {
         :habit-phase="todayPhaseForHabit"
         :weekly-progress="weeklyProgressForHabit"
         :check-in-row-for="(habit) => checkInRowForDay(habit, props.currentDay)"
+        :stack-anchor-for="(habit) => stackAnchorFor(habit, props.currentDay)"
+        :stack-handoff="stackHandoff"
         :category-for="getHabitCategory"
         :category-meta-for="getTaxonomyCategoryMeta"
         @toggle="toggleTodayHabit"
+        @start-stacked-habit="handleStartStackedHabit"
+        @dismiss-stack-handoff="stackHandoff = null"
         @step-progress="(habit) => handleStepHabitProgress(habit, props.currentDay)"
         @log-floor="(habit) => handleLogHabitFloor(habit, props.currentDay)"
         @log-full="(habit) => handleLogHabitFull(habit, props.currentDay)"
@@ -4887,6 +5026,7 @@ onBeforeUnmount(() => {
             :today-date="reviewDate"
             :weekly-progress="(habit) => weeklyProgressForHabit(habit, `${props.year}-${String(props.month).padStart(2, '0')}-${String(mobileDay).padStart(2, '0')}`)"
             :check-in-row-for="checkInRowForDay"
+            :stack-anchor-for="stackAnchorFor"
             :scheduled-habits-count="scheduledHabitsCount"
             :total-master-habits-count="totalHabits"
             :is-slot-collapsed="isSlotCollapsed"
@@ -5218,6 +5358,7 @@ onBeforeUnmount(() => {
       <HabitFormModal
         :is-open="isHabitFormModalOpen"
         :habit="editingHabitTarget"
+        :habits="localHabits"
         :habit-timing="getScheduleForHabit(editingHabitTarget)"
         :today-date="reviewDate"
         :week-start="weekStart"

@@ -1258,8 +1258,67 @@ final class HabitLedgerApiController
                     unset($habit['floorPoints']);
                 }
             }
+            if (array_key_exists('afterHabitId', $habit)) {
+                $afterId = is_string($habit['afterHabitId']) ? mb_substr(trim($habit['afterHabitId']), 0, 120) : '';
+                if ($afterId === '') {
+                    unset($habit['afterHabitId'], $habit['followUpDelayMinutes']);
+                } else {
+                    $habit['afterHabitId'] = $afterId;
+                }
+            }
+            if (array_key_exists('followUpDelayMinutes', $habit)) {
+                $delay = $habit['followUpDelayMinutes'];
+                $hasParent = isset($habit['afterHabitId']) && is_string($habit['afterHabitId']) && $habit['afterHabitId'] !== '';
+                if ($hasParent && (is_int($delay) || (is_string($delay) && ctype_digit(trim($delay)))) && in_array((int) $delay, [0, 5, 15], true)) {
+                    $habit['followUpDelayMinutes'] = (int) $delay;
+                } else {
+                    unset($habit['followUpDelayMinutes']);
+                }
+            }
             $definitions[] = $habit;
         }
+
+        // Pass 2: drop self, missing, archived, or cyclic stacking references so stored definitions stay a DAG.
+        $activeIds = [];
+        $parentById = [];
+        foreach ($definitions as $habit) {
+            $hid = (string) $habit['id'];
+            if (($habit['archived'] ?? false) !== true) {
+                $activeIds[$hid] = true;
+            }
+            if (isset($habit['afterHabitId']) && is_string($habit['afterHabitId'])) {
+                $parentById[$hid] = $habit['afterHabitId'];
+            }
+        }
+        foreach ($definitions as &$habit) {
+            if (!isset($habit['afterHabitId'])) {
+                unset($habit['followUpDelayMinutes']);
+                continue;
+            }
+            $hid = (string) $habit['id'];
+            $pid = (string) $habit['afterHabitId'];
+            if ($pid === $hid || !isset($activeIds[$pid]) || ($habit['archived'] ?? false) === true) {
+                unset($habit['afterHabitId'], $habit['followUpDelayMinutes']);
+                unset($parentById[$hid]);
+                continue;
+            }
+            $visited = [$hid => true];
+            $cursor = $pid;
+            $hasCycle = false;
+            while ($cursor !== '' && isset($parentById[$cursor])) {
+                if (isset($visited[$cursor])) {
+                    $hasCycle = true;
+                    break;
+                }
+                $visited[$cursor] = true;
+                $cursor = $parentById[$cursor];
+            }
+            if ($hasCycle) {
+                unset($habit['afterHabitId'], $habit['followUpDelayMinutes']);
+                unset($parentById[$hid]);
+            }
+        }
+        unset($habit);
 
         return $definitions;
     }

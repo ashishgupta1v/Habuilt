@@ -14,6 +14,7 @@ import {
 } from 'lucide-vue-next';
 import TimeSlotAccordion from './TimeSlotAccordion.vue';
 import HabitCard from './HabitCard.vue';
+import { orderHabitsWithStacks } from '@/lib/habitStacking';
 
 const props = defineProps({
   mobileDay: { type: Number, required: true },
@@ -52,6 +53,7 @@ const props = defineProps({
   todayDate: { type: String, default: '' },
   weeklyProgress: { type: Function, default: null },
   checkInRowFor: { type: Function, default: null },
+  stackAnchorFor: { type: Function, default: null },
   scheduledHabitsCount: { type: Number, default: 0 },
   totalMasterHabitsCount: { type: Number, default: 0 },
   currentDay: { type: Number, default: null },
@@ -89,6 +91,10 @@ const habitSearchInput = ref(null);
 const searchCollapsedSlots = ref([]);
 const isSearching = computed(() => Boolean(habitSearchQuery.value.trim()));
 watch(habitSearchQuery, () => { searchCollapsedSlots.value = []; });
+
+function orderedGroupRows(habits) {
+  return orderHabitsWithStacks((habits || []).map((habit) => ({ habit })));
+}
 
 const filteredTimelineGroups = computed(() => {
   const q = habitSearchQuery.value.trim().toLowerCase();
@@ -398,36 +404,38 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
         <div :id="'habit-slot-' + group.slot" v-show="!groupCollapsed(group)" class="mobile-daily__slot">
           <HabitCard
             v-if="!groupCollapsed(group)"
-            v-for="habit in group.habits"
-            :key="'m-' + habit.id"
-            :habit="habit"
+            v-for="row in orderedGroupRows(group.habits)"
+            :key="'m-' + row.habit.id"
+            :habit="row.habit"
             :mobile-day="mobileDay"
             :mobile-day-is-today="mobileDayIsToday"
             :mobile-day-is-future="mobileDayIsFuture"
-            :is-up-next="isHabitUpNext(habit)"
+            :is-up-next="isHabitUpNext(row.habit)"
             :up-next-info="upNextHabitInfo"
-            :is-done="hasCompletedDay(habit, mobileDay)"
-            :is-pending="!!pendingCells[keyFor(habit.id, mobileDay)]"
-            :tier="getHabitTier(habit.id)"
-            :tier-descriptions="getTierDescriptions(habit.id)"
+            :is-done="hasCompletedDay(row.habit, mobileDay)"
+            :is-pending="!!pendingCells[keyFor(row.habit.id, mobileDay)]"
+            :tier="getHabitTier(row.habit.id)"
+            :tier-descriptions="getTierDescriptions(row.habit.id)"
             :tier-color-class="tierColorClass"
             :get-habit-category="getHabitCategory"
             :get-category-meta="getCategoryMeta"
-            :tier-detail-expanded="tierDetailHabitId === habit.id"
-            :note-open="habitNotesOpen === habit.id + ':' + mobileDay"
-            :note-value="getHabitNote(habit.id, mobileDay)"
+            :tier-detail-expanded="tierDetailHabitId === row.habit.id"
+            :note-open="habitNotesOpen === row.habit.id + ':' + mobileDay"
+            :note-value="getHabitNote(row.habit.id, mobileDay)"
             :schedule-filter-mode="scheduleFilterMode"
             :today-date="todayDate"
             :weekly-progress="weeklyProgress"
-            :check-in-row="checkInRowFor ? checkInRowFor(habit, mobileDay) : null"
-            @toggle-check="emit('toggle-habit', habit, mobileDay)"
-            @step-progress="emit('step-progress', habit, mobileDay)"
-            @log-floor="emit('log-floor', habit, mobileDay)"
-            @log-full="emit('log-full', habit, mobileDay)"
-            @toggle-tier-detail="emit('toggle-tier-detail', habit.id)"
-            @set-tier="(t) => emit('set-tier', habit.id, t)"
-            @toggle-note="emit('toggle-note', habit.id, mobileDay)"
-            @update-note="(val) => emit('set-note', habit.id, mobileDay, val)"
+            :check-in-row="checkInRowFor ? checkInRowFor(row.habit, mobileDay) : null"
+            :stack-anchor="stackAnchorFor ? stackAnchorFor(row.habit, mobileDay) : null"
+            :stack-depth="row.stackDepth"
+            @toggle-check="emit('toggle-habit', row.habit, mobileDay)"
+            @step-progress="emit('step-progress', row.habit, mobileDay)"
+            @log-floor="emit('log-floor', row.habit, mobileDay)"
+            @log-full="emit('log-full', row.habit, mobileDay)"
+            @toggle-tier-detail="emit('toggle-tier-detail', row.habit.id)"
+            @set-tier="(t) => emit('set-tier', row.habit.id, t)"
+            @toggle-note="emit('toggle-note', row.habit.id, mobileDay)"
+            @update-note="(val) => emit('set-note', row.habit.id, mobileDay, val)"
             @edit-habit="(h) => emit('edit-habit', h)"
           />
         </div>

@@ -53,9 +53,11 @@ const props = defineProps({
   categoryFor: { type: Function, default: null },
   categoryMetaFor: { type: Function, default: null },
   checkInRowFor: { type: Function, default: null },
+  stackAnchorFor: { type: Function, default: null },
+  stackHandoff: { type: Object, default: null },
 });
 
-const emit = defineEmits(['toggle', 'add', 'schedule', 'open-reminders', 'step-progress', 'log-floor', 'log-full']);
+const emit = defineEmits(['toggle', 'add', 'schedule', 'open-reminders', 'step-progress', 'log-floor', 'log-full', 'dismiss-stack-handoff', 'start-stacked-habit']);
 const surface = ref(null);
 const keptOpen = ref(false);
 const householdOpen = ref(false);
@@ -332,6 +334,37 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
         </div>
       </div>
 
+      <div
+        v-if="stackHandoff && stackHandoff.childHabit"
+        class="today-plan__stack-banner"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="today-plan__stack-copy">
+          <p class="today-plan__stack-title">
+            Next up in stack: <strong>{{ displayHabitName(stackHandoff.childHabit) }}</strong>
+            <span v-if="stackHandoff.moreCount > 0" class="today-plan__stack-more">+{{ stackHandoff.moreCount }} more stacked</span>
+          </p>
+          <p class="today-plan__stack-sub">After {{ stackHandoff.parentName }}</p>
+        </div>
+        <div class="today-plan__stack-actions">
+          <button
+            type="button"
+            class="today-plan__stack-btn"
+            @click="emit('start-stacked-habit', stackHandoff.childHabit)"
+          >
+            Do it now
+          </button>
+          <button
+            type="button"
+            class="today-plan__stack-dismiss"
+            @click="emit('dismiss-stack-handoff')"
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+
       <div v-if="checklist.remaining.length > 0" class="today-plan__group">
         <div
           v-if="phaseFilterOptions.length > 1"
@@ -371,9 +404,14 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
             </div>
             <ul role="list" class="today-plan__list" :aria-label="section.label || 'Next habit'">
               <li
-                v-for="{ habit, status } in section.rows"
+                v-for="{ habit, status, stackDepth } in section.rows"
                 :key="habit.id"
-                :class="{ 'today-plan__spotlight-item': section.isNext && filteredRemaining.length > 1 }"
+                :data-habit-id="habit.id"
+                :class="{
+                  'today-plan__spotlight-item': section.isNext && filteredRemaining.length > 1,
+                  'today-plan__stacked-item': stackDepth > 0,
+                  'today-plan__stacked-highlight': stackHandoff?.childHabit?.id === habit.id,
+                }"
               >
                 <div :class="{ 'today-plan__habit-wrap': hasInlineControls(habit) }">
                   <button
@@ -406,6 +444,9 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
                           <span class="today-plan__habit-cat">{{ resolveHabitVisual(habit).label }}</span>
                           <span v-if="habitStart(habit)" class="today-plan__habit-time">{{ habitStart(habit) }}</span>
                           <span v-if="habitWeeklyBadge(habit)" class="today-plan__habit-weekly">{{ habitWeeklyBadge(habit) }}</span>
+                          <span v-if="stackAnchorFor?.(habit)" class="today-plan__habit-stack">
+                            After {{ stackAnchorFor(habit).parentName }}<template v-if="stackAnchorFor(habit).contextLabel"> ({{ stackAnchorFor(habit).contextLabel }})</template>
+                          </span>
                           <span v-if="isQuantitativeHabit(habit) && !rowIsPartial(habit)" class="today-plan__habit-target">{{ formatHabitTargetSummary(habit) }}</span>
                           <span class="today-plan__habit-pts">{{ habitPointsLabel(habit) }}</span>
                           <span
@@ -1313,6 +1354,102 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
 .today-plan__habit-note.is-error {
   color: var(--tp-danger);
   font-weight: 600;
+}
+
+.today-plan__habit-stack {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.48rem;
+  border: 1px solid color-mix(in srgb, var(--cat-rest) 34%, var(--tp-line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cat-rest) 12%, var(--surface-card));
+  color: var(--tp-ink);
+  font-size: 0.74rem;
+  font-weight: 600;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.today-plan__stacked-item {
+  padding-inline-start: 0.9rem;
+  border-inline-start: 2px solid color-mix(in srgb, var(--cat-rest) 38%, var(--tp-line));
+  min-width: 0;
+}
+
+.today-plan__stacked-highlight .today-plan__habit {
+  border-color: var(--tp-lime-border);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.today-plan__stack-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  margin-bottom: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--tp-lime-border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface-card));
+  color: var(--tp-ink);
+  min-width: 0;
+}
+
+.today-plan__stack-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.today-plan__stack-title,
+.today-plan__stack-sub {
+  margin: 0;
+}
+
+.today-plan__stack-title {
+  font-size: 0.92rem;
+}
+
+.today-plan__stack-more {
+  display: inline-block;
+  margin-inline-start: 0.45rem;
+  font-size: 0.78rem;
+  color: var(--tp-muted);
+}
+
+.today-plan__stack-sub {
+  margin-top: 0.15rem;
+  font-size: 0.8rem;
+  color: var(--tp-muted);
+}
+
+.today-plan__stack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.today-plan__stack-btn,
+.today-plan__stack-dismiss {
+  min-height: 44px;
+  padding: 0 0.85rem;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.today-plan__stack-btn {
+  border: 1px solid var(--tp-lime-border);
+  background: var(--tp-lime);
+  color: var(--tp-ink);
+}
+
+.today-plan__stack-dismiss {
+  border: 1px solid var(--tp-line);
+  background: var(--surface-card);
+  color: var(--tp-muted);
 }
 
 .today-plan__kept-toggle,

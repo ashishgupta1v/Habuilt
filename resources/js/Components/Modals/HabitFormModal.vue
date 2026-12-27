@@ -15,10 +15,18 @@ import { readHabitSchedule } from '@/lib/habitEditing';
 import { isIsoDateKey, scheduleDateKey } from '@/lib/habitSchedule';
 import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 import { normalizeHabitReminderMode, applyHabitReminderMode } from '@/lib/reminderPreferences';
+import {
+  ANCHOR_CUE_CHIPS,
+  FOLLOW_UP_DELAY_OPTIONS,
+  availableAnchorHabits,
+  normalizeAfterHabitId,
+  normalizeFollowUpDelay,
+} from '@/lib/habitStacking';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
   habit: { type: Object, default: null }, // null for add, object for edit
+  habits: { type: Array, default: () => [] },
   defaultSlot: { type: String, default: 'morning' },
   activeProtocolId: { type: String, default: 'default' },
   userId: { type: String, default: 'guest' },
@@ -48,6 +56,8 @@ const hint = ref('');
 const pausedUntil = ref('');
 const skippedDates = ref([]);
 const reminderMode = ref('default');
+const afterHabitId = ref('');
+const followUpDelay = ref('');
 const trackingMode = ref('binary'); // 'binary' | 'count' | 'duration'
 const targetValue = ref('');
 const unit = ref('');
@@ -68,7 +78,12 @@ const defaultFloorPointsHint = computed(() => (
   effectiveFullPoints.value <= 1 ? 1 : Math.max(1, Math.ceil(effectiveFullPoints.value / 2))
 ));
 const isQuantitativeMode = computed(() => trackingMode.value === 'count' || trackingMode.value === 'duration');
+const anchorHabitOptions = computed(() => (
+  availableAnchorHabits(props.habits, props.habit?.id || '')
+));
+
 const moreOptionsSummary = computed(() => {
+  if (afterHabitId.value) return 'More options (stacked)';
   if (pausedUntil.value) return `More options (paused until ${pausedUntil.value})`;
   if (isQuantitativeMode.value && targetValue.value !== '') {
     const unitHint = unit.value.trim() || (trackingMode.value === 'duration' ? 'min' : 'times');
@@ -298,6 +313,9 @@ watch(() => props.isOpen, (newVal) => {
         : '';
       skippedDates.value = Array.isArray(props.habit.skippedDates) ? [...props.habit.skippedDates] : [];
       reminderMode.value = normalizeHabitReminderMode(props.habit);
+      afterHabitId.value = normalizeAfterHabitId(props.habit.afterHabitId) || '';
+      const loadedDelay = normalizeFollowUpDelay(props.habit.followUpDelayMinutes);
+      followUpDelay.value = afterHabitId.value && loadedDelay !== null ? String(loadedDelay) : '';
       isTimed.value = Boolean(savedTiming);
       if (savedTiming) {
         startTime.value = savedTiming.start.padStart(5, '0');
@@ -330,6 +348,8 @@ watch(() => props.isOpen, (newVal) => {
       pausedUntil.value = '';
       skippedDates.value = [];
       reminderMode.value = 'default';
+      afterHabitId.value = '';
+      followUpDelay.value = '';
       isTimed.value = true;
       scheduleType.value = 'all';
       customDays.value = [1, 2, 3, 4, 5, 6, 7];
@@ -387,6 +407,10 @@ function formValues() {
     endsOn: isIsoDateKey(endsOn.value) ? endsOn.value.trim() : null,
     skippedDates: skipped.length > 0 ? skipped : null,
     reminder: reminderMode.value,
+    afterHabitId: normalizeAfterHabitId(afterHabitId.value),
+    followUpDelayMinutes: normalizeAfterHabitId(afterHabitId.value)
+      ? normalizeFollowUpDelay(followUpDelay.value)
+      : null,
     trackingMode: trackingMode.value,
     targetValue: parsedTarget,
     unit: trimmedUnit || null,
@@ -487,9 +511,13 @@ function handleSave() {
   const payload = { id: props.habit?.id ?? `c-${crypto.randomUUID?.() || Date.now()}` };
   for (const field of [
     'points', 'category', 'hint', 'pausedUntil', 'startsOn', 'endsOn', 'skippedDates',
+    'afterHabitId', 'followUpDelayMinutes',
     'trackingMode', 'targetValue', 'unit', 'stepValue', 'floorLabel', 'floorValue', 'floorPoints',
   ]) {
     if (changed(field)) payload[field] = values[field];
+  }
+  if (changed('afterHabitId') && !values.afterHabitId) {
+    payload.followUpDelayMinutes = null;
   }
   if (changed('trackingMode') && values.trackingMode === 'binary') {
     payload.targetValue = null;
@@ -538,6 +566,7 @@ function duplicateCurrentHabit() {
     points: values.points,
     category: values.category,
     hint: values.hint,
+    ...(values.afterHabitId ? { afterHabitId: values.afterHabitId } : {}),
     isTimed: isTimed.value,
     startTime: isTimed.value ? startTime.value : null,
     endTime: isTimed.value ? endTime.value : null,
@@ -847,6 +876,51 @@ function duplicateCurrentHabit() {
                 class="habit-form-input habit-form-textarea"
                 placeholder="Add a short cue or preparation note"
               ></textarea>
+              <div class="schedule-type-row habit-cue-chips" role="group" aria-label="Quick anchor cues">
+                <button
+                  v-for="chip in ANCHOR_CUE_CHIPS"
+                  :key="chip"
+                  type="button"
+                  class="schedule-pill habit-cue-chip"
+                  :class="{ 'schedule-pill--active': hint.trim() === chip }"
+                  @click="hint = chip"
+                >
+                  {{ chip }}
+                </button>
+              </div>
+            </div>
+            <div v-if="anchorHabitOptions.length || afterHabitId" class="habit-form-group">
+              <label class="habit-form-label" for="habit-after">Stack after habit <small>(optional)</small></label>
+              <select
+                id="habit-after"
+                v-model="afterHabitId"
+                class="habit-form-input"
+                @change="if (!afterHabitId) followUpDelay = '';"
+              >
+                <option value="">No linked habit</option>
+                <option v-for="option in anchorHabitOptions" :key="option.id" :value="String(option.id)">
+                  {{ option.name }}
+                </option>
+              </select>
+              <template v-if="afterHabitId">
+                <span class="habit-form-label habit-stack-sub" id="habit-followup-label">Follow-up alert</span>
+                <div class="schedule-type-row" role="group" aria-labelledby="habit-followup-label">
+                  <button
+                    v-for="opt in FOLLOW_UP_DELAY_OPTIONS"
+                    :key="opt.label"
+                    type="button"
+                    class="schedule-pill"
+                    :class="{ 'schedule-pill--active': followUpDelay === opt.value }"
+                    :aria-pressed="followUpDelay === opt.value"
+                    @click="followUpDelay = opt.value"
+                  >
+                    {{ opt.label }}
+                  </button>
+                </div>
+                <p class="habit-stack-note">
+                  On web, delayed alerts fire while Habuilt stays open; Android schedules them on the device. Quiet hours and hidden habit names apply.
+                </p>
+              </template>
             </div>
             <div class="habit-form-group">
               <span class="habit-form-label" id="habit-reminder-label">Reminder timing</span>
@@ -1575,6 +1649,26 @@ function duplicateCurrentHabit() {
 
 .habit-slot-inline {
   margin-top: 4px;
+}
+
+.habit-cue-chips {
+  margin-top: 6px;
+}
+
+.habit-cue-chip {
+  font-size: 0.78rem;
+  padding: 0 10px;
+}
+
+.habit-stack-sub {
+  margin-top: 8px;
+}
+
+.habit-stack-note {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: var(--hf-muted);
+  line-height: 1.4;
 }
 
 .schedule-type-row {

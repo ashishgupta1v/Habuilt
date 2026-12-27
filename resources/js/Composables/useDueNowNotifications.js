@@ -1037,6 +1037,127 @@ export function useDueNowNotifications({
     return false;
   };
 
+  const followUpTimers = new Map();
+  const FOLLOW_UP_STORAGE_KEY = 'habuilt.followup.fired.v1';
+
+  const readFiredFollowUps = () => {
+    try {
+      const raw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(FOLLOW_UP_STORAGE_KEY) : null;
+      const list = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(list) ? list : []);
+    } catch {
+      return new Set();
+    }
+  };
+
+  const markFollowUpFired = (key) => {
+    try {
+      if (typeof sessionStorage === 'undefined') return;
+      const fired = readFiredFollowUps();
+      fired.add(key);
+      sessionStorage.setItem(FOLLOW_UP_STORAGE_KEY, JSON.stringify([...fired].slice(-200)));
+    } catch { /* sessionStorage unavailable */ }
+  };
+
+  const cancelFollowUpReminder = async ({ parentId, childId, dateKey }) => {
+    if (!parentId || !childId || !dateKey) return;
+    const key = `${parentId}:${childId}:${dateKey}`;
+    const timer = followUpTimers.get(key);
+    if (timer) {
+      clearTimeout(timer);
+      followUpTimers.delete(key);
+    }
+    if (isNative) {
+      try {
+        await LocalNotifications.cancel({ notifications: [{ id: hashHabitId(`followup-${key}`) }] });
+      } catch { /* ignore cancellation failure */ }
+    }
+  };
+
+  const scheduleFollowUpReminder = async ({ parentId, childHabit, delayMinutes, dateKey }) => {
+    if (!parentId || !childHabit?.id || !dateKey) return false;
+    if (![0, 5, 15].includes(Number(delayMinutes))) return false;
+    if (!notificationsEnabled.value || permissionState.value !== 'granted') return false;
+
+    const childId = String(childHabit.id);
+    const key = `${parentId}:${childId}:${dateKey}`;
+    if (readFiredFollowUps().has(key)) return false;
+
+    const delayMs = Number(delayMinutes) * 60000;
+    const fireAt = Date.now() + delayMs;
+    const prefs = currentReminderPrefs();
+    if (isTimestampInQuietHours(fireAt, prefs)) return false;
+
+    await cancelFollowUpReminder({ parentId, childId, dateKey });
+    markFollowUpFired(key);
+
+    const visibleName = prefs.hideHabitNames ? 'Scheduled habit' : cleanHabitName(childHabit);
+    const title = prefs.hideHabitNames ? 'Next stacked habit' : `Up next: ${visibleName}`;
+    const body = Number(delayMinutes) > 0
+      ? `Follow-up reminder (${delayMinutes} min after your anchor habit).`
+      : 'Ready right after your anchor habit.';
+    const dayNum = Number(String(dateKey).slice(-2)) || Number(currentDay?.value || new Date().getDate());
+
+    if (isNative) {
+      try {
+        await LocalNotifications.schedule({
+          notifications: [{
+            id: hashHabitId(`followup-${key}`),
+            title,
+            body,
+            channelId: 'habuilt_reminders',
+            actionTypeId: 'HABUILT_HABIT_ACTION',
+            extra: { habitId: childId, day: dayNum, ownerId: currentAccountId(), completedOn: dateKey },
+            schedule: { at: new Date(fireAt), allowWhileIdle: true },
+            foreground: true,
+            isExactNotification: exactAlarmState.value === 'granted',
+            sound: 'default',
+            smallIcon: 'ic_stat_habuilt',
+            iconColor: '#D9F27A',
+          }],
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    if (isWebSupported) {
+      const dispatchWeb = async () => {
+        followUpTimers.delete(key);
+        if (!notificationsEnabled.value || permissionState.value !== 'granted') return;
+        if (isTimestampInQuietHours(Date.now(), currentReminderPrefs())) return;
+        const options = {
+          body,
+          tag: `habuilt-followup-${childId}-${dateKey}`,
+          icon: '/pwa-192x192.png',
+          data: { url: '/?tab=today', habitId: childId, day: dayNum, completedOn: dateKey, ownerId: currentAccountId() },
+        };
+        try {
+          const registration = await navigator.serviceWorker?.getRegistration();
+          if (registration?.active && typeof registration.showNotification === 'function') {
+            await registration.showNotification(title, options);
+            return;
+          }
+        } catch { /* fallback below */ }
+        try {
+          if (Notification.permission === 'granted') {
+            new Notification(title, options);
+          }
+        } catch { /* notification blocked */ }
+      };
+
+      if (delayMs === 0) {
+        await dispatchWeb();
+      } else {
+        const handle = setTimeout(() => { void dispatchWeb(); }, delayMs);
+        followUpTimers.set(key, handle);
+      }
+      return true;
+    }
+    return false;
+  };
+
   const armSavedSchedule = async ({ prompt = false } = {}) => {
     const habitList = habits?.value || [];
     const hasTime = habitList.some((habit) => habitTimeSchedule?.[habit.id]?.start);
@@ -1069,6 +1190,8 @@ export function useDueNowNotifications({
     syncWebPushConfig,
     toggleWebPush,
     snoozeReminder,
+    scheduleFollowUpReminder,
+    cancelFollowUpReminder,
     requestPermission,
     recheckPermission: checkInitialPermission,
     openExactAlarmSettings,

@@ -2205,6 +2205,69 @@ def check_weekly_experiment(browser, url):
         print(f"PASS {width}px Phase 5C-1 delta row, Keep doing, Pause 1 week, Revert, history, and unsaved notes preservation", flush=True)
 
 
+def check_habit_stacking(browser, url):
+    for width in (390, 800, 1440):
+        habits = [
+            {"id": "wake", "name": "Wake up early", "category": "rest", "points": 1, "isTimed": True, "startTime": "06:00", "endTime": "06:15", "time": "06:00", "timeSlot": "morning", "scheduleType": "daily"},
+            {"id": "walk", "name": "Morning walk", "category": "fitness", "points": 2, "isTimed": True, "startTime": "07:00", "endTime": "07:30", "time": "07:00", "timeSlot": "morning", "scheduleType": "daily"},
+        ]
+        context, page, modes = account_context(browser, width, 900, habits, [])
+        page.goto(url, wait_until="domcontentloaded")
+
+        # Create a stacked habit via More options using quick anchor cue chip + 5 min follow-up alert
+        today(page).get_by_role("button", name="Add habit", exact=True).click()
+        form = page.get_by_role("dialog", name="Add a habit", exact=True)
+        form.get_by_role("textbox", name="Habit name").fill("Take vitamins")
+        form.locator("details.habit-form-options summary").click()
+        form.get_by_role("button", name="After morning coffee", exact=True).click()
+        expect(form.locator("#habit-cue")).to_have_value("After morning coffee")
+        form.locator("#habit-after").select_option("walk")
+        form.get_by_role("button", name="5 min later", exact=True).click()
+        expect(form).to_contain_text("On web, delayed alerts fire while Habuilt stays open")
+        form.get_by_role("button", name="Create habit", exact=True).click()
+        expect(form).to_have_count(0)
+
+        # Verify stacked chip + 1-level indent right under Morning walk on Today
+        stacked_item = page.locator("li.today-plan__stacked-item")
+        expect(stacked_item).to_be_visible()
+        expect(stacked_item).to_contain_text("After Morning walk")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Verify Habits list also shows the stacked chip & zero overflow
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Habits", exact=True).click()
+        expect(page.locator(".habit-schedule-badge--stack")).to_contain_text("After Morning walk")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Back to Today: complete Morning walk -> Next up in stack handoff banner appears
+        nav.get_by_role("button", name="Today", exact=True).click()
+        walk_btn = today(page).locator('li[data-habit-id="walk"] [data-today-check-in]')
+        walk_btn.click()
+        banner = page.locator(".today-plan__stack-banner")
+        expect(banner).to_be_visible()
+        expect(banner).to_contain_text("Take vitamins")
+        expect(banner).to_contain_text("After Morning walk")
+
+        # Undo Morning walk from Kept today -> handoff banner clears cleanly
+        today(page).locator("[data-today-kept-toggle]").click()
+        today(page).locator('#today-kept-list button', has_text="Morning walk").click()
+        expect(banner).to_have_count(0)
+
+        # Delete parent habit -> stacked link clears cleanly on child
+        nav.get_by_role("button", name="Habits", exact=True).click()
+        page.get_by_role("button", name="Edit habit: Morning walk", exact=True).click()
+        edit_form = page.get_by_role("dialog", name="Edit habit", exact=True)
+        edit_form.locator("details.habit-form-options summary").click()
+        edit_form.get_by_role("button", name="Delete habit", exact=True).click()
+        edit_form.get_by_role("button", name="Confirm deletion", exact=True).click()
+        expect(edit_form).to_have_count(0)
+        child = next(h for h in modes["settings"]["custom_habits"] if h["name"] == "Take vitamins")
+        assert not child.get("afterHabitId")
+        assert child.get("followUpDelayMinutes") is None
+        context.close()
+        print(f"PASS {width}px Phase 5C-2a habit stacking, indent, handoff banner, undo, and delete cleanup", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -2348,6 +2411,7 @@ def check():
             check_quantitative_and_floor_habits(browser, url)
             check_appearance_and_accessibility(browser, url)
             check_weekly_experiment(browser, url)
+            check_habit_stacking(browser, url)
             browser.close()
     finally:
         server.shutdown()

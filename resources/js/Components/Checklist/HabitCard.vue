@@ -47,6 +47,8 @@ const props = defineProps({
   todayDate: { type: String, default: '' },
   weeklyProgress: { type: Function, default: null },
   checkInRow: { type: Object, default: null },
+  stackAnchor: { type: Object, default: null },
+  stackDepth: { type: Number, default: 0 },
 });
 
 const emit = defineEmits([
@@ -225,7 +227,7 @@ const cardDynamicStyle = computed(() => ({
 </script>
 
 <template>
-  <div class="habit-card-wrapper">
+  <div class="habit-card-wrapper" :class="{ 'habit-card-wrapper--stacked': stackDepth > 0 }">
     <!-- Swipe action background reveals -->
     <div
       v-if="isSwiping"
@@ -304,6 +306,9 @@ const cardDynamicStyle = computed(() => ({
             {{ weeklyProgress(habit).quotaMet
               ? `Goal met (${weeklyProgress(habit).keptThisWeek}/${weeklyProgress(habit).effectiveTarget})`
               : `${weeklyProgress(habit).keptThisWeek}/${weeklyProgress(habit).effectiveTarget} this week` }}
+          </span>
+          <span v-if="stackAnchor" class="habit-schedule-badge habit-schedule-badge--stack">
+            After {{ stackAnchor.parentName }}<template v-if="stackAnchor.contextLabel"> ({{ stackAnchor.contextLabel }})</template>
           </span>
           <span v-if="scheduleFilterMode === 'all' && habit.startsOn && todayDate && habit.startsOn > todayDate" class="habit-schedule-badge">
             Starts {{ habit.startsOn }}
@@ -617,6 +622,17 @@ const cardDynamicStyle = computed(() => ({
   background: color-mix(in srgb, var(--tier-solid) 14%, var(--surface-card));
   border: 1px solid color-mix(in srgb, var(--tier-solid) 38%, var(--surface-border));
   color: var(--text-primary);
+}
+
+.habit-schedule-badge--stack {
+  background: color-mix(in srgb, var(--cat-rest) 12%, var(--surface-card));
+  border: 1px solid color-mix(in srgb, var(--cat-rest) 34%, var(--surface-border));
+  color: var(--text-primary);
+}
+
+.habit-card-wrapper--stacked {
+  padding-inline-start: 0.9rem;
+  border-inline-start: 2px solid color-mix(in srgb, var(--cat-rest) 38%, var(--surface-border));
 }
 
 .habit-schedule-badge--partial {
