@@ -22,6 +22,7 @@ import {
   normalizeAfterHabitId,
   normalizeFollowUpDelay,
 } from '@/lib/habitStacking';
+import { parseNaturalHabit } from '@/lib/naturalHabitParser';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -65,6 +66,10 @@ const stepValue = ref('');
 const floorLabel = ref('');
 const floorValue = ref('');
 const floorPoints = ref('');
+const naturalInput = ref('');
+const naturalChips = ref([]);
+const naturalSnapshot = ref(null);
+const naturalSummary = ref('');
 const validationError = ref('');
 
 const trackingModeOptions = [
@@ -279,6 +284,92 @@ const applyPreset = ({ name: title, category: selectedCategory }) => {
   clearError();
 };
 
+const captureDraftSnapshot = () => ({
+  name: name.value,
+  isTimed: isTimed.value,
+  startTime: startTime.value,
+  endTime: endTime.value,
+  timeSlot: timeSlot.value,
+  category: category.value,
+  hint: hint.value,
+  scheduleType: scheduleType.value,
+  customDays: [...customDays.value],
+  weeklyTarget: weeklyTarget.value,
+  trackingMode: trackingMode.value,
+  targetValue: targetValue.value,
+  unit: unit.value,
+  stepValue: stepValue.value,
+  floorLabel: floorLabel.value,
+  floorValue: floorValue.value,
+  afterHabitId: afterHabitId.value,
+});
+
+const applyNaturalDraft = () => {
+  const raw = naturalInput.value.trim();
+  if (!raw) return;
+  const parsed = parseNaturalHabit(raw, { existingHabits: props.habits });
+  if (!parsed?.draft) return;
+  naturalSnapshot.value = captureDraftSnapshot();
+  const d = parsed.draft;
+  name.value = d.name;
+  category.value = d.category;
+  isTimed.value = Boolean(d.isTimed);
+  if (d.isTimed && d.startTime) {
+    startTime.value = d.startTime;
+    endTime.value = d.endTime || '06:30';
+  }
+  timeSlot.value = d.timeSlot || (d.isTimed ? computedSlot.value : 'anytime');
+  if (d.scheduleType) {
+    scheduleType.value = d.scheduleType;
+    if (Array.isArray(d.customDays)) customDays.value = [...d.customDays];
+    if (d.weeklyTarget) weeklyTarget.value = d.weeklyTarget;
+  }
+  if (d.trackingMode && d.targetValue) {
+    trackingMode.value = d.trackingMode;
+    targetValue.value = String(d.targetValue);
+    unit.value = d.unit || (d.trackingMode === 'duration' ? 'min' : 'times');
+    stepValue.value = d.stepValue ? String(d.stepValue) : '';
+  }
+  if (d.floorValue != null) floorValue.value = String(d.floorValue);
+  if (d.floorLabel) floorLabel.value = d.floorLabel;
+  if (d.afterHabitId) {
+    afterHabitId.value = d.afterHabitId;
+  } else if (d.hint) {
+    hint.value = d.hint;
+  }
+  naturalChips.value = parsed.chips;
+  naturalSummary.value = parsed.chips.length
+    ? `Filled draft with ${parsed.chips.map((c) => c.label).join(', ')}. Review and click Create habit.`
+    : 'Filled habit name. Adjust any details before clicking Create habit.';
+  clearError();
+};
+
+const undoNaturalDraft = () => {
+  const snap = naturalSnapshot.value;
+  if (!snap) return;
+  name.value = snap.name;
+  isTimed.value = snap.isTimed;
+  startTime.value = snap.startTime;
+  endTime.value = snap.endTime;
+  timeSlot.value = snap.timeSlot;
+  category.value = snap.category;
+  hint.value = snap.hint;
+  scheduleType.value = snap.scheduleType;
+  customDays.value = [...snap.customDays];
+  weeklyTarget.value = snap.weeklyTarget;
+  trackingMode.value = snap.trackingMode;
+  targetValue.value = snap.targetValue;
+  unit.value = snap.unit;
+  stepValue.value = snap.stepValue;
+  floorLabel.value = snap.floorLabel;
+  floorValue.value = snap.floorValue;
+  afterHabitId.value = snap.afterHabitId;
+  naturalSnapshot.value = null;
+  naturalChips.value = [];
+  naturalSummary.value = 'Draft restored.';
+  clearError();
+};
+
 // Toggle custom day selection
 const toggleCustomDay = (dayId) => {
   const idx = customDays.value.indexOf(dayId);
@@ -298,6 +389,10 @@ watch(() => props.isOpen, (newVal) => {
     }
     clearError();
     confirmAction.value = '';
+    naturalInput.value = '';
+    naturalChips.value = [];
+    naturalSnapshot.value = null;
+    naturalSummary.value = '';
     timeSlot.value = props.habit?.timeSlot || props.defaultSlot || 'morning';
     startTime.value = '06:00';
     endTime.value = '06:30';
@@ -620,6 +715,44 @@ function duplicateCurrentHabit() {
         <!-- Error Banner -->
         <div v-if="validationError" id="habit-form-error" class="habit-modal__alert" role="alert">
           {{ validationError }}
+        </div>
+
+        <!-- 0. Natural-language quick fill (Add mode only, 100% local deterministic parser) -->
+        <div v-if="!habit" class="habit-nlp" data-habit-nlp>
+          <label class="habit-form-label" for="habit-nlp-input">Describe a habit <span class="habit-nlp__hint">(optional, parsed on this device)</span></label>
+          <div class="habit-nlp__row">
+            <input
+              id="habit-nlp-input"
+              v-model="naturalInput"
+              type="text"
+              class="habit-form-input habit-nlp__input"
+              placeholder="e.g. Walk 20 minutes after lunch on weekdays, or at least 5 minutes"
+              maxlength="220"
+              autocomplete="off"
+              @keydown.enter.prevent="applyNaturalDraft"
+            />
+            <button
+              type="button"
+              class="btn btn--secondary habit-nlp__btn"
+              :disabled="!naturalInput.trim()"
+              @click="applyNaturalDraft"
+            >
+              Fill draft
+            </button>
+          </div>
+          <div v-if="naturalChips.length || naturalSnapshot || naturalSummary" class="habit-nlp__meta">
+            <div v-if="naturalChips.length" class="habit-nlp__chips" aria-label="Parsed details">
+              <span v-for="(chip, idx) in naturalChips" :key="`${chip.kind}-${idx}`" class="habit-nlp__chip">
+                {{ chip.label }}
+              </span>
+            </div>
+            <div class="habit-nlp__status-row">
+              <p class="habit-nlp__summary" role="status" aria-live="polite">{{ naturalSummary }}</p>
+              <button v-if="naturalSnapshot" type="button" class="habit-nlp__undo" @click="undoNaturalDraft">
+                Undo fill
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- 1. Habit Title & Points -->
@@ -1906,6 +2039,88 @@ function duplicateCurrentHabit() {
 .habit-modal-card :is(button, input, select, textarea, summary):focus-visible {
   outline: 2px solid var(--hf-focus);
   outline-offset: 2px;
+}
+
+.habit-nlp {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--hf-border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--hf-surface));
+}
+
+.habit-nlp__hint {
+  color: var(--hf-muted);
+  font-weight: 500;
+  font-size: 0.78rem;
+}
+
+.habit-nlp__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.habit-nlp__input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.habit-nlp__btn {
+  min-height: 44px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.habit-nlp__meta {
+  display: grid;
+  gap: 6px;
+}
+
+.habit-nlp__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.habit-nlp__chip {
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--tier-full) 35%, var(--hf-border));
+  border-radius: 999px;
+  background: var(--hf-card);
+  color: var(--hf-ink);
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.habit-nlp__status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.habit-nlp__summary {
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.habit-nlp__undo {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--hf-border);
+  border-radius: 999px;
+  background: var(--hf-card);
+  color: var(--hf-ink);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
 }
 
 @media (max-width: 600px) {

@@ -2643,6 +2643,55 @@ def check_website_utilities(browser, url):
         print(f"PASS {width}px Phase 5D-3 /help guide, partner explainer, install cards, FAQ search, and /changelog", flush=True)
 
 
+def check_natural_habit_setup(browser, url):
+    for width in (390, 800, 1440):
+        habits = [
+            {"id": "walk", "name": "Morning walk", "category": "fitness", "points": 2, "isTimed": True, "startTime": "07:00", "endTime": "07:30", "time": "07:00", "timeSlot": "morning", "scheduleType": "daily"},
+        ]
+        context, page, modes = account_context(browser, width, 900, habits)
+        page.goto(url, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Habits", exact=True).click()
+        page.locator("#habits-btn-add").click()
+        dialog = page.get_by_role("dialog", name="Add a habit", exact=True)
+        expect(dialog.get_by_role("textbox", name="Habit name", exact=True)).to_be_focused()
+
+        nlp_input = dialog.locator("#habit-nlp-input")
+        nlp_input.fill("Stretch for 20 minutes after Morning walk on weekdays, or at least 5 minutes")
+        nlp_input.press("Enter")
+        # Pressing Enter inside Describe a habit must fill draft, NOT close/submit modal
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_role("textbox", name="Habit name", exact=True)).to_have_value("Stretch")
+        expect(dialog.locator(".habit-nlp__chips")).to_contain_text("20 min")
+        expect(dialog.locator(".habit-nlp__chips")).to_contain_text("Weekdays")
+        expect(dialog.locator(".habit-nlp__chips")).to_contain_text("After Morning walk")
+        expect(dialog.locator(".habit-nlp__chips")).to_contain_text("Floor: 5 min")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Undo fill restores prior blank name
+        dialog.get_by_role("button", name="Undo fill", exact=True).click()
+        expect(dialog.get_by_role("textbox", name="Habit name", exact=True)).to_have_value("")
+
+        # Refill and explicitly create habit
+        dialog.get_by_role("button", name="Fill draft", exact=True).click()
+        expect(dialog.get_by_role("textbox", name="Habit name", exact=True)).to_have_value("Stretch")
+        dialog.get_by_role("button", name="Create habit", exact=True).click()
+        expect(dialog).to_have_count(0)
+        saved = next(h for h in modes["settings"]["custom_habits"] if h["name"] == "Stretch")
+        assert saved["trackingMode"] == "duration"
+        assert saved["targetValue"] == 20
+        assert saved["scheduleType"] == "weekdays"
+        assert saved["afterHabitId"] == "walk"
+        assert saved["floorValue"] == 5
+
+        # Edit habit must NOT show Describe a habit bar
+        page.get_by_role("button", name="Edit habit: Stretch", exact=True).click()
+        edit_dialog = page.get_by_role("dialog", name="Edit habit", exact=True)
+        expect(edit_dialog.locator("[data-habit-nlp]")).to_have_count(0)
+        context.close()
+        print(f"PASS {width}px Pilot natural-language habit setup, chips, Undo fill, and Edit guard", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -2791,6 +2840,7 @@ def check():
             check_reward_refinements(browser, url)
             check_partner_refinements(browser, url)
             check_website_utilities(browser, url)
+            check_natural_habit_setup(browser, url)
             browser.close()
     finally:
         server.shutdown()
