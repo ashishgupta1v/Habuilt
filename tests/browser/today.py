@@ -2692,6 +2692,93 @@ def check_natural_habit_setup(browser, url):
         print(f"PASS {width}px Pilot natural-language habit setup, chips, Undo fill, and Edit guard", flush=True)
 
 
+def check_review_assistant(browser, url):
+    for width in (390, 800, 1440):
+        habits = [
+            {"id": "walk", "name": "Walk outside", "category": "fitness", "points": 2, "isTimed": True, "startTime": "07:00", "endTime": "07:30", "time": "07:00", "timeSlot": "morning", "scheduleType": "daily"},
+            {"id": "read", "name": "Read 20 pages", "category": "rest", "points": 2, "isTimed": True, "startTime": "21:00", "endTime": "21:30", "time": "21:00", "timeSlot": "evening", "scheduleType": "daily", "trackingMode": "count", "targetValue": 20, "unit": "pages"},
+        ]
+        rows = [
+            {"habit_id": "walk", "month_key": MONTH, "day": 7, "points": 2, "completion_tier": "full"},
+            {"habit_id": "walk", "month_key": MONTH, "day": 8, "points": 2, "completion_tier": "full"},
+            {"habit_id": "walk", "month_key": MONTH, "day": 9, "points": 2, "completion_tier": "full"},
+        ]
+        context, page, modes = account_context(browser, width, 900, habits, rows)
+        page.clock.set_fixed_time(FIXED_TIME + timedelta(days=2))  # Wed 2026-12-09
+        modes["settings"]["habit_schedule_history"] = [{"from": "2026-11-30", "habits": habits}]
+        page.route("**/api/sunday-review?date=2026-12-09", lambda route: route.fulfill(json={
+            "title": "Week of 7-9 Dec",
+            "week_start": "2026-12-07",
+            "week_start_day": "mon",
+            "week_end": "2026-12-09",
+            "completed_slots": 3,
+            "scheduled_completed_slots": 3,
+            "unknown_schedule_days": 0,
+            "open_slots": 1,
+            "missed_slots": 2,
+            "streak": 3,
+            "days": [
+                {"date": "2026-12-07", "label": "Mon", "day": 7, "scheduled": 2, "completed": 1, "scheduledCompleted": 1, "scheduleKnown": True, "isToday": False, "isFuture": False},
+                {"date": "2026-12-08", "label": "Tue", "day": 8, "scheduled": 2, "completed": 1, "scheduledCompleted": 1, "scheduleKnown": True, "isToday": False, "isFuture": False},
+                {"date": "2026-12-09", "label": "Wed", "day": 9, "scheduled": 2, "completed": 1, "scheduledCompleted": 1, "scheduleKnown": True, "isToday": True, "isFuture": False},
+                {"date": "2026-12-10", "label": "Thu", "day": 10, "scheduled": 2, "completed": 0, "scheduledCompleted": 0, "scheduleKnown": True, "isToday": False, "isFuture": True},
+                {"date": "2026-12-11", "label": "Fri", "day": 11, "scheduled": 2, "completed": 0, "scheduledCompleted": 0, "scheduleKnown": True, "isToday": False, "isFuture": True},
+                {"date": "2026-12-12", "label": "Sat", "day": 12, "scheduled": 2, "completed": 0, "scheduledCompleted": 0, "scheduleKnown": True, "isToday": False, "isFuture": True},
+                {"date": "2026-12-13", "label": "Sun", "day": 13, "scheduled": 2, "completed": 0, "scheduledCompleted": 0, "scheduleKnown": True, "isToday": False, "isFuture": True},
+            ],
+            "weekly_goals": [],
+            "last_week": {
+                "week_start": "2026-11-30",
+                "week_end": "2026-12-02",
+                "elapsed_days": 3,
+                "completed_slots": 4,
+                "scheduled_completed_slots": 4,
+                "open_slots": 0,
+                "missed_slots": 2,
+                "unknown_schedule_days": 0,
+                "full_week_completed_slots": 8,
+                "full_week_scheduled_completed_slots": 8,
+            },
+            "habit_comparisons": {
+                "walk": {"kept": 2, "scheduled": 3, "missed": 1, "scheduleKnown": True},
+                "read": {"kept": 2, "scheduled": 3, "missed": 1, "scheduleKnown": True},
+            },
+            "share_text": "Week of 7-9 Dec\nCompleted: 3\nOpen today: 1\nMissed: 2\nStreak: 3 days",
+        }))
+
+        page.goto(url, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Habuilt", exact=True)
+        nav.get_by_role("button", name="Review", exact=True).click()
+        review = page.locator("#weekly-review")
+        assistant = review.locator(".week-assistant")
+        expect(assistant).to_be_visible()
+        expect(assistant).to_contain_text("Private review assistant")
+        expect(assistant).to_contain_text("3 of 6 scheduled check-ins kept so far (-17% vs last week).")
+        expect(assistant).to_contain_text("Read 20 pages")
+        expect(assistant).to_contain_text("Missed 2 times this week")
+        expect(assistant).to_contain_text("down from 2 of 3 last week")
+        expect(assistant).to_contain_text("Based on check-in totals only. Your private notes are never read.")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Clicking Use suggestion pre-fills the Experiment builder without auto-saving.
+        assistant.get_by_role("button", name="Use suggestion", exact=True).click()
+        expect(review.locator("#week-exp-habit")).to_have_value("read")
+        expect(review.locator("#week-exp-habit")).to_be_focused()
+        expect(review.get_by_role("button", name="Trim target / floor", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(review.locator(".week-exp-active")).to_have_count(0)
+        assert not (modes["settings"].get("weekly_reviews") or {}).get("activeExperiment")
+
+        # Dismiss for this week hides the card and persists across reload.
+        assistant.get_by_role("button", name="Dismiss for this week", exact=True).click()
+        expect(assistant).to_have_count(0)
+        page.reload(wait_until="domcontentloaded")
+        nav.get_by_role("button", name="Review", exact=True).click()
+        expect(review.locator(".week-assistant")).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"PASS {width}px Release 2 private review assistant, pre-fill without auto-apply, and weekly dismiss persistence", flush=True)
+
+
 def check():
     server = FixtureServer(("127.0.0.1", 0), partial(SilentHandler, directory="dist"))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -2841,6 +2928,7 @@ def check():
             check_partner_refinements(browser, url)
             check_website_utilities(browser, url)
             check_natural_habit_setup(browser, url)
+            check_review_assistant(browser, url)
             browser.close()
     finally:
         server.shutdown()

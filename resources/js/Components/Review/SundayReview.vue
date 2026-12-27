@@ -23,6 +23,7 @@ import {
   detectRevertConflicts,
   pickKeepDoingHabit,
 } from '../../lib/weeklyExperiment.js';
+import { buildPrivateReviewInsight } from '../../lib/reviewAssistant.js';
 
 const props = defineProps({
   weeklyReview: { type: Object, required: true },
@@ -63,6 +64,9 @@ const emit = defineEmits([
 const copiedDebrief = ref(false);
 const selectedDayKey = ref('');
 const nextWeekField = ref(null);
+const experimentHabitSelect = ref(null);
+const ASSISTANT_DISMISS_PREFIX = 'habuilt_review_assistant_dismissed:';
+const dismissedWeekMap = ref({});
 
 const reviewTitle = computed(() => (props.title && props.title.trim()) || 'This week');
 
@@ -271,6 +275,74 @@ const applySuggestedDraft = async () => {
 };
 
 const normalizedDays = computed(() => (Array.isArray(props.weekDays) ? props.weekDays : []));
+
+const assistantWeekKey = computed(() => {
+  const firstDay = normalizedDays.value[0]?.date;
+  if (firstDay) return String(firstDay);
+  const title = String(props.title || '').trim();
+  if (title) return title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  return String(props.todayDate || 'current');
+});
+
+const readDismissedWeek = (weekKey) => {
+  if (!weekKey || typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(`${ASSISTANT_DISMISS_PREFIX}${weekKey}`) === '1';
+  } catch {
+    return false;
+  }
+};
+
+const assistantDismissed = computed(() => {
+  const key = assistantWeekKey.value;
+  if (Object.prototype.hasOwnProperty.call(dismissedWeekMap.value, key)) {
+    return Boolean(dismissedWeekMap.value[key]);
+  }
+  return readDismissedWeek(key);
+});
+
+const dismissAssistantForWeek = () => {
+  const key = assistantWeekKey.value;
+  dismissedWeekMap.value = { ...dismissedWeekMap.value, [key]: true };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(`${ASSISTANT_DISMISS_PREFIX}${key}`, '1');
+    } catch {
+      // Ignore storage quota or private-mode errors.
+    }
+  }
+};
+
+const reviewInsight = computed(() => buildPrivateReviewInsight({
+  completedSlots: props.completedSlots,
+  scheduledCompletedSlots: props.scheduledCompletedSlots,
+  openSlots: props.openSlots,
+  missedSlots: props.missedSlots,
+  unknownScheduleDays: props.unknownScheduleDays,
+  weekHabits: props.weekHabits,
+  lastWeek: props.lastWeek,
+  habitComparisons: props.habitComparisons,
+  habits: activeHabits.value,
+}));
+
+const showAssistantCard = computed(() => (
+  activeHabits.value.length > 0
+  && !activeExperiment.value
+  && !assistantDismissed.value
+  && (reviewInsight.value.kind === 'suggest' || reviewInsight.value.kind === 'steady')
+));
+
+const applyAssistantSuggestion = async () => {
+  const rec = reviewInsight.value?.recommendation;
+  if (!rec) return;
+  const habit = activeHabits.value.find((h) => String(h.id) === String(rec.habitId));
+  if (!habit) return;
+  experimentHabitId.value = String(rec.habitId);
+  experimentPreset.value = rec.preset;
+  syncPresetDefaults(habit);
+  await nextTick();
+  experimentHabitSelect.value?.focus();
+};
 
 const selectedDay = computed(() => (
   normalizedDays.value.find((day) => day.date === selectedDayKey.value && !day.isFuture) || null
@@ -574,6 +646,47 @@ const copyWhatsAppDebrief = async () => {
       </div>
 
       <div v-else-if="activeHabits.length" class="week-exp-builder">
+        <aside
+          v-if="showAssistantCard"
+          class="week-assistant"
+          :class="`week-assistant--${reviewInsight.kind}`"
+          aria-labelledby="week-assistant-title"
+        >
+          <div class="week-assistant__head">
+            <span class="week-assistant__badge">
+              <Sparkles :size="13" aria-hidden="true" />
+              <span id="week-assistant-title">Private review assistant</span>
+            </span>
+          </div>
+          <p class="week-assistant__headline">{{ reviewInsight.headline }}</p>
+          <p class="week-assistant__summary">{{ reviewInsight.summary }}</p>
+          <p v-if="reviewInsight.recommendation?.reason" class="week-assistant__reason">
+            {{ reviewInsight.recommendation.reason }}
+            <span class="week-assistant__preset">Suggested change: {{ reviewInsight.recommendation.presetLabel }}.</span>
+          </p>
+          <p class="week-assistant__privacy">
+            Based on check-in totals only. Your private notes are never read.
+          </p>
+          <div class="week-assistant__actions">
+            <button
+              v-if="reviewInsight.kind === 'suggest' && reviewInsight.recommendation"
+              type="button"
+              class="week-review__button week-review__button--primary"
+              :disabled="experimentSaving"
+              @click="applyAssistantSuggestion"
+            >
+              Use suggestion
+            </button>
+            <button
+              type="button"
+              class="week-habit-row__btn"
+              @click="dismissAssistantForWeek"
+            >
+              Dismiss for this week
+            </button>
+          </div>
+        </aside>
+
         <div v-if="suggestedExperiment && !saveDisabled" class="week-experiment">
           <p class="week-experiment__copy">
             Consider making <strong>{{ suggestedExperiment.name }}</strong> easier ({{ suggestedExperiment.missed }} missed this week).
@@ -591,7 +704,7 @@ const copyWhatsAppDebrief = async () => {
         <div class="week-exp-controls">
           <label class="week-exp-field" for="week-exp-habit">
             <span>Habit</span>
-            <select id="week-exp-habit" v-model="experimentHabitId" :disabled="experimentSaving">
+            <select id="week-exp-habit" ref="experimentHabitSelect" v-model="experimentHabitId" :disabled="experimentSaving">
               <option v-for="habit in activeHabits" :key="habit.id" :value="String(habit.id)">
                 {{ habit.name }}
               </option>
@@ -1804,6 +1917,94 @@ const copyWhatsAppDebrief = async () => {
   display: grid;
   gap: 0.85rem;
   min-width: 0;
+}
+
+.week-assistant {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--tier-solid) 32%, var(--wr-line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-card));
+}
+
+.week-assistant--steady {
+  border-color: color-mix(in srgb, var(--tier-full) 34%, var(--wr-line));
+  background: color-mix(in srgb, var(--tier-full) 9%, var(--surface-card));
+}
+
+.week-assistant__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.week-assistant__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tier-solid) 36%, var(--wr-line));
+  background: color-mix(in srgb, var(--surface-card) 82%, var(--page-bg));
+  color: var(--wr-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.week-assistant--steady .week-assistant__badge {
+  border-color: color-mix(in srgb, var(--tier-full) 40%, var(--wr-line));
+  color: var(--tier-full-ink);
+}
+
+.week-assistant__headline {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--wr-ink);
+  overflow-wrap: anywhere;
+}
+
+.week-assistant__summary,
+.week-assistant__reason,
+.week-assistant__privacy {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.week-assistant__summary {
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--wr-ink);
+}
+
+.week-assistant__reason {
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--wr-muted);
+}
+
+.week-assistant__preset {
+  display: inline-block;
+  margin-left: 0.25rem;
+  color: var(--wr-ink);
+  font-weight: 600;
+}
+
+.week-assistant__privacy {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--wr-muted);
+}
+
+.week-assistant__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.15rem;
 }
 
 .week-exp-controls {

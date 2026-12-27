@@ -344,4 +344,27 @@ final class PartnerRefinementsTest extends TestCase
         $this->assertSame('Your partner sent encouragement.', $sent[0]['body']);
         $this->assertStringNotContainsString('PRIVATE_HABIT', json_encode($sent[0]));
     }
+
+    public function test_partner_permissions_default_migration_is_idempotent_and_preserves_existing_rows(): void
+    {
+        $legacyPermissions = json_encode(['send_emotes' => true, 'view_habits' => true, 'view_streaks' => true]);
+        DB::table('partner_connections')->insert([
+            'id' => 'legacy-row',
+            'user_id' => 'usr_alice',
+            'partner_user_id' => 'usr_bob',
+            'invite_code' => 'HAB-PERM1',
+            'status' => 'connected',
+            'permissions' => $legacyPermissions,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $migration = require base_path('src/Application/Infrastructure/Persistence/Migrations/2026_12_27_180000_reset_partner_permissions_default.php');
+        $migration->up();
+        $migration->up();
+        $migration->down();
+
+        $stored = DB::table('partner_connections')->where('id', 'legacy-row')->value('permissions');
+        $this->assertSame($legacyPermissions, $stored);
+    }
 }
