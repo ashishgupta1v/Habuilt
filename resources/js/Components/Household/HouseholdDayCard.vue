@@ -249,7 +249,7 @@ onMounted(loadDay);
           <option v-for="option in dayTypes" :key="option.id" :value="option.id">{{ option.label }}</option>
         </select>
 
-        <div class="household-day__anchors" role="group" aria-label="Shared day anchors">
+        <div class="household-day__anchors" role="group" aria-label="Your private day rhythm">
           <button
             v-for="anchor in anchors"
             :key="anchor.key"

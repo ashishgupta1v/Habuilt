@@ -81,7 +81,7 @@ final readonly class DashboardController
         $nextMonth = $selectedMonthStart->modify('+1 month');
 
         return Inertia::render('Main', [
-            'appName' => (string) config('app.name', 'Warrior Tracker (Habuilt)'),
+            'appName' => (string) config('app.name', 'Habuilt'),
             'today' => $today->format('Y-m-d'),
             'month' => (int) $selectedMonthStart->format('m'),
             'year' => (int) $selectedMonthStart->format('Y'),

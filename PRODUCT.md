@@ -24,7 +24,7 @@ The daily path is Today, Habits, Rewards, and Review. Focus and Insights stay in
 
 ## Capabilities and Constraints
 
-Habit definitions are name, schedule, time, points, category, and hint. Personal Sunday notes stay on the review. Points on an old check-in are not rewritten when a habit's price changes. An unknown habit id is rejected and the tick comes off the phone. No email, SMS, or push subscription. The Android app is a wrapper of this site. Do not invent prices, testimonials, customer counts, or health measurements.
+Habit definitions are name, schedule, time, points, category, and hint. Personal Sunday notes stay on the review. Points on an old check-in are not rewritten when a habit's price changes. An unknown habit id is rejected and the tick comes off the phone. No email or SMS. Web Push reminders and partner nudges are strictly opt-in and respect quiet hours. The Android app is a wrapper of this site. Do not invent prices, testimonials, customer counts, or health measurements.
 
 ## Brand Commitments
 

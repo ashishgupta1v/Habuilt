@@ -13817,7 +13817,7 @@ body .spotlight-item--active {
   transform: scale(0.95);
 }
 
-/* ── Warrior Intelligence Cockpit Card ── */
+/* ── Legacy Insights Tools Card ── */
 .card--warrior-intelligence {
   background: var(--surface-card);
   border: 1px solid var(--surface-border);
@@ -16446,7 +16446,7 @@ body .sticky-hud__chip--time { color: #0284c7; }
 
 /* ── Focus station premium upgrade in dark mode ── */
 
-/* ── Warrior Intelligence Cockpit — collapsed strip default ── */
+/* ── Legacy Insights Tools Strip — collapsed default ── */
 .warrior-cockpit-strip {
   display: flex;
   align-items: center;
@@ -16633,7 +16633,7 @@ body .spotlight-key {
   color: #0f172a;
 }
 
-/* Warrior Intelligence Cockpit — Light Mode Contrast & Compaction */
+/* Legacy Insights Tools — Light Mode Contrast & Compaction */
 body .card--warrior-intelligence {
   background: var(--surface-card);
   border-color: rgba(200, 164, 86, 0.35);

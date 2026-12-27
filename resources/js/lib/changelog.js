@@ -5,6 +5,17 @@
 
 export const CHANGELOG_ENTRIES = Object.freeze([
   {
+    id: '2026-12-27-calm-cleanup-audio',
+    date: 'December 27, 2026',
+    title: 'Unified mute controls and clearer labels',
+    summary: 'Quieter, more consistent sound settings and calmer wording across Focus, Insights, and Partner.',
+    items: [
+      'Timer chimes and vibrations now follow your single Sound & Haptic / Haptic Only / Silent preference.',
+      'Renamed the Focus ambient tone label to Steady hum and updated the private day rhythm label.',
+      'Removed unused background summary code and improved week-total counts across month boundaries.',
+    ],
+  },
+  {
     id: '2026-12-27-private-review-assistant',
     date: 'December 27, 2026',
     title: 'Private review assistant',

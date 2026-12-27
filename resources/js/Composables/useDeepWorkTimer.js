@@ -1,16 +1,15 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { getAudioContext, getSoundVolume, isSoundEnabled, triggerSafeVibrate } from '@/lib/soundEffects';
 
-// ── Web Audio Chime Sound ──
+// ── Web Audio Chime Sound (respects unified mute/volume preferences) ──
 export const playTimerChime = (type = 'complete') => {
+  if (!isSoundEnabled()) return;
+  const volume = getSoundVolume();
+  if (volume <= 0.001) return;
   try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
-    }
+    const ctx = getAudioContext();
+    if (!ctx) return;
     if (type === 'complete') {
-      // Ascending triumphant three-tone chord
       const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
       notes.forEach((freq, i) => {
         const osc = ctx.createOscillator();
@@ -18,7 +17,7 @@ export const playTimerChime = (type = 'complete') => {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.12);
         gain.gain.setValueAtTime(0, ctx.currentTime + i * 0.12);
-        gain.gain.linearRampToValueAtTime(0.3, ctx.currentTime + i * 0.12 + 0.04);
+        gain.gain.linearRampToValueAtTime(0.3 * volume, ctx.currentTime + i * 0.12 + 0.04);
         gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.12 + 0.6);
         osc.connect(gain);
         gain.connect(ctx.destination);
@@ -26,14 +25,13 @@ export const playTimerChime = (type = 'complete') => {
         osc.stop(ctx.currentTime + i * 0.12 + 0.65);
       });
     } else if (type === 'break') {
-      // Soft gentle two-tone chime
       [440, 554.37].forEach((freq, i) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.15);
         gain.gain.setValueAtTime(0, ctx.currentTime + i * 0.15);
-        gain.gain.linearRampToValueAtTime(0.2, ctx.currentTime + i * 0.15 + 0.05);
+        gain.gain.linearRampToValueAtTime(0.2 * volume, ctx.currentTime + i * 0.15 + 0.05);
         gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.15 + 0.5);
         osc.connect(gain);
         gain.connect(ctx.destination);
@@ -64,7 +62,7 @@ const getAmbientAudioContext = () => {
   return ambientAudioCtx;
 };
 
-// 1. 40Hz Gamma Binaural Beats (200Hz Left / 240Hz Right)
+// 1. Steady Hum (200Hz Left / 240Hz Right soft stereo tone; id kept for stored preference compatibility)
 const createBinauralBeats = (ctx, masterGain) => {
   const merger = ctx.createChannelMerger(2);
 
@@ -77,7 +75,7 @@ const createBinauralBeats = (ctx, masterGain) => {
   oscL.connect(gainL);
   gainL.connect(merger, 0, 0); // into left channel
 
-  // Right ear: 240 Hz (40Hz beat frequency for gamma cognitive focus)
+  // Right ear: 240 Hz (gentle steady stereo hum)
   const oscR = ctx.createOscillator();
   const gainR = ctx.createGain();
   oscR.type = 'sine';
@@ -254,7 +252,7 @@ const startSoundscapeAudio = (type = soundscapeType.value) => {
   masterSoundscapeGain.gain.linearRampToValueAtTime(soundscapeVolume.value, ctx.currentTime + 0.6);
   masterSoundscapeGain.connect(ctx.destination);
 
-  if (type === 'binaural_40hz') {
+  if (type === 'binaural_40hz' || type === 'steady_hum') {
     activeSoundscapeNodes = createBinauralBeats(ctx, masterSoundscapeGain);
   } else if (type === 'brown_noise') {
     activeSoundscapeNodes = createBrownNoise(ctx, masterSoundscapeGain);
@@ -293,7 +291,7 @@ const toggleSoundscapeManual = () => {
     stopSoundscapeAudio();
   } else {
     if (soundscapeType.value === 'off') {
-      setSoundscapeType('binaural_40hz');
+      setSoundscapeType('rain');
     }
     startSoundscapeAudio(soundscapeType.value);
   }
@@ -378,12 +376,8 @@ export function useDeepWorkTimer(options = {}) {
         playTimerChime(isBreak ? 'break' : 'complete');
       }
 
-      // Native micro-haptics on deep work block completion
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        try {
-          navigator.vibrate([12, 50, 12, 50, 24]);
-        } catch (_) {}
-      }
+      // Micro-haptics routed through unified silent/haptic preference
+      triggerSafeVibrate([12, 50, 12, 50, 24]);
 
       // Stop ambient soundscape on completion
       stopSoundscapeAudio();

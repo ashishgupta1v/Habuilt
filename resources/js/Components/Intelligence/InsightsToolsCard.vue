@@ -3,7 +3,6 @@ import { ref, computed, onMounted, onUnmounted, useId, watch } from 'vue';
 import {
   Sparkles,
   Zap,
-  Compass,
   Heart,
   Droplets,
   Activity,
@@ -23,26 +22,18 @@ import { VOICE_PERSONAS, speechController } from '@/lib/geminiHabitCoach';
 import { buildLedgerBriefing } from '@/lib/ledgerBriefing';
 
 const props = defineProps({
-  isAshish: { type: Boolean, default: false },
-  isJyoti: { type: Boolean, default: false },
   displayName: { type: String, default: 'You' },
-  partnerName: { type: String, default: 'Partner' },
-  dayType: { type: String, default: 'home' },
   dayTypeLabel: { type: String, default: 'Home' },
   currentDay: { type: Number, default: 1 },
   todayPoints: { type: Number, default: 0 },
-  todayCompletedCount: { type: Number, default: 0 },
-  todayScheduledCount: { type: Number, default: 0 },
   todayHabits: { type: Array, default: () => [] },
   allHabits: { type: Array, default: () => [] },
   systemStreak: { type: Object, default: () => ({ current: 0, best: 0 }) },
-  performanceGrade: { type: Object, default: () => ({ grade: 'A', class: 'grade-a', text: '' }) },
   hasCompletedDay: { type: Function, required: true },
   biomarkers: { type: Object, default: () => ({ stiffnessMin: 0, energyRating: 8, note: '' }) },
   hydrationMl: { type: Number, default: 0 },
   tierThresholds: { type: Object, default: () => ({ floor: 4, half: 8, full: 15, target: 15 }) },
-  consistencyScore: { type: Number, default: 0 },
-  adherenceRate: { type: Number, default: 0 },
+  weekCompletedCount: { type: Number, default: null },
   month: { type: Number, default: 1 },
   year: { type: Number, default: 2026 },
 });
@@ -56,9 +47,9 @@ const emit = defineEmits([
 
 const toolTabs = [
   { id: 'briefing', label: 'Audio & export', icon: Sparkles },
-  { id: 'biometrics', label: 'Hydration & notes', icon: Droplets },
+  { id: 'biometrics', label: 'Water & notes', icon: Droplets },
 ];
-const activeIntelligenceTab = ref('briefing');
+const activeToolTab = ref('briefing');
 const tabGroupId = useId();
 const copySuccess = ref(false);
 
@@ -78,7 +69,7 @@ watch(() => props.hydrationMl, (next) => {
   localHydration.value = Number(next) || 0;
 });
 
-const selectedPersonaKey = ref('executive');
+const selectedPersonaKey = ref('clear');
 const playbackSpeed = ref(1.0);
 const isAudioPlaying = ref(false);
 const isAudioPaused = ref(false);
@@ -112,11 +103,14 @@ function navigateTabs(event) {
   else if (event.key === 'End') next = toolTabs.length - 1;
   else return;
   event.preventDefault();
-  activeIntelligenceTab.value = toolTabs[next].id;
+  activeToolTab.value = toolTabs[next].id;
   buttons[next].focus();
 }
 
-const weekCompletedCount = computed(() => {
+const resolvedWeekCompletedCount = computed(() => {
+  if (typeof props.weekCompletedCount === 'number' && Number.isFinite(props.weekCompletedCount)) {
+    return Math.max(0, props.weekCompletedCount);
+  }
   const today = new Date(props.year, props.month - 1, props.currentDay);
   let count = 0;
   for (let offset = 0; offset < 7; offset += 1) {
@@ -145,12 +139,12 @@ const refreshAIBriefing = () => {
     scheduleFor,
     currentDay: props.currentDay,
     now: now.value,
-    weekCompletedCount: weekCompletedCount.value,
+    weekCompletedCount: resolvedWeekCompletedCount.value,
   });
 };
 
 watch(
-  () => [props.todayHabits, props.allHabits, props.currentDay, now.value],
+  () => [props.todayHabits, props.allHabits, props.currentDay, resolvedWeekCompletedCount.value, now.value],
   () => refreshAIBriefing(),
   { deep: true },
 );
@@ -204,58 +198,46 @@ const setSpeed = (spd) => {
 
 const dayPartWindow = computed(() => {
   const h = now.value.getHours();
-  const m = now.value.getMinutes();
-  const timeNum = h * 60 + m;
-
-  if (timeNum >= 285 && timeNum < 510) {
+  if (h >= 5 && h < 12) {
     return {
       title: 'Morning',
       tone: 'amber',
-      time: '04:45 – 08:30',
+      time: '05:00 – 12:00',
       icon: Sun,
       advice: 'Start with the first habit on today’s list.',
     };
   }
-  if (timeNum >= 510 && timeNum < 780) {
-    return {
-      title: 'Day block',
-      tone: 'sky',
-      time: '08:30 – 13:00',
-      icon: Zap,
-      advice: 'Take the next habit on today’s list.',
-    };
-  }
-  if (timeNum >= 780 && timeNum < 870) {
+  if (h >= 12 && h < 14) {
     return {
       title: 'Midday pause',
       tone: 'amber',
-      time: '13:00 – 14:30',
+      time: '12:00 – 14:00',
       icon: Coffee,
-      advice: 'Take a midday pause, then move to the next habit.',
+      advice: 'Take a short midday pause, then continue with the next habit.',
     };
   }
-  if (timeNum >= 870 && timeNum < 1110) {
+  if (h >= 14 && h < 18) {
     return {
       title: 'Afternoon',
       tone: 'sky',
-      time: '14:30 – 18:30',
+      time: '14:00 – 18:00',
       icon: Zap,
-      advice: 'Work through the habits still open this afternoon.',
+      advice: 'Work through any habits still open this afternoon.',
     };
   }
-  if (timeNum >= 1110 && timeNum < 1290) {
+  if (h >= 18 && h < 22) {
     return {
       title: 'Evening',
       tone: 'violet',
-      time: '18:30 – 21:30',
+      time: '18:00 – 22:00',
       icon: Heart,
-      advice: 'Wrap up any habits still open today.',
+      advice: 'Wrap up the habits you want to keep today.',
     };
   }
   return {
-    title: 'Rest',
+    title: 'Quiet hours',
     tone: 'violet',
-    time: '21:30 – 04:45',
+    time: '22:00 – 05:00',
     icon: Moon,
     advice: 'Rest until tomorrow’s first habit.',
   };
@@ -271,7 +253,7 @@ const energyTone = computed(() => {
 const summaryBriefing = computed(() => {
   const briefing = currentBriefing.value || {
     headline: 'Today is clear',
-    directive: `This week: ${weekCompletedCount.value} completed.`,
+    directive: `This week: ${resolvedWeekCompletedCount.value} completed.`,
     focusName: '',
     focusKind: '',
   };
@@ -283,14 +265,11 @@ const summaryBriefing = computed(() => {
   };
 });
 
-const hydrationPercent = computed(() => Math.min(100, Math.round((localHydration.value / 3000) * 100)));
+const hydrationPercent = computed(() => Math.min(100, Math.round((localHydration.value / 2000) * 100)));
 
 const addHydration = (amount) => {
-  localHydration.value = Math.min(4000, Math.max(0, localHydration.value + amount));
+  localHydration.value = Math.max(0, localHydration.value + amount);
   emit('update-hydration', localHydration.value);
-  if (localHydration.value >= 3000 && localHydration.value - amount < 3000) {
-    emit('toast', 'Water goal for today is reached.');
-  }
 };
 
 const saveBiomarkers = () => {
@@ -303,21 +282,20 @@ const saveBiomarkers = () => {
 };
 
 const copyAIPrompt = () => {
-  const tFloor = props.tierThresholds?.floor ?? 4;
-  const tHalf = props.tierThresholds?.half ?? 8;
+  const tLight = props.tierThresholds?.floor ?? 4;
+  const tSolid = props.tierThresholds?.half ?? 8;
   const tFull = props.tierThresholds?.full ?? 15;
   const text = `### Habuilt daily check-in (${now.value.toLocaleDateString()})
 - User: ${props.displayName}
-- Day Type: ${props.dayTypeLabel}
-- Daily Points: ${props.todayPoints}/${tFull} pts (Floor ${tFloor}, Steady ${tHalf})
+- Day type: ${props.dayTypeLabel}
+- Daily points: ${props.todayPoints}/${tFull} pts (Light ${tLight}, Solid ${tSolid})
 - Streak: ${props.systemStreak.current} days (Best: ${props.systemStreak.best})
-- Kept rate: ${props.performanceGrade.grade || 'your check-ins'}
 - Window: ${dayPartWindow.value.title} (${dayPartWindow.value.time})
-- Notes: Stiffness ${localStiffness.value} minutes, Energy ${localEnergy.value}/10, Water ${localHydration.value} ml
-- Completed Habits: ${props.todayHabits.filter((h) => props.hasCompletedDay(h, props.currentDay)).map((h) => h.name).join(', ') || 'None yet'}
-- Pending Habits: ${props.todayHabits.filter((h) => !props.hasCompletedDay(h, props.currentDay)).map((h) => h.name).join(', ') || 'None'}
+- Optional notes: Rest/discomfort ${localStiffness.value} min, Self-reported energy ${localEnergy.value}/10, Water ${localHydration.value} ml
+- Kept habits: ${props.todayHabits.filter((h) => props.hasCompletedDay(h, props.currentDay)).map((h) => h.name).join(', ') || 'None yet'}
+- Open habits: ${props.todayHabits.filter((h) => !props.hasCompletedDay(h, props.currentDay)).map((h) => h.name).join(', ') || 'None'}
 
-Please describe the habits I kept and the ones still open. Suggest three small changes for tomorrow.`;
+Please summarize the habits I kept and the ones still open. Suggest three small adjustments for tomorrow.`;
 
   navigator.clipboard.writeText(text).then(() => {
     copySuccess.value = true;
@@ -337,8 +315,8 @@ defineExpose({
   <section class="tools-card calm-tool" aria-label="Tools and saved observations">
     <header class="tools-head">
       <div>
-        <h2 class="tools-title">Tools &amp; saved observations</h2>
-        <p class="tools-sub">Audio summary, optional hydration or comfort logs, and account backup.</p>
+        <h2 class="tools-title">Tools &amp; audio</h2>
+        <p class="tools-sub">Audio summary, optional water or comfort notes, and account backup.</p>
       </div>
       <div class="tools-tabs" role="tablist" aria-label="Tool views" @keydown="navigateTabs">
         <button
@@ -348,11 +326,11 @@ defineExpose({
           type="button"
           role="tab"
           class="tools-tab"
-          :class="[`tools-tab--${tab.id}`, { 'tools-tab--active': activeIntelligenceTab === tab.id }]"
-          :aria-selected="activeIntelligenceTab === tab.id"
+          :class="[`tools-tab--${tab.id}`, { 'tools-tab--active': activeToolTab === tab.id }]"
+          :aria-selected="activeToolTab === tab.id"
           :aria-controls="tabGroupId + '-panel-' + tab.id"
-          :tabindex="activeIntelligenceTab === tab.id ? 0 : -1"
-          @click="activeIntelligenceTab = tab.id"
+          :tabindex="activeToolTab === tab.id ? 0 : -1"
+          @click="activeToolTab = tab.id"
         >
           <component :is="tab.icon" :size="15" class="tools-tab__icon" aria-hidden="true" />
           <span>{{ tab.label }}</span>
@@ -361,14 +339,14 @@ defineExpose({
     </header>
 
     <div
-      v-if="activeIntelligenceTab === 'briefing'"
+      v-if="activeToolTab === 'briefing'"
       :id="tabGroupId + '-panel-briefing'"
       class="tools-pane"
       role="tabpanel"
       :aria-labelledby="tabGroupId + '-tab-briefing'"
       tabindex="0"
     >
-      <div id="circadian-phase-card" class="tools-window" :class="`tools-window--${dayPartWindow.tone}`">
+      <div class="tools-window" :class="`tools-window--${dayPartWindow.tone}`">
         <div class="tools-window__title">
           <span class="tools-window__icon-wrap" aria-hidden="true">
             <component :is="dayPartWindow.icon" :size="16" class="tools-accent-icon" />
@@ -379,15 +357,14 @@ defineExpose({
         <p class="tools-window__advice">{{ dayPartWindow.advice }}</p>
       </div>
 
-      <div id="warrior-audio-card" class="tools-audio">
+      <div id="insights-audio-card" class="tools-audio">
         <div class="tools-audio__head">
           <div>
-            <h3 id="warrior-audio-title" class="tools-subhead">Today’s audio briefing</h3>
+            <h3 class="tools-subhead">Today’s audio summary</h3>
             <p class="tools-sub">Spoken summary from your checked-in habits.</p>
           </div>
           <div class="tools-audio__controls">
             <select
-              id="warrior-persona-select"
               v-model="selectedPersonaKey"
               class="tools-select"
               aria-label="Voice style"
@@ -402,7 +379,6 @@ defineExpose({
               </option>
             </select>
             <button
-              id="warrior-audio-regenerate-btn"
               type="button"
               class="tools-btn tools-btn--icon"
               aria-label="Refresh summary"
@@ -417,7 +393,6 @@ defineExpose({
         <div class="tools-player">
           <div class="tools-player__primary">
             <button
-              id="warrior-audio-play-btn"
               type="button"
               class="tools-btn tools-btn--primary"
               @click="toggleAudioBriefing"
@@ -425,16 +400,15 @@ defineExpose({
               <Pause v-if="isAudioPlaying && !isAudioPaused" :size="16" aria-hidden="true" />
               <Play v-else :size="16" aria-hidden="true" />
               <span>
-                {{ isAudioPlaying && !isAudioPaused ? 'Pause briefing' : isAudioPlaying && isAudioPaused ? 'Resume briefing' : 'Play audio briefing' }}
+                {{ isAudioPlaying && !isAudioPaused ? 'Pause summary' : isAudioPlaying && isAudioPaused ? 'Resume summary' : 'Play audio summary' }}
               </span>
             </button>
             <button
               v-if="isAudioPlaying"
-              id="warrior-audio-stop-btn"
               type="button"
               class="tools-btn tools-btn--icon"
-              aria-label="Stop briefing"
-              title="Stop briefing"
+              aria-label="Stop summary"
+              title="Stop summary"
               @click="stopAudioBriefing"
             >
               <VolumeX :size="16" aria-hidden="true" />
@@ -456,12 +430,12 @@ defineExpose({
           </div>
         </div>
 
-        <div id="warrior-audio-transcript" class="tools-transcript">
+        <div class="tools-transcript">
           <div class="tools-transcript__head">
             <Volume2 :size="15" class="tools-accent-icon" aria-hidden="true" />
-            <strong id="warrior-transcript-headline">{{ summaryBriefing.headline }}</strong>
+            <strong>{{ summaryBriefing.headline }}</strong>
           </div>
-          <p id="warrior-transcript-text" class="tools-transcript__body">{{ summaryBriefing.directive }}</p>
+          <p class="tools-transcript__body">{{ summaryBriefing.directive }}</p>
           <p v-if="summaryBriefing.focusName" class="tools-transcript__focus">
             {{ summaryBriefing.focusKind === 'missed' ? 'Missed earlier' : 'Next up' }}: {{ summaryBriefing.focusName }}
           </p>
@@ -490,19 +464,16 @@ defineExpose({
       tabindex="0"
     >
       <div class="tools-logs-grid">
-        <div id="card-bio-hydration" class="tools-log-panel tools-log-panel--hydration">
+        <div class="tools-log-panel tools-log-panel--hydration">
           <div class="tools-log-panel__head">
             <span class="tools-log-panel__title">
               <span class="tools-log-panel__icon-wrap tools-log-panel__icon-wrap--ops" aria-hidden="true">
                 <Droplets :size="16" />
               </span>
-              <span>Water intake</span>
+              <span>Optional water log</span>
             </span>
-            <span
-              class="tools-log-panel__target mono-num"
-              :class="{ 'is-goal-met': hydrationPercent >= 100 }"
-            >
-              {{ hydrationPercent >= 100 ? 'Goal met' : 'Target 3,000 ml' }}
+            <span class="tools-log-panel__target mono-num">
+              Reference 2,000 ml
             </span>
           </div>
 
@@ -511,23 +482,22 @@ defineExpose({
             class="tools-track"
             :value="hydrationPercent"
             max="100"
-            aria-label="Daily water intake progress"
+            aria-label="Optional daily water log"
           />
 
           <div class="tools-log-stats">
-            <strong id="hydration-current-val" class="mono-num">{{ localHydration }} ml</strong>
-            <span id="hydration-pct-val" class="mono-num">{{ hydrationPercent }}%</span>
+            <strong class="mono-num">{{ localHydration }} ml</strong>
+            <span class="mono-num">{{ hydrationPercent }}%</span>
           </div>
 
           <div class="tools-hydration-actions">
-            <button id="btn-hydration-add-250" type="button" class="tools-btn tools-btn--water" @click="addHydration(250)">
+            <button type="button" class="tools-btn tools-btn--water" @click="addHydration(250)">
               +250 ml
             </button>
-            <button id="btn-hydration-add-500" type="button" class="tools-btn tools-btn--water" @click="addHydration(500)">
+            <button type="button" class="tools-btn tools-btn--water" @click="addHydration(500)">
               +500 ml
             </button>
             <button
-              id="btn-hydration-undo"
               type="button"
               class="tools-btn"
               :disabled="localHydration <= 0"
@@ -538,22 +508,22 @@ defineExpose({
           </div>
         </div>
 
-        <div id="card-bio-stiffness" class="tools-log-panel tools-log-panel--notes">
+        <div class="tools-log-panel tools-log-panel--notes">
           <div class="tools-log-panel__head">
             <span class="tools-log-panel__title">
               <span class="tools-log-panel__icon-wrap tools-log-panel__icon-wrap--violet" aria-hidden="true">
                 <Activity :size="16" />
               </span>
-              <span>Physical notes</span>
+              <span>Optional notes</span>
             </span>
-            <span id="badge-bio-stiffness-status" class="tools-log-panel__target mono-num">
-              {{ localStiffness }} min
+            <span class="tools-log-panel__target mono-num">
+              Only for you
             </span>
           </div>
 
           <div class="tools-inputs-row">
             <label class="tools-field" for="input-bio-stiffness">
-              <span>Stiffness (minutes)</span>
+              <span>Discomfort / stiffness (min)</span>
               <input
                 id="input-bio-stiffness"
                 v-model.number="localStiffness"
@@ -567,7 +537,7 @@ defineExpose({
 
             <label class="tools-field" for="slider-bio-energy">
               <span class="tools-field__label-row">
-                <span>Energy</span>
+                <span>Self-reported energy</span>
                 <span class="tools-energy-pill mono-num" :class="`tools-energy-pill--${energyTone}`">
                   {{ localEnergy }}/10
                 </span>
@@ -590,7 +560,7 @@ defineExpose({
               v-model="localBioNote"
               type="text"
               class="tools-input"
-              placeholder="e.g. steady walk, mild stiffness after desk work"
+              placeholder="e.g. steady walk, felt rested after lunch"
             />
           </label>
 
@@ -799,13 +769,6 @@ defineExpose({
   font-size: 0.8125rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-}
-
-.tools-log-panel__target.is-goal-met {
-  padding: 0.15rem 0.55rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
-  color: var(--tier-full-ink);
 }
 
 .tools-accent-icon {

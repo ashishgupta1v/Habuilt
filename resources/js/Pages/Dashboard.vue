@@ -88,7 +88,7 @@ const HabitEditorModal = defineAsyncComponent(() => import('@/Components/Modals/
 const ShareScorecardModal = defineAsyncComponent(() => import('@/Components/Modals/ShareScorecardModal.vue'));
 const AppInstallModal = defineAsyncComponent(() => import('@/Components/Modals/AppInstallModal.vue'));
 const SpotlightCommandModal = defineAsyncComponent(() => import('@/Components/Modals/SpotlightCommandModal.vue'));
-const WarriorIntelligenceCockpit = defineAsyncComponent(() => import('@/Components/Intelligence/WarriorIntelligenceCockpit.vue'));
+const InsightsToolsCard = defineAsyncComponent(() => import('@/Components/Intelligence/InsightsToolsCard.vue'));
 const DataBackupModal = defineAsyncComponent(() => import('@/Components/Modals/DataBackupModal.vue'));
 const CalendarSyncModal = defineAsyncComponent(() => import('@/Components/Modals/CalendarSyncModal.vue'));
 const PartnerSyncModal = defineAsyncComponent(() => import('@/Components/Modals/PartnerSyncModal.vue'));
@@ -617,7 +617,7 @@ const handlePlayTacticalBriefingFromSpotlight = () => {
     if (cockpitRef.value && typeof cockpitRef.value.toggleAudioBriefing === 'function') {
       cockpitRef.value.toggleAudioBriefing();
     }
-    const cockpitEl = document.querySelector('#warrior-audio-card') || document.querySelector('.tools-card');
+    const cockpitEl = document.querySelector('#insights-audio-card') || document.querySelector('.tools-card');
     if (cockpitEl) {
       cockpitEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
@@ -5393,27 +5393,20 @@ onBeforeUnmount(() => {
 
       <details v-if="shellTab === 'insights'" class="calm-page calm-advanced">
         <summary>Tools and saved observations</summary>
-        <WarriorIntelligenceCockpit
+        <InsightsToolsCard
           ref="cockpitRef"
-          :is-ashish="isAshish"
-          :is-jyoti="isJyoti"
           :display-name="displayName"
-          :partner-name="partnerDisplayName"
-          :day-type="dayType"
           :day-type-label="getDayTypeLabel(dayType)"
           :current-day="props.currentDay"
           :today-points="todayPoints"
-          :today-completed-count="todayCompletedCount"
-          :today-scheduled-count="todayScheduledCount"
           :today-habits="todayScheduledHabits"
           :all-habits="localHabits"
           :system-streak="systemStreak"
-          :performance-grade="performanceGrade"
           :has-completed-day="hasCompletedDay"
           :biomarkers="biomarkersState"
           :hydration-ml="hydrationMlState"
           :tier-thresholds="tierThresholds"
-          :consistency-score="consistencyScore"
+          :week-completed-count="sundaySummary.completed_slots"
           :month="props.month"
           :year="props.year"
           @update-biomarkers="handleUpdateBiomarkers"

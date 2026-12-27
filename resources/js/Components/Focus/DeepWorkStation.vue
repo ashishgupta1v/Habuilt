@@ -69,9 +69,9 @@ const PRESET_DURATIONS = [
 
 const SOUNDSCAPES = [
   { id: 'off', name: 'Silent', desc: 'Quiet timer', tone: 'neutral', icon: Radio },
-  { id: 'binaural_40hz', name: '40Hz Binaural', desc: 'Steady focus tone', tone: 'violet', icon: Headphones },
-  { id: 'brown_noise', name: 'Brown Noise', desc: 'Warm low mask', tone: 'amber', icon: Waves },
-  { id: 'rain', name: 'Gentle Rain', desc: 'Soft rainfall', tone: 'sky', icon: CloudRain },
+  { id: 'binaural_40hz', name: 'Steady hum', desc: 'Continuous low tone', tone: 'violet', icon: Headphones },
+  { id: 'brown_noise', name: 'Brown noise', desc: 'Warm low mask', tone: 'amber', icon: Waves },
+  { id: 'rain', name: 'Soft rain', desc: 'Soft rainfall', tone: 'sky', icon: CloudRain },
 ];
 
 const SOUNDSCAPE_MAP = Object.fromEntries(SOUNDSCAPES.map((item) => [item.id, item]));

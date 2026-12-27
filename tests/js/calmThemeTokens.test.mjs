@@ -124,7 +124,7 @@ test('Insights components use Calm Ivory tokens, Mon-Sun grid, and drop fake par
     'utf8',
   );
   const cockpit = readFileSync(
-    new URL('../../resources/js/Components/Intelligence/WarriorIntelligenceCockpit.vue', import.meta.url),
+    new URL('../../resources/js/Components/Intelligence/InsightsToolsCard.vue', import.meta.url),
     'utf8',
   );
 
@@ -220,7 +220,7 @@ test('Review and Insights use Warm Multi-Accent Calm tokens and native progress 
     '../../resources/js/Components/Review/SundayReview.vue',
     '../../resources/js/Components/Analytics/PerformanceAnalytics.vue',
     '../../resources/js/Components/Intelligence/ZoetiCoachAdherenceHud.vue',
-    '../../resources/js/Components/Intelligence/WarriorIntelligenceCockpit.vue',
+    '../../resources/js/Components/Intelligence/InsightsToolsCard.vue',
   ];
   const forbidden = /#fff\b|#ffffff\b|#0d9488|#00B4A0|#00E5C9|#07111D|#090d16|transition:\s*(?:all|width)\b/i;
   for (const file of files) {
@@ -232,7 +232,7 @@ test('Review and Insights use Warm Multi-Accent Calm tokens and native progress 
   const review = readFileSync(new URL('../../resources/js/Components/Review/SundayReview.vue', import.meta.url), 'utf8');
   const pa = readFileSync(new URL('../../resources/js/Components/Analytics/PerformanceAnalytics.vue', import.meta.url), 'utf8');
   const hud = readFileSync(new URL('../../resources/js/Components/Intelligence/ZoetiCoachAdherenceHud.vue', import.meta.url), 'utf8');
-  const cockpit = readFileSync(new URL('../../resources/js/Components/Intelligence/WarriorIntelligenceCockpit.vue', import.meta.url), 'utf8');
+  const cockpit = readFileSync(new URL('../../resources/js/Components/Intelligence/InsightsToolsCard.vue', import.meta.url), 'utf8');
 
   assert.match(review, /<progress[\s\S]*class="week-summary__bar"/);
   assert.match(review, /week-summary__day-callout/);
