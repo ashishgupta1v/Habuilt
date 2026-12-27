@@ -2463,6 +2463,15 @@ def check_reward_refinements(browser, url):
         rewards_btn = nav.get_by_role("button", name="Rewards", exact=True)
         expect(rewards_btn).to_be_visible()
         expect(rewards_btn.locator("[data-reward-ready-dot]")).to_be_visible()
+        # sr-only hint stays linked via aria-describedby without overflowing into Review
+        expect(rewards_btn).to_have_attribute("aria-describedby", "rewards-ready-hint")
+        hint = page.locator("#rewards-ready-hint")
+        hint_box = hint.bounding_box()
+        assert hint_box is not None and hint_box["width"] <= 2 and hint_box["height"] <= 2, f"rewards-ready-hint not visually hidden: {hint_box}"
+        nav_box = nav.bounding_box()
+        review_box = nav.get_by_role("button", name="Review", exact=True).bounding_box()
+        assert nav_box is not None and review_box is not None and review_box["x"] + review_box["width"] <= nav_box["x"] + nav_box["width"] + 1
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
         # Visiting Rewards clears dot and stays clear on Today until balance grows
         rewards_btn.click()

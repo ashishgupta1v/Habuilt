@@ -43,7 +43,8 @@ Build / commit tested: `________________`  Date: `____-__-__`  Tester: `________
 
 ## 3. Desktop (Chrome / Edge / Safari / Firefox)
 
-### Core Flows & New Features (Phases 5C → Pilot)
+### Core Flows & New Features (Phases 5C → Release 2)
+- [ ] **Private review assistant (Release 2):** Open **Review** with at least one missed habit and verify the **Private review assistant** card appears above the weekly experiment builder with *"Based on check-in totals only. Your private notes are never read."* Confirm **Use suggestion** pre-fills the habit and preset without auto-applying, and **Dismiss for this week** stays hidden after reloading.
 - [ ] **Natural-language habit setup:** Open **Add habit**, type `"Walk 20 minutes after lunch on weekdays, or at least 5 minutes"`, press `Enter` (does **not** submit form), inspect chips, click **Undo fill**, refill, and click **Create habit**.
 - [ ] **Edit guard:** Open **Edit habit** and confirm `"Describe a habit"` is hidden.
 - [ ] **Routine print & QR share:** Open **Habits → Share & print**, toggle **7-day grid**, trigger Print Preview (clean black-on-white sheet), copy share link, open `/#routine=...` in an incognito window, confirm Import preview opens without `"Sign out?"` popup, and import additively.

@@ -60,3 +60,14 @@ test('RewardShop uses calm tokens, reduced-motion overrides, and accessible cont
   assert.match(source, /prefers-reduced-motion:\s*reduce/);
   assert.match(source, /reward-receipt__halo/);
 });
+
+test('global stylesheet defines .sr-only so visually hidden labels do not overflow layout', () => {
+  const css = fs.readFileSync('resources/css/app.css', 'utf8');
+  const match = css.match(/\.sr-only\s*\{([^}]*)\}/);
+  assert.ok(match, 'Expected global .sr-only rule in resources/css/app.css');
+  assert.match(match[1], /position:\s*absolute/);
+  assert.match(match[1], /width:\s*1px/);
+  assert.match(match[1], /height:\s*1px/);
+  assert.match(match[1], /overflow:\s*hidden/);
+  assert.match(match[1], /clip-path:\s*inset\(50%\)/);
+});

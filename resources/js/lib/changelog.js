@@ -5,6 +5,17 @@
 
 export const CHANGELOG_ENTRIES = Object.freeze([
   {
+    id: '2026-12-27-private-review-assistant',
+    date: 'December 27, 2026',
+    title: 'Private review assistant',
+    summary: 'Get one calm, optional weekly adjustment suggestion calculated strictly on your device.',
+    items: [
+      'Review now shows one grounded suggestion above the weekly experiment builder using check-in totals only — your private reflection notes are never read.',
+      'Select Use suggestion to pre-fill the reversible experiment builder for your review without applying any change automatically.',
+      'Select Dismiss for this week to hide the card for the rest of the week on your browser.',
+    ],
+  },
+  {
     id: '2026-12-27-natural-habit-setup',
     date: 'December 27, 2026',
     title: 'Describe a habit in plain language',
