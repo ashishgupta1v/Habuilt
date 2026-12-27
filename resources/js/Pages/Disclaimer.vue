@@ -182,7 +182,7 @@ import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
   font-size: 13px;
   font-weight: 700;
   text-decoration: none;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 .back-btn:hover {
   background: var(--page-bg);

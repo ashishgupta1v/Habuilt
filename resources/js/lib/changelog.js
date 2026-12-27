@@ -5,6 +5,17 @@
 
 export const CHANGELOG_ENTRIES = Object.freeze([
   {
+    id: '2026-12-27-natural-habit-setup',
+    date: 'December 27, 2026',
+    title: 'Describe a habit in plain language',
+    summary: 'Add a habit by typing one simple sentence — parsed completely on your device.',
+    items: [
+      'Inside Add habit, type something like “Walk 20 minutes after lunch on weekdays, or at least 5 minutes” and press Enter or Fill draft.',
+      'See parsed chips right away and use Undo fill to restore your previous draft before creating the habit.',
+      'Runs 100% locally with zero network calls or AI services.',
+    ],
+  },
+  {
     id: '2026-12-27-partner',
     date: 'December 27, 2026',
     title: 'Partner invite expiry, gentle pings, and privacy preview',

@@ -213,7 +213,7 @@ const handleDismiss = () => {
   font-size: 13px;
   font-weight: 800;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
 }
 .btn-recovery-primary:hover {
@@ -233,7 +233,7 @@ const handleDismiss = () => {
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .btn-recovery-secondary:hover {
   background: rgba(255, 255, 255, 0.12);

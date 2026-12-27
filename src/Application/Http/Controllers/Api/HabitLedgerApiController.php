@@ -548,7 +548,7 @@ final class HabitLedgerApiController
 
         $id = trim((string) $request->input('id', ''));
         $existingRow = null;
-        if ($id === '') {
+        if ($id === '' || (DB::connection()->getDriverName() === 'pgsql' && !Str::isUuid($id))) {
             $id = (string) Str::uuid();
         } else {
             $existingRow = DB::table('user_protocols')->where('id', $id)->first();
@@ -630,6 +630,10 @@ final class HabitLedgerApiController
         $userId = $this->actor($request);
         if ($userId instanceof JsonResponse) {
             return $userId;
+        }
+
+        if (DB::connection()->getDriverName() === 'pgsql' && !Str::isUuid($id)) {
+            return response()->json(['error' => 'Not found'], 404);
         }
 
         $existing = DB::table('user_protocols')->where('id', $id)->first();

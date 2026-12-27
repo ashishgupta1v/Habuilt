@@ -463,7 +463,7 @@ watch(() => [props.isOpen, props.isPartnerPaired, props.partnerDay], ([open]) =>
     previewImageSrc.value = '';
     renderCurrentCanvas();
   }
-});
+}, { immediate: true });
 
 // 1. Share via Web Share API with actual Image File
 const shareNativeImage = async () => {

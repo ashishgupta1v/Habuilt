@@ -74,7 +74,6 @@ import {
 } from '@/lib/soundEffects';
 
 // Subcomponents
-import TopCommandBar from '@/Components/Navigation/TopCommandBar.vue';
 import MobileCompactBar from '@/Components/Navigation/MobileCompactBar.vue';
 import TodayChecklist from '@/Components/Checklist/TodayChecklist.vue';
 import TodayPlan from '@/Components/Checklist/TodayPlan.vue';
@@ -82,19 +81,19 @@ import MonthGrid from '@/Components/Grid/MonthGrid.vue';
 import RewardShop from '@/Components/Rewards/RewardShop.vue';
 import SundayReview from '@/Components/Review/SundayReview.vue';
 import HouseholdDayCard from '@/Components/Household/HouseholdDayCard.vue';
-import HabitEditorModal from '@/Components/Modals/HabitEditorModal.vue';
 import HabitFormModal from '@/Components/Modals/HabitFormModal.vue';
-import ShareScorecardModal from '@/Components/Modals/ShareScorecardModal.vue';
-import AppInstallModal from '@/Components/Modals/AppInstallModal.vue';
-import SpotlightCommandModal from '@/Components/Modals/SpotlightCommandModal.vue';
-import WarriorIntelligenceCockpit from '@/Components/Intelligence/WarriorIntelligenceCockpit.vue';
-import DataBackupModal from '@/Components/Modals/DataBackupModal.vue';
-import CalendarSyncModal from '@/Components/Modals/CalendarSyncModal.vue';
-import PartnerSyncModal from '@/Components/Modals/PartnerSyncModal.vue';
-import ProtocolWizardModal from '@/Components/Modals/ProtocolWizardModal.vue';
-import UniversalPartnerPairModal from '@/Components/Modals/UniversalPartnerPairModal.vue';
 import { useHabitScheduler } from '@/Composables/useHabitScheduler';
 
+const HabitEditorModal = defineAsyncComponent(() => import('@/Components/Modals/HabitEditorModal.vue'));
+const ShareScorecardModal = defineAsyncComponent(() => import('@/Components/Modals/ShareScorecardModal.vue'));
+const AppInstallModal = defineAsyncComponent(() => import('@/Components/Modals/AppInstallModal.vue'));
+const SpotlightCommandModal = defineAsyncComponent(() => import('@/Components/Modals/SpotlightCommandModal.vue'));
+const WarriorIntelligenceCockpit = defineAsyncComponent(() => import('@/Components/Intelligence/WarriorIntelligenceCockpit.vue'));
+const DataBackupModal = defineAsyncComponent(() => import('@/Components/Modals/DataBackupModal.vue'));
+const CalendarSyncModal = defineAsyncComponent(() => import('@/Components/Modals/CalendarSyncModal.vue'));
+const PartnerSyncModal = defineAsyncComponent(() => import('@/Components/Modals/PartnerSyncModal.vue'));
+const ProtocolWizardModal = defineAsyncComponent(() => import('@/Components/Modals/ProtocolWizardModal.vue'));
+const UniversalPartnerPairModal = defineAsyncComponent(() => import('@/Components/Modals/UniversalPartnerPairModal.vue'));
 const DeepWorkStation = defineAsyncComponent(() => import('@/Components/Focus/DeepWorkStation.vue'));
 const PerformanceAnalytics = defineAsyncComponent(() => import('@/Components/Analytics/PerformanceAnalytics.vue'));
 const ProtocolSettingsModal = defineAsyncComponent(() => import('@/Components/Modals/ProtocolSettingsModal.vue'));
@@ -291,6 +290,7 @@ const settingsRequested = ref(false);
 watch(isProtocolSettingsOpen, (open) => {
   if (open) settingsRequested.value = true;
 });
+const lazyModalsLoaded = ref({});
 const isUniversalPartnerPairModalOpen = ref(false);
 const activePartnerConnection = ref(null);
 
@@ -677,10 +677,23 @@ const openCalendarAfterSettings = async () => {
   isCalendarSyncModalOpen.value = true;
 };
 
+const pendingChecklistConfirm = ref(null);
+let checklistConfirmResolver = null;
+
+function resolveStarterChecklistConfirm(accepted) {
+  const resolver = checklistConfirmResolver;
+  checklistConfirmResolver = null;
+  pendingChecklistConfirm.value = null;
+  if (resolver) resolver(Boolean(accepted));
+}
+
 function confirmStarterChecklist(nextHabits) {
-  if (!starterListReplacesChecklist(localHabits.value, nextHabits)) return true;
-  if (typeof window === 'undefined' || typeof window.confirm !== 'function') return false;
-  return window.confirm(CHECKLIST_REPLACE_COPY);
+  if (!starterListReplacesChecklist(localHabits.value, nextHabits)) return Promise.resolve(true);
+  if (checklistConfirmResolver) checklistConfirmResolver(false);
+  return new Promise((resolve) => {
+    checklistConfirmResolver = resolve;
+    pendingChecklistConfirm.value = { copy: CHECKLIST_REPLACE_COPY };
+  });
 }
 
 function applyConfirmedChecklist(nextHabits) {
@@ -703,7 +716,7 @@ const handleActivateCustomProtocol = async (customProtocol) => {
   if (!customProtocol) return;
   try {
     const incomingHabits = Array.isArray(customProtocol.habits) ? customProtocol.habits : [];
-    if (incomingHabits.length > 0 && !confirmStarterChecklist(incomingHabits)) return;
+    if (incomingHabits.length > 0 && !(await confirmStarterChecklist(incomingHabits))) return;
     const saved = await saveCustomProtocol(customProtocol);
     if (saved && Array.isArray(saved.habits) && saved.habits.length > 0) {
       applyConfirmedChecklist(saved.habits);
@@ -760,7 +773,7 @@ const handleQuickSwitchProtocol = async (protoId) => {
   try {
     const targetProto = (allProtocols.value || []).find(p => p.id === protoId || p.key === protoId);
     const nextHabits = targetProto && Array.isArray(targetProto.habits) ? targetProto.habits : [];
-    if (nextHabits.length > 0 && !confirmStarterChecklist(nextHabits)) return;
+    if (nextHabits.length > 0 && !(await confirmStarterChecklist(nextHabits))) return;
     await switchProtocol(protoId);
     if (nextHabits.length > 0) {
       applyConfirmedChecklist(nextHabits);
@@ -958,7 +971,14 @@ const toggleZenMode = () => {
 };
 
 const handleZenKeyDown = (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    isSpotlightOpen.value = !isSpotlightOpen.value;
+    return;
+  }
+
   if (e.key === 'Escape') {
+    if (pendingChecklistConfirm.value) { resolveStarterChecklistConfirm(false); return; }
     if (accountMenuOpen.value) { closeAccountMenu(true); return; }
     if (isShareModalOpen.value) { isShareModalOpen.value = false; return; }
     if (isProtocolSettingsOpen.value) { isProtocolSettingsOpen.value = false; return; }
@@ -3070,6 +3090,20 @@ onMounted(async () => {
 });
 
 const isShareModalOpen = ref(false);
+
+watch(
+  [isShareModalOpen, isAppInstallModalOpen, isSpotlightOpen, isDataBackupModalOpen, isCalendarSyncModalOpen, partnerViewOpen, isProtocolWizardOpen, isUniversalPartnerPairModalOpen],
+  ([share, install, spotlight, backup, calendar, partner, wizard, pair]) => {
+    if (share) lazyModalsLoaded.value.share = true;
+    if (install) lazyModalsLoaded.value.install = true;
+    if (spotlight) lazyModalsLoaded.value.spotlight = true;
+    if (backup) lazyModalsLoaded.value.backup = true;
+    if (calendar) lazyModalsLoaded.value.calendar = true;
+    if (partner) lazyModalsLoaded.value.partner = true;
+    if (wizard) lazyModalsLoaded.value.wizard = true;
+    if (pair) lazyModalsLoaded.value.pair = true;
+  },
+);
 
 const todayCompletedHabitsList = computed(() => {
   const targetDay = mobileDayIsToday.value ? props.currentDay : mobileDay.value;
@@ -5554,6 +5588,7 @@ onBeforeUnmount(() => {
 
       <!-- Share Daily Scorecard Modal (Energetic Creative Image Generator) -->
       <ShareScorecardModal
+        v-if="lazyModalsLoaded.share"
         :is-open="isShareModalOpen"
         :display-name="displayName"
         :level-title="levelTitle"
@@ -5598,6 +5633,7 @@ onBeforeUnmount(() => {
 
       <!-- App & Live Notifications Hub Modal (Windows Desktop PWA & Android APK) -->
       <AppInstallModal
+        v-if="lazyModalsLoaded.install"
         :is-open="isAppInstallModalOpen"
         :notifications-supported="notificationsSupported"
         :notifications-enabled="dueNowNotificationsEnabled"
@@ -5613,6 +5649,7 @@ onBeforeUnmount(() => {
 
       <!-- Spotlight Command Palette Modal (Cmd+K / Ctrl+K) -->
       <SpotlightCommandModal
+        v-if="lazyModalsLoaded.spotlight"
         :is-open="isSpotlightOpen"
         :habits="todayScheduledHabits"
         :has-completed-day="hasCompletedDay"
@@ -5646,6 +5683,7 @@ onBeforeUnmount(() => {
 
       <!-- Data Portability & Backup Hub Modal (JSON snapshot & RFC 4180 CSV export) -->
       <DataBackupModal
+        v-if="lazyModalsLoaded.backup"
         :is-open="isDataBackupModalOpen"
         :local-habits="localHabits"
         :all-historical-habits="allHistoricalHabits"
@@ -5670,6 +5708,7 @@ onBeforeUnmount(() => {
 
       <!-- Calendar schedule export (.ics, Google, Outlook) -->
       <CalendarSyncModal
+        v-if="lazyModalsLoaded.calendar"
         :is-open="isCalendarSyncModalOpen"
         :habits="localHabits"
         :time-schedule-map="isCalendarSyncModalOpen ? buildHabitScheduleMap() : {}"
@@ -5682,6 +5721,7 @@ onBeforeUnmount(() => {
       />
 
       <PartnerSyncModal
+        v-if="lazyModalsLoaded.partner"
         :is-open="partnerViewOpen"
         :partner-name="partnerDisplayName"
         :partner-status="partnerDay?.status"
@@ -5690,6 +5730,7 @@ onBeforeUnmount(() => {
 
       <!-- Dynamic Protocol Builder & Onboarding Wizard Modal -->
       <ProtocolWizardModal
+        v-if="lazyModalsLoaded.wizard"
         :is-open="isProtocolWizardOpen"
         :current-protocol="activeProtocol"
         :is-ashish="isAshish"
@@ -5772,6 +5813,7 @@ onBeforeUnmount(() => {
 
       <!-- Partner invitations -->
       <UniversalPartnerPairModal
+        v-if="lazyModalsLoaded.pair"
         :is-open="isUniversalPartnerPairModalOpen"
         :focus-return-target="calmAccountBtnRef"
         :user-id="effectiveUserId"
@@ -5783,6 +5825,19 @@ onBeforeUnmount(() => {
         @unpaired="handlePartnerUnpaired"
         @toast="msg => showToast(msg)"
       />
+
+      <Teleport to="body">
+        <div v-if="pendingChecklistConfirm" class="checklist-confirm-backdrop" @click.self="resolveStarterChecklistConfirm(false)">
+          <div class="checklist-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="checklist-confirm-title">
+            <h2 id="checklist-confirm-title">Replace current checklist?</h2>
+            <p>{{ pendingChecklistConfirm.copy }}</p>
+            <div class="checklist-confirm-actions">
+              <button type="button" class="btn btn--secondary" @click="resolveStarterChecklistConfirm(false)">Keep current list</button>
+              <button type="button" class="btn btn--primary-action" @click="resolveStarterChecklistConfirm(true)">Replace list</button>
+            </div>
+          </div>
+        </div>
+      </Teleport>
 
     </div>
   </AppLayout>
@@ -6010,8 +6065,45 @@ onBeforeUnmount(() => {
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .calm-advanced summary:hover {
-  background: color-mix(in srgb, var(--cat-work, #3b82f6) 9%, var(--surface-card, #fff));
+  background: color-mix(in srgb, var(--cat-work, #3b82f6) 9%, var(--surface-card));
   color: var(--text-primary, #0C110D);
+}
+.checklist-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(12, 17, 13, 0.56);
+}
+.checklist-confirm-dialog {
+  display: grid;
+  gap: 0.75rem;
+  width: min(100%, 28rem);
+  padding: 1.25rem;
+  border: 1px solid var(--surface-border);
+  border-radius: 18px;
+  background: var(--page-bg);
+  color: var(--text-primary);
+}
+.checklist-confirm-dialog h2,
+.checklist-confirm-dialog p {
+  margin: 0;
+}
+.checklist-confirm-dialog p {
+  color: var(--text-secondary);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+.checklist-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.checklist-confirm-actions .btn {
+  min-height: 44px;
 }
 .calm-advanced summary:focus-visible { outline: 2px solid var(--semantic-success, #2F6B3A); outline-offset: 2px; }
 .deep-timer__left { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }

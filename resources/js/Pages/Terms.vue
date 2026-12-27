@@ -299,7 +299,7 @@ const scrollToSection = (id) => {
   font-size: 13px;
   font-weight: 700;
   text-decoration: none;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 .back-btn:hover {
   background: var(--page-bg);
@@ -411,7 +411,7 @@ const scrollToSection = (id) => {
   color: var(--text-secondary);
   font-size: 13.5px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 .toc-btn:hover {
   color: var(--text-primary);

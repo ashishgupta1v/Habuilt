@@ -2164,7 +2164,14 @@ function duplicateCurrentHabit() {
   .custom-day-btn,
   .habit-form-options__chevron,
   .habit-cat-chip,
-  .habit-pause-row {
+  .btn-habit-delete {
+    animation: none;
+    transition: none;
+    transform: none;
+  }
+}
+
+.habit-pause-row {
   display: flex;
   gap: 8px;
 }
@@ -2174,12 +2181,5 @@ function duplicateCurrentHabit() {
   font-size: 0.82rem;
   color: var(--hf-muted);
   line-height: 1.45;
-}
-
-.btn-habit-delete {
-    animation: none;
-    transition: none;
-    transform: none;
-  }
 }
 </style>

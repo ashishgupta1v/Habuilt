@@ -310,9 +310,10 @@ export function useDynamicProtocols(userId = 'guest', defaultArchetypeId = null,
     activeProtocolId.value = protocolId;
     localStorage.setItem(`${LOCAL_STORAGE_ACTIVE_PROTOCOL}${userId}`, protocolId);
 
-    // Persist through the Laravel API. Guest changes stay on this device.
+    // Persist custom protocols through the Laravel API; built-in presets stay client-side.
     const isGuestMode = typeof window !== 'undefined' && (localStorage.getItem('habuilt_guest_mode') === 'true' || userId === 'guest');
-    if (userId && userId !== 'guest' && !isGuestMode) {
+    const isBuiltInPreset = typeof protocolId === 'string' && protocolId.startsWith('archetype-');
+    if (userId && userId !== 'guest' && !isGuestMode && !isBuiltInPreset) {
       try {
         await callLocalApi('/api/user-protocols', 'POST', protocolActivateBody(protocolId, userId));
       } catch (e) {

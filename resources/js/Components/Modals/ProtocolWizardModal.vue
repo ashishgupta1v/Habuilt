@@ -192,7 +192,7 @@ watch(() => props.isOpen, (open) => {
   } else {
     syncFromArchetype('founder');
   }
-});
+}, { immediate: true });
 
 watch(currentStep, (step) => {
   if (step !== 3) {

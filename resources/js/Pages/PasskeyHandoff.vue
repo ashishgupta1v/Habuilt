@@ -190,7 +190,7 @@ const runHandoff = async () => {
   padding: 28px 24px;
   border-radius: 20px;
   border: 1px solid var(--border-subtle, #e2e3d8);
-  background: var(--surface, #ffffff);
+  background: var(--surface, rgb(255, 255, 255));
   box-shadow: 0 18px 42px -28px rgba(20, 20, 14, 0.28);
   display: grid;
   gap: 16px;
