@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Api\FocusGoalController;
 use App\Http\Controllers\Api\AccountProductController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BrowserSessionController;
@@ -94,6 +95,15 @@ Route::middleware([VerifyApiAuthorization::class])->group(function (): void {
     Route::post('/rewards', [AccountProductController::class, 'saveRewards']);
     Route::patch('/rewards/{id}/favorite', [AccountProductController::class, 'toggleRewardFavorite']);
     Route::post('/rewards/{id}/redeem', [AccountProductController::class, 'redeemReward']);
+
+    // Single Main Focus (4DX D1-D3) and optional metadata-only focus sessions.
+    Route::get('/focus-goal', [FocusGoalController::class, 'show']);
+    Route::post('/focus-goal', [FocusGoalController::class, 'store']);
+    Route::post('/focus-goal/readings', [FocusGoalController::class, 'addReading']);
+    Route::post('/focus-goal/milestones/{milestoneId}/toggle', [FocusGoalController::class, 'toggleMilestone']);
+    Route::post('/focus-goal/archive', [FocusGoalController::class, 'archive']);
+    Route::get('/focus-sessions', [FocusGoalController::class, 'listSessions']);
+    Route::post('/focus-sessions', [FocusGoalController::class, 'storeSession']);
 
     // Account & Data Management (Apple Guideline 5.1.1(v) & GDPR Right to Erasure)
     Route::patch('/auth/profile', [AuthController::class, 'updateProfile']);

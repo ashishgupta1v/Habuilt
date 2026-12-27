@@ -100,6 +100,7 @@ const PartnerSyncModal = defineAsyncComponent(() => import('@/Components/Modals/
 const ProtocolWizardModal = defineAsyncComponent(() => import('@/Components/Modals/ProtocolWizardModal.vue'));
 const UniversalPartnerPairModal = defineAsyncComponent(() => import('@/Components/Modals/UniversalPartnerPairModal.vue'));
 const DeepWorkStation = defineAsyncComponent(() => import('@/Components/Focus/DeepWorkStation.vue'));
+const FocusGoalCard = defineAsyncComponent(() => import('@/Components/Focus/FocusGoalCard.vue'));
 const PerformanceAnalytics = defineAsyncComponent(() => import('@/Components/Analytics/PerformanceAnalytics.vue'));
 const ProtocolSettingsModal = defineAsyncComponent(() => import('@/Components/Modals/ProtocolSettingsModal.vue'));
 const RoutineShareModal = defineAsyncComponent(() => import('@/Components/Modals/RoutineShareModal.vue'));
@@ -4076,6 +4077,205 @@ const experimentSaving = ref(false);
 const experimentMessage = ref('');
 const experimentError = ref(false);
 
+// Release R4: Single Main Focus (4DX D1-D3) — signed-in API + Guest localStorage fallback
+const FOCUS_GOAL_GUEST_KEY = 'habuilt_guest_focus_goal_v1';
+const focusGoal = ref(null);
+const focusReadings = ref([]);
+const focusHistory = ref([]);
+const focusGoalSaving = ref(false);
+const focusGoalError = ref('');
+
+const focusLinkedHabitIds = computed(() => (
+  Array.isArray(focusGoal.value?.linked_habit_ids)
+    ? focusGoal.value.linked_habit_ids.map((id) => String(id))
+    : []
+));
+
+const focusLinkedStats = computed(() => {
+  const ids = new Set(focusLinkedHabitIds.value);
+  let kept = 0;
+  let scheduled = 0;
+  for (const row of sundayWeekHabits.value || []) {
+    if (!row || !ids.has(String(row.id))) continue;
+    kept += Math.max(0, Number(row.kept) || 0);
+    scheduled += Math.max(0, Number(row.scheduled) || 0);
+  }
+  return {
+    kept,
+    scheduled,
+    pct: scheduled > 0 ? Math.round((kept / scheduled) * 100) : 0,
+  };
+});
+
+const focusReviewStripStats = computed(() => {
+  const history = Array.isArray(weeklyReview.value?.experimentHistory) ? weeklyReview.value.experimentHistory : [];
+  const tweaksKept = history.filter((item) => item?.outcome === 'kept').length;
+  const reviewsDone = weeklyReview.value?.reviewedOn ? 1 : 0;
+  return { reviewsDone, tweaksKept, tweaksTotal: history.length };
+});
+
+function readGuestFocusGoal() {
+  if (typeof localStorage === 'undefined') return { active: null, readings: [], history: [] };
+  try {
+    const raw = localStorage.getItem(FOCUS_GOAL_GUEST_KEY);
+    if (!raw) return { active: null, readings: [], history: [] };
+    const parsed = JSON.parse(raw);
+    return {
+      active: parsed?.active || null,
+      readings: Array.isArray(parsed?.readings) ? parsed.readings : [],
+      history: Array.isArray(parsed?.history) ? parsed.history : [],
+    };
+  } catch {
+    return { active: null, readings: [], history: [] };
+  }
+}
+
+function writeGuestFocusGoal(payload) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(FOCUS_GOAL_GUEST_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function applyFocusGoalPayload(data) {
+  focusGoal.value = data?.active || null;
+  focusReadings.value = Array.isArray(data?.readings) ? data.readings : [];
+  focusHistory.value = Array.isArray(data?.history) ? data.history : [];
+}
+
+async function loadFocusGoal() {
+  if (isGuestActive.value) {
+    applyFocusGoalPayload(readGuestFocusGoal());
+    return;
+  }
+  const owner = effectiveUserId.value;
+  if (!owner || owner === 'guest') return;
+  try {
+    const data = await callLocalApi('/api/focus-goal', 'GET', null, { returnError: true, expectedUserId: owner });
+    if (data && !data.error && owner === effectiveUserId.value) {
+      applyFocusGoalPayload(data);
+    }
+  } catch {
+    // Non-blocking secondary load
+  }
+}
+
+watch(effectiveUserId, () => { void loadFocusGoal(); }, { immediate: true });
+
+async function handleCreateFocusGoal(payload) {
+  if (focusGoalSaving.value) return;
+  focusGoalError.value = '';
+  if (isGuestActive.value) {
+    if (focusGoal.value) {
+      focusGoalError.value = 'Archive or complete your current Main focus first.';
+      return;
+    }
+    const created = {
+      id: `fg-${Date.now()}`,
+      status: 'active',
+      ...payload,
+    };
+    const readings = payload.kind === 'numeric'
+      ? [{ id: `fr-${Date.now()}`, focus_goal_id: created.id, recorded_on: payload.started_on, value: payload.from_value }]
+      : [];
+    const next = { active: created, readings, history: focusHistory.value };
+    writeGuestFocusGoal(next);
+    applyFocusGoalPayload(next);
+    showToast('Main focus saved on this device.');
+    return;
+  }
+  focusGoalSaving.value = true;
+  try {
+    const res = await callLocalApi('/api/focus-goal', 'POST', payload, { returnError: true });
+    if (!res || res.error || res.status >= 400) {
+      focusGoalError.value = res?.data?.error || res?.error || 'Could not save Main focus.';
+      return;
+    }
+    applyFocusGoalPayload(res);
+    showToast('Main focus saved.');
+  } finally {
+    focusGoalSaving.value = false;
+  }
+}
+
+async function handleAddFocusReading({ value, recorded_on }) {
+  if (focusGoalSaving.value || !focusGoal.value) return;
+  focusGoalError.value = '';
+  if (isGuestActive.value) {
+    const nextGoal = { ...focusGoal.value, current_value: value };
+    const nextReadings = [...focusReadings.value, { id: `fr-${Date.now()}`, focus_goal_id: nextGoal.id, recorded_on, value }];
+    const next = { active: nextGoal, readings: nextReadings, history: focusHistory.value };
+    writeGuestFocusGoal(next);
+    applyFocusGoalPayload(next);
+    showToast('Number updated.');
+    return;
+  }
+  focusGoalSaving.value = true;
+  try {
+    const res = await callLocalApi('/api/focus-goal/readings', 'POST', { value, recorded_on }, { returnError: true });
+    if (!res || res.error || res.status >= 400) {
+      focusGoalError.value = res?.data?.error || res?.error || 'Could not update number.';
+      return;
+    }
+    applyFocusGoalPayload(res);
+    showToast('Number updated.');
+  } finally {
+    focusGoalSaving.value = false;
+  }
+}
+
+async function handleToggleFocusMilestone(milestoneId) {
+  if (focusGoalSaving.value || !focusGoal.value) return;
+  focusGoalError.value = '';
+  if (isGuestActive.value) {
+    const nextMilestones = (focusGoal.value.milestones || []).map((m) => (
+      String(m.id) === String(milestoneId) ? { ...m, done: !m.done } : m
+    ));
+    const next = { active: { ...focusGoal.value, milestones: nextMilestones }, readings: focusReadings.value, history: focusHistory.value };
+    writeGuestFocusGoal(next);
+    applyFocusGoalPayload(next);
+    return;
+  }
+  focusGoalSaving.value = true;
+  try {
+    const res = await callLocalApi(`/api/focus-goal/milestones/${encodeURIComponent(milestoneId)}/toggle`, 'POST', {}, { returnError: true });
+    if (!res || res.error || res.status >= 400) {
+      focusGoalError.value = res?.data?.error || res?.error || 'Could not update milestone.';
+      return;
+    }
+    applyFocusGoalPayload(res);
+  } finally {
+    focusGoalSaving.value = false;
+  }
+}
+
+async function handleArchiveFocusGoal(status) {
+  if (focusGoalSaving.value || !focusGoal.value) return;
+  focusGoalError.value = '';
+  if (isGuestActive.value) {
+    const closed = { ...focusGoal.value, status, completed_on: status === 'achieved' ? reviewDate.value : null };
+    const next = { active: null, readings: [], history: [closed, ...focusHistory.value].slice(0, 10) };
+    writeGuestFocusGoal(next);
+    applyFocusGoalPayload(next);
+    showToast(`Main focus marked ${status}.`);
+    return;
+  }
+  focusGoalSaving.value = true;
+  try {
+    const res = await callLocalApi('/api/focus-goal/archive', 'POST', { status }, { returnError: true });
+    if (!res || res.error || res.status >= 400) {
+      focusGoalError.value = res?.data?.error || res?.error || 'Could not close Main focus.';
+      return;
+    }
+    applyFocusGoalPayload(res);
+    showToast(`Main focus marked ${status}.`);
+  } finally {
+    focusGoalSaving.value = false;
+  }
+}
+
 function syncExperimentIntoReviewState(nextExperiment, nextHistory, nextQuietWeek = undefined) {
   const patch = (target) => ({
     ...(target && typeof target === 'object' ? target : {}),
@@ -5169,6 +5369,7 @@ onBeforeUnmount(() => {
         :check-in-row-for="(habit) => checkInRowForDay(habit, props.currentDay)"
         :stack-anchor-for="(habit) => stackAnchorFor(habit, props.currentDay)"
         :stack-handoff="stackHandoff"
+        :focus-habit-ids="focusLinkedHabitIds"
         :category-for="getHabitCategory"
         :category-meta-for="getTaxonomyCategoryMeta"
         @toggle="toggleTodayHabit"
@@ -5267,6 +5468,21 @@ onBeforeUnmount(() => {
           @save-feel-check="saveFeelCheck"
           @mark-linked-kept="(hid) => { const h = (localHabits || []).find(item => String(item.id) === String(hid)); if (h && !hasCompletedDay(h, props.currentDay)) toggleHabitForDay(h, props.currentDay); }"
           @back-to-today="shellTab = 'today'"
+        />
+        <FocusGoalCard
+          :goal="focusGoal"
+          :readings="focusReadings"
+          :history="focusHistory"
+          :habits="visibleHabits"
+          :today-date="reviewDate"
+          :linked-consistency-pct="focusLinkedStats.pct"
+          :saving="focusGoalSaving"
+          :error-message="focusGoalError"
+          @create-goal="handleCreateFocusGoal"
+          @add-reading="handleAddFocusReading"
+          @toggle-milestone="handleToggleFocusMilestone"
+          @archive-goal="handleArchiveFocusGoal"
+          @open-calendar-sync="isCalendarSyncModalOpen = true"
         />
       </div>
 
@@ -5444,6 +5660,14 @@ onBeforeUnmount(() => {
           :habits="localHabits"
           :display-name="displayName"
           :week-start="weekStart"
+          :focus-goal="focusGoal"
+          :focus-readings="focusReadings"
+          :today-date="reviewDate"
+          :reviews-done="focusReviewStripStats.reviewsDone"
+          :tweaks-kept="focusReviewStripStats.tweaksKept"
+          :tweaks-total="focusReviewStripStats.tweaksTotal"
+          :linked-habit-kept="focusLinkedStats.kept"
+          :linked-habit-scheduled="focusLinkedStats.scheduled"
           @update:hovered-heatmap-day="val => hoveredHeatmapDay = val"
           @select-heatmap-day="showHabitDay"
           @open-habits="shellTab = 'habits'"
@@ -5566,6 +5790,9 @@ onBeforeUnmount(() => {
           :quiet-week-saving="experimentSaving"
           :experiment-message="experimentMessage"
           :experiment-error="experimentError"
+          :focus-goal="focusGoal"
+          :focus-readings="focusReadings"
+          :linked-consistency-pct="focusLinkedStats.pct"
           @save-review="saveReviewDraft"
           @edit-habit="handleEditHabitById"
           @apply-experiment="handleApplyExperiment"

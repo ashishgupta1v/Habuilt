@@ -5,6 +5,17 @@
 
 export const CHANGELOG_ENTRIES = Object.freeze([
   {
+    id: '2026-12-27-main-focus-r4',
+    date: 'December 27, 2026',
+    title: 'Single Main focus and calm pace chart',
+    summary: 'Track one optional Main focus linked to 1–2 existing habits with an inline pace view.',
+    items: [
+      'Create one active Main focus (From X to Y by When or Milestones) in Account → Focus, with a subtle Focus tag on linked habits on Today.',
+      'See a calm 5-second pace chart in Focus, Review, and Insights, plus a plain 4-row consistency summary without any extra score.',
+      'Includes full export/account deletion support and keeps all focus details strictly off Partner views.',
+    ],
+  },
+  {
     id: '2026-12-27-focus-upgrade-r3',
     date: 'December 27, 2026',
     title: 'Calmer Focus timer, settling pause, and device-only voice memos',

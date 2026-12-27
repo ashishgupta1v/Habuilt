@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, nextTick, watch } from 'vue';
+import { ref, computed, defineAsyncComponent, nextTick, watch } from 'vue';
 import {
   Award,
   Check,
@@ -14,6 +14,8 @@ import {
   Sparkles,
   TrendingUp,
 } from 'lucide-vue-next';
+
+const FocusGoalCard = defineAsyncComponent(() => import('../Focus/FocusGoalCard.vue'));
 import {
   MAX_QUIET_WEEK_CORE_HABITS,
   MAX_WEEKLY_COMMITMENTS,
@@ -62,6 +64,9 @@ const props = defineProps({
   quietWeekSaving: Boolean,
   experimentMessage: { type: String, default: '' },
   experimentError: Boolean,
+  focusGoal: { type: Object, default: null },
+  focusReadings: { type: Array, default: () => [] },
+  linkedConsistencyPct: { type: Number, default: 0 },
 });
 
 const emit = defineEmits([
@@ -784,6 +789,16 @@ const copyWhatsAppDebrief = async () => {
           </span>
         </p>
       </div>
+
+      <FocusGoalCard
+        v-if="focusGoal"
+        :goal="focusGoal"
+        :readings="focusReadings"
+        :habits="habits"
+        :today-date="todayDate"
+        :linked-consistency-pct="linkedConsistencyPct"
+        :readonly="true"
+      />
 
       <p v-if="plateauNote" class="week-stage-note" role="status">
         <strong>{{ plateauNote.habitName }}:</strong> {{ plateauNote.message }}

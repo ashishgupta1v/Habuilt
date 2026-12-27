@@ -55,6 +55,7 @@ const props = defineProps({
   checkInRowFor: { type: Function, default: null },
   stackAnchorFor: { type: Function, default: null },
   stackHandoff: { type: Object, default: null },
+  focusHabitIds: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(['toggle', 'add', 'schedule', 'open-reminders', 'step-progress', 'log-floor', 'log-full', 'dismiss-stack-handoff', 'start-stacked-habit']);
@@ -445,6 +446,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
                           <span class="today-plan__habit-cat">{{ resolveHabitVisual(habit).label }}</span>
                           <span v-if="habitStart(habit)" class="today-plan__habit-time">{{ habitStart(habit) }}</span>
                           <span v-if="habitWeeklyBadge(habit)" class="today-plan__habit-weekly">{{ habitWeeklyBadge(habit) }}</span>
+                          <span v-if="focusHabitIds.includes(String(habit.id))" class="today-plan__habit-focus">Focus</span>
                           <span v-if="stackAnchorFor?.(habit)" class="today-plan__habit-stack">
                             After {{ stackAnchorFor(habit).parentName }}<template v-if="stackAnchorFor(habit).contextLabel"> ({{ stackAnchorFor(habit).contextLabel }})</template>
                           </span>
@@ -1174,6 +1176,16 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   border-radius: 999px;
   background: color-mix(in srgb, var(--tier-solid) 12%, var(--tp-surface));
   color: var(--tp-ink);
+  font-weight: 600;
+}
+
+.today-plan__habit-focus {
+  padding: 0.12rem 0.48rem;
+  border: 1px solid var(--tp-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 28%, var(--tp-surface));
+  color: var(--tp-ink);
+  font-size: 0.72rem;
   font-weight: 600;
 }
 

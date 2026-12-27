@@ -183,6 +183,8 @@ export function parseBackupPreview(rawText, existingHabits = [], filename = '') 
   let format = 'backup-json';
   let rawHabits = [];
   let checkInCount = 0;
+  let focusGoalsCount = 0;
+  let focusSessionsCount = 0;
   let weeklyReview = null;
 
   if (looksCsv) {
@@ -207,6 +209,8 @@ export function parseBackupPreview(rawText, existingHabits = [], filename = '') 
         ? JSON.parse(settingsHabits)
         : (Array.isArray(settingsHabits) ? settingsHabits : []);
       checkInCount = Array.isArray(parsed.app.habit_check_ins) ? parsed.app.habit_check_ins.length : 0;
+      focusGoalsCount = Array.isArray(parsed.app.user_focus_goals) ? parsed.app.user_focus_goals.length : 0;
+      focusSessionsCount = Array.isArray(parsed.app.focus_sessions) ? parsed.app.focus_sessions.length : 0;
       const rawReview = parsed.app.user_settings.weekly_reviews;
       weeklyReview = typeof rawReview === 'string' ? JSON.parse(rawReview) : (rawReview || null);
     } else {
@@ -269,6 +273,8 @@ export function parseBackupPreview(rawText, existingHabits = [], filename = '') 
     newCount: newHabits.length,
     duplicateCount,
     checkInCount,
+    focusGoalsCount,
+    focusSessionsCount,
     hasWeeklyReview: Boolean(weeklyReview && typeof weeklyReview === 'object'),
     habits: normalized,
     newHabits,

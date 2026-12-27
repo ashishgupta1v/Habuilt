@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import {
   Calendar,
   Flame,
@@ -9,6 +9,9 @@ import {
 } from 'lucide-vue-next';
 import { callLocalApi } from '@/lib/apiClient';
 import { biomarkerRowsToCsv, downloadCsv } from '@/lib/biomarkerExport';
+import { buildPaceChartGeometry, buildRawConsistencyStrip } from '@/lib/focusPace';
+
+const FocusGoalCard = defineAsyncComponent(() => import('@/Components/Focus/FocusGoalCard.vue'));
 
 const props = defineProps({
   heatmapData: { type: Array, default: () => [] },
@@ -24,7 +27,37 @@ const props = defineProps({
   habits: { type: Array, default: () => [] },
   displayName: { type: String, default: 'You' },
   weekStart: { type: String, default: 'mon' },
+  focusGoal: { type: Object, default: null },
+  focusReadings: { type: Array, default: () => [] },
+  todayDate: { type: String, default: '' },
+  reviewsDone: { type: Number, default: 0 },
+  tweaksKept: { type: Number, default: 0 },
+  tweaksTotal: { type: Number, default: 0 },
+  linkedHabitKept: { type: Number, default: 0 },
+  linkedHabitScheduled: { type: Number, default: 0 },
 });
+
+const linkedConsistencyPct = computed(() => (
+  props.linkedHabitScheduled > 0
+    ? Math.round((props.linkedHabitKept / props.linkedHabitScheduled) * 100)
+    : 0
+));
+
+const focusPaceSummary = computed(() => buildPaceChartGeometry({
+  goal: props.focusGoal,
+  readings: props.focusReadings,
+  today: props.todayDate,
+}));
+
+const rawConsistencyRows = computed(() => buildRawConsistencyStrip({
+  reviewsDone: props.reviewsDone,
+  reviewsPossible: 4,
+  tweaksKept: props.tweaksKept,
+  tweaksTotal: props.tweaksTotal,
+  linkedHabitKept: props.linkedHabitKept,
+  linkedHabitScheduled: props.linkedHabitScheduled,
+  focusLabel: focusPaceSummary.value?.statusLabel || (props.focusGoal ? 'Active' : 'No active focus'),
+}));
 
 const emit = defineEmits([
   'update:hoveredHeatmapDay',
@@ -200,6 +233,30 @@ onMounted(async () => {
           <button type="button" class="pa-detail__action" @click="emit('open-review')">Open Review</button>
         </div>
       </div>
+    </section>
+
+    <FocusGoalCard
+      v-if="focusGoal"
+      :goal="focusGoal"
+      :readings="focusReadings"
+      :habits="habits"
+      :today-date="todayDate"
+      :linked-consistency-pct="linkedConsistencyPct"
+      :readonly="true"
+    />
+
+    <section v-if="focusGoal || tweaksTotal > 0 || reviewsDone > 0" class="pa-card" aria-labelledby="pa-consistency-title">
+      <div class="pa-card__head">
+        <div class="pa-card__title-group">
+          <h2 id="pa-consistency-title">Consistency summary</h2>
+        </div>
+      </div>
+      <dl class="pa-strip">
+        <div v-for="row in rawConsistencyRows" :key="row.id" class="pa-strip__row">
+          <dt>{{ row.label }}</dt>
+          <dd class="mono-num">{{ row.value }}</dd>
+        </div>
+      </dl>
     </section>
 
     <section v-if="activeStreaks.length" class="pa-card pa-card--streaks" aria-labelledby="pa-streaks-title">
@@ -821,6 +878,35 @@ onMounted(async () => {
   gap: 0.35rem;
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
+}
+
+.pa-strip {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+}
+
+.pa-strip__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--pa-line);
+  border-radius: 12px;
+  background: var(--page-bg);
+}
+
+.pa-strip__row dt {
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+}
+
+.pa-strip__row dd {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
 .pa-stat-chip {

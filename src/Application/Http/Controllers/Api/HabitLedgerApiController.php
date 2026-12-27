@@ -341,6 +341,31 @@ final class HabitLedgerApiController
             }
         }
 
+        if ($writesHabits && Schema::hasTable('user_focus_goals')) {
+            $activeHabitIds = array_values(array_filter(array_map(
+                static fn (array $h): string => ($h['archived'] ?? false) === true ? '' : trim((string) ($h['id'] ?? '')),
+                $incomingHabits ?? [],
+            )));
+            $focusRow = DB::table('user_focus_goals')
+                ->where('user_id', $userId)
+                ->where('status', 'active')
+                ->first();
+            if ($focusRow !== null) {
+                $linked = json_decode((string) ($focusRow->linked_habit_ids ?? '[]'), true);
+                if (is_array($linked)) {
+                    $pruned = array_values(array_intersect($linked, $activeHabitIds));
+                    if ($pruned !== array_values($linked)) {
+                        DB::table('user_focus_goals')
+                            ->where('id', $focusRow->id)
+                            ->update([
+                                'linked_habit_ids' => json_encode($pruned, JSON_UNESCAPED_UNICODE),
+                                'updated_at' => now()->utc(),
+                            ]);
+                    }
+                }
+            }
+        }
+
         return response()->json([
             'success' => true,
             'updated_at' => $version,
@@ -1040,7 +1065,7 @@ final class HabitLedgerApiController
      */
     private function deleteSpaRows(string $userId): void
     {
-        foreach (['habit_check_ins', 'user_settings', 'user_protocols', 'user_biomarkers', 'user_monthly_states', 'household_days', 'user_reward_items', 'user_reward_redemptions', 'push_subscriptions', 'push_dispatches'] as $table) {
+        foreach (['user_focus_readings', 'user_focus_goals', 'focus_sessions', 'habit_check_ins', 'user_settings', 'user_protocols', 'user_biomarkers', 'user_monthly_states', 'household_days', 'user_reward_items', 'user_reward_redemptions', 'push_subscriptions', 'push_dispatches'] as $table) {
             if (Schema::hasTable($table)) {
                 DB::table($table)->where('user_id', $userId)->delete();
             }
@@ -1128,6 +1153,9 @@ final class HabitLedgerApiController
             'household_days' => $rows('household_days'),
             'user_reward_items' => $rows('user_reward_items'),
             'user_reward_redemptions' => $rows('user_reward_redemptions'),
+            'user_focus_goals' => $rows('user_focus_goals'),
+            'user_focus_readings' => $rows('user_focus_readings'),
+            'focus_sessions' => $rows('focus_sessions'),
             'push_subscriptions' => $subscriptions,
             'passkeys' => $this->passkeys->listPasskeys($userId),
             'active_sessions' => $this->auth->activeSessions($userId),
