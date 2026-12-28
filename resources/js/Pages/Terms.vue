@@ -68,7 +68,7 @@ const scrollToSection = (id) => {
                 { id: 'medical-disclaimer', label: '2. Medical & Wellness Disclaimer' },
                 { id: 'account-security', label: '3. Accounts & Security' },
                 { id: 'subscriptions-billing', label: '4. Price' },
-                { id: 'gamification-points', label: '5. Virtual Points & XP' },
+                { id: 'gamification-points', label: '5. Personal Habit Points & Rewards' },
                 { id: 'intellectual-property', label: '6. Intellectual Property & EULA' },
                 { id: 'limitation-liability', label: '7. Limitation of Liability' },
                 { id: 'termination', label: '8. Termination & Deletion' },

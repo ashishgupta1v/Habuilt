@@ -187,9 +187,9 @@ export const CHANGELOG_ENTRIES = Object.freeze([
 export const HELP_FAQ_ITEMS = Object.freeze([
   {
     id: 'unstuck-recall',
-    category: 'Focus & rhythm',
-    q: 'What if I feel stuck on a habit or forgot a step I practiced before?',
-    a: 'Use a quick unstuck recall: pause for a breath, picture the setting where it went smoothly last time, and do just the first tiny step. Mastering one simple step before adding the next keeps momentum steady.',
+    topic: 'Focus & rhythm',
+    question: 'What if I feel stuck on a habit or forgot a step I practiced before?',
+    answer: 'Use a quick unstuck recall: pause for a breath, picture the setting where it went smoothly last time, and do just the first tiny step. Mastering one simple step before adding the next keeps momentum steady.',
   },
   {
     id: 'faq-offline',

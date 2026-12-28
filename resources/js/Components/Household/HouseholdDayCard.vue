@@ -390,16 +390,20 @@ onMounted(loadDay);
 
 .household-day__status {
   display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
   width: fit-content;
-  padding: 4px 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 4px 10px;
   border-radius: 999px;
-  font-size: 0.92rem;
+  font-size: 0.85rem;
   font-weight: 750;
 }
 
 .household-day__status--kept {
   background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
-  color: var(--tier-full-ink);
+  color: var(--accent-ink);
 }
 
 .household-day__status--open {

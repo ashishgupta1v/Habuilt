@@ -945,13 +945,14 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
 .today-plan__filter-chip--all.is-active {
   border-color: var(--tp-lime-border);
   background: var(--tp-lime);
-  color: var(--tp-ink);
+  color: var(--accent-ink);
 }
 
 .today-plan__filter-count {
   padding: 0.08rem 0.42rem;
   border-radius: 999px;
   background: color-mix(in srgb, var(--surface-card) 75%, var(--page-bg));
+  color: var(--text-primary);
   font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
 }
