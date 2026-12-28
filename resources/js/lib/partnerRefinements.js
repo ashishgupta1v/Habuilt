@@ -15,6 +15,12 @@ export const PARTNER_NUDGE_PRESET = Object.freeze({
   label: 'Checking in — no rush today.',
 });
 
+export const PARTNER_WEEKLY_CHECK_IN_PRESET = Object.freeze({
+  kind: 'weekly',
+  code: 'weekly_check_in',
+  label: 'Checked in for the week',
+});
+
 export const REDACTED_HIDDEN_FIELDS = Object.freeze([
   'Habit names',
   'Private notes',

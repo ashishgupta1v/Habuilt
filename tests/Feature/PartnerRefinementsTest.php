@@ -367,4 +367,100 @@ final class PartnerRefinementsTest extends TestCase
         $stored = DB::table('partner_connections')->where('id', 'legacy-row')->value('permissions');
         $this->assertSame($legacyPermissions, $stored);
     }
+
+    public function test_weekly_check_in_signal_skips_daily_status_gate_enforces_daily_limit_and_rejects_free_text(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-28T14:00:00Z'));
+        config([
+            'habuilt.web_push.public_key' => 'pub-key',
+            'habuilt.web_push.private_key' => 'priv-key',
+            'habuilt.web_push.subject' => 'mailto:test@example.com',
+            'habuilt.web_push.action_secret' => 'secret-key-for-tests',
+        ]);
+
+        $sent = [];
+        $transport = new class($sent) implements WebPushTransportInterface {
+            /** @param array<int, array<string, mixed>> $sent */
+            public function __construct(public array &$sent) {}
+            public function sendBatch(array $subscriptions, array $payload): array
+            {
+                $this->sent[] = $payload;
+                return array_map(static fn (array $sub): array => [
+                    'endpoint' => $sub['endpoint'],
+                    'success' => true,
+                    'expired' => false,
+                    'statusCode' => 201,
+                ], $subscriptions);
+            }
+        };
+        $this->app->instance(WebPushService::class, new WebPushService($transport, app(PushActionTokenService::class)));
+
+        DB::table('partner_connections')->insert([
+            'id' => 'conn-weekly',
+            'user_id' => 'usr_alice',
+            'partner_user_id' => 'usr_bob',
+            'invite_code' => 'HAB-WEEKLY',
+            'status' => 'connected',
+            'permissions' => '{}',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('auth_refresh_tokens')->insert([
+            'id' => 'rt-weekly',
+            'user_id' => 'usr_bob',
+            'family_id' => 'fam-weekly',
+            'token_hash' => 'hash-weekly',
+            'expires_at' => now()->addDays(7),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $endpoint = 'https://fcm.googleapis.com/fcm/send/weekly-endpoint';
+        $p256dhKey = hex2bin('046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5');
+        $b64url = static fn (string $value): string => rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+        DB::table('push_subscriptions')->insert([
+            'id' => 'sub-bob-w',
+            'user_id' => 'usr_bob',
+            'auth_session_id' => 'fam-weekly',
+            'endpoint' => $endpoint,
+            'endpoint_hash' => hash('sha256', $endpoint),
+            'public_key' => $b64url((string) $p256dhKey),
+            'auth_token' => $b64url(str_repeat('b', 16)),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('user_settings')->insert([
+            'user_id' => 'usr_bob',
+            'time_zone' => 'UTC',
+            'partner_nudges_enabled' => true,
+            'reminder_preferences' => json_encode(['quietEnabled' => true, 'quietStart' => '22:00', 'quietEnd' => '07:00']),
+        ]);
+
+        $alice = 'Bearer '.$this->createMockJwt('usr_alice');
+
+        // Reject arbitrary free text / unknown code
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/partner-signals', ['kind' => 'weekly', 'code' => 'hello_free_text'])
+            ->assertStatus(422);
+
+        // Coexists cleanly with daily nudge on the same day and skips 'kept'/'not_yet' status gate
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/partner-signals', ['kind' => 'nudge', 'code' => 'check_in'])
+            ->assertOk();
+
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/partner-signals', ['kind' => 'weekly', 'code' => 'weekly_check_in'])
+            ->assertOk()
+            ->assertJsonPath('signal.kind', 'weekly')
+            ->assertJsonPath('signal.code', 'weekly_check_in')
+            ->assertJsonPath('signal.label', 'Checked in for the week');
+
+        // Duplicate weekly check-in same day returns 429
+        $this->withHeader('Authorization', $alice)
+            ->postJson('/api/partner-signals', ['kind' => 'weekly', 'code' => 'weekly_check_in'])
+            ->assertStatus(429);
+
+        // Verify neutral push text
+        $this->assertCount(2, $sent);
+        $this->assertSame('Your partner checked in for the week.', $sent[1]['body']);
+    }
 }

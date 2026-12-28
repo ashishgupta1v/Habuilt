@@ -10,6 +10,7 @@ import {
 import {
   PARTNER_NUDGE_PRESET,
   PARTNER_REACTION_PRESETS,
+  PARTNER_WEEKLY_CHECK_IN_PRESET,
 } from '@/lib/partnerRefinements';
 
 const props = defineProps({
@@ -43,6 +44,7 @@ const signalFeedback = ref('');
 
 const sentReactionCode = computed(() => sentSignals.value.find((s) => s.kind === 'reaction')?.code || '');
 const nudgeSentToday = computed(() => sentSignals.value.some((s) => s.kind === 'nudge'));
+const weeklyCheckInSentToday = computed(() => sentSignals.value.some((s) => s.kind === 'weekly'));
 
 const todayKey = () => {
   const now = new Date();
@@ -112,7 +114,9 @@ const handleSendSignal = async (kind, code, label) => {
     const next = sentSignals.value.filter((s) => s.kind !== kind);
     next.push(res.signal);
     sentSignals.value = next;
-    signalFeedback.value = kind === 'nudge' ? 'Gentle nudge sent for today.' : `Sent: ${label}`;
+    signalFeedback.value = kind === 'weekly'
+      ? 'Weekly check-in sent.'
+      : (kind === 'nudge' ? 'Gentle nudge sent for today.' : `Sent: ${label}`);
   } finally {
     signalBusy.value = false;
   }
@@ -239,6 +243,14 @@ onMounted(loadDay);
           >
             {{ nudgeSentToday ? 'Nudge sent today' : 'Send a gentle nudge' }}
           </button>
+          <button
+            type="button"
+            class="household-day__chip"
+            :disabled="signalBusy || weeklyCheckInSentToday"
+            @click="handleSendSignal(PARTNER_WEEKLY_CHECK_IN_PRESET.kind, PARTNER_WEEKLY_CHECK_IN_PRESET.code, PARTNER_WEEKLY_CHECK_IN_PRESET.label)"
+          >
+            {{ weeklyCheckInSentToday ? 'Weekly check-in sent' : 'Checked in for the week' }}
+          </button>
           <p v-if="signalFeedback" class="household-day__signal-feedback" role="status">{{ signalFeedback }}</p>
         </article>
       </div>
@@ -263,7 +275,7 @@ onMounted(loadDay);
             @click="toggleAnchor(anchor.key)"
           >
             <component :is="anchor.icon" :size="15" class="household-day__anchor-icon" aria-hidden="true" />
-            <span>{{ anchor.label }}</span>
+            <span>{{ anchor.key === 'evening-check' ? 'Shared hour' : anchor.label }}</span>
             <Check v-if="selectedAnchors.includes(anchor.key)" :size="14" aria-hidden="true" />
           </button>
         </div>

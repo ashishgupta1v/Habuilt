@@ -837,6 +837,7 @@ const {
   timerRitualLine,
   timerHideCountdown,
   lastCompletedSessionId,
+  focusSessions,
   timerProgressPct,
   timerElapsedFormatted,
   timerRemainingFormatted,
@@ -5668,6 +5669,7 @@ onBeforeUnmount(() => {
           :tweaks-total="focusReviewStripStats.tweaksTotal"
           :linked-habit-kept="focusLinkedStats.kept"
           :linked-habit-scheduled="focusLinkedStats.scheduled"
+          :focus-sessions="focusSessions"
           @update:hovered-heatmap-day="val => hoveredHeatmapDay = val"
           @select-heatmap-day="showHabitDay"
           @open-habits="shellTab = 'habits'"

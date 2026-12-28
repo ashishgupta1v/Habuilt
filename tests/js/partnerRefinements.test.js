@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {
   PARTNER_NUDGE_PRESET,
   PARTNER_REACTION_PRESETS,
+  PARTNER_WEEKLY_CHECK_IN_PRESET,
   REDACTED_HIDDEN_FIELDS,
   formatInviteExpiry,
 } from '../../resources/js/lib/partnerRefinements.js';
@@ -45,4 +46,12 @@ test('Partner modals and HouseholdDayCard drop legacy styles, browser confirm(),
   assert.doesNotMatch(cardSrc, /#(?:fff|ffffff)\b/i);
   assert.doesNotMatch(cardSrc, /transition\s*:\s*(?:all|width)\b/i);
   assert.match(cardSrc, /aria-live="polite"/);
+  assert.equal(PARTNER_WEEKLY_CHECK_IN_PRESET.kind, 'weekly');
+  assert.equal(PARTNER_WEEKLY_CHECK_IN_PRESET.code, 'weekly_check_in');
+  assert.match(cardSrc, /Checked in for the week/);
+  assert.match(cardSrc, /Shared hour/);
+
+  const analyticsSrc = fs.readFileSync('resources/js/Components/Analytics/PerformanceAnalytics.vue', 'utf8');
+  assert.match(analyticsSrc, /Focus sessions logged/);
+  assert.match(analyticsSrc, /Show all/);
 });

@@ -581,6 +581,7 @@ final class AccountProductController
         'nice_work' => 'Nice work',
         'cheering' => 'Cheering you on',
         'with_you' => 'Right there with you',
+        'weekly_check_in' => 'Checked in for the week',
     ];
 
     public function getPartnerPreferences(Request $request): JsonResponse
@@ -710,6 +711,7 @@ final class AccountProductController
         $validReactionCodes = ['nice_work', 'cheering', 'with_you'];
         if (
             !($kind === 'nudge' && $code === 'check_in')
+            && !($kind === 'weekly' && $code === 'weekly_check_in')
             && !($kind === 'reaction' && in_array($code, $validReactionCodes, true))
         ) {
             return response()->json(['error' => 'Invalid signal kind or code'], 422);
@@ -739,8 +741,12 @@ final class AccountProductController
             ->where('kind', $kind)
             ->first();
 
-        if ($kind === 'nudge' && $existing !== null) {
-            return response()->json(['error' => 'You already sent a nudge today.'], 429);
+        if (($kind === 'nudge' || $kind === 'weekly') && $existing !== null) {
+            $message = $kind === 'weekly'
+                ? 'You already sent a weekly check-in today.'
+                : 'You already sent a nudge today.';
+
+            return response()->json(['error' => $message], 429);
         }
 
         $signalId = $existing !== null ? (string) $existing->id : (string) Str::uuid();
@@ -848,9 +854,11 @@ final class AccountProductController
             if (!$push->isConfigured()) {
                 return;
             }
-            $body = $kind === 'nudge'
-                ? 'Your partner sent a gentle check-in.'
-                : 'Your partner sent encouragement.';
+            $body = $kind === 'weekly'
+                ? 'Your partner checked in for the week.'
+                : ($kind === 'nudge'
+                    ? 'Your partner sent a gentle check-in.'
+                    : 'Your partner sent encouragement.');
             $push->sendToUser($recipientId, [
                 'title' => 'Habuilt',
                 'body' => $body,

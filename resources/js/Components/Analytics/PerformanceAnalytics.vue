@@ -10,6 +10,7 @@ import {
 import { callLocalApi } from '@/lib/apiClient';
 import { biomarkerRowsToCsv, downloadCsv } from '@/lib/biomarkerExport';
 import { buildPaceChartGeometry, buildRawConsistencyStrip } from '@/lib/focusPace';
+import { buildFocusPatternSummary } from '@/lib/focusSessions';
 
 const FocusGoalCard = defineAsyncComponent(() => import('@/Components/Focus/FocusGoalCard.vue'));
 
@@ -35,7 +36,11 @@ const props = defineProps({
   tweaksTotal: { type: Number, default: 0 },
   linkedHabitKept: { type: Number, default: 0 },
   linkedHabitScheduled: { type: Number, default: 0 },
+  focusSessions: { type: Array, default: () => [] },
 });
+
+const focusPatternSummary = computed(() => buildFocusPatternSummary(props.focusSessions));
+const showAllStreaks = ref(false);
 
 const linkedConsistencyPct = computed(() => (
   props.linkedHabitScheduled > 0
@@ -88,7 +93,10 @@ const activeDay = computed(() => props.hoveredHeatmapCell
   || props.heatmapData.find((cell) => cell.day === selectedDay.value && !cell.isFuture)
   || null);
 
-const activeStreaks = computed(() => props.habitStreaks.filter((habit) => habit.current > 0).slice(0, 5));
+const allActiveStreaks = computed(() => props.habitStreaks.filter((habit) => habit.current > 0));
+const activeStreaks = computed(() => (
+  showAllStreaks.value ? allActiveStreaks.value : allActiveStreaks.value.slice(0, 5)
+));
 
 const totals = computed(() => props.heatmapData.reduce((result, cell) => {
   if (!cell.isFuture) {
@@ -259,7 +267,37 @@ onMounted(async () => {
       </dl>
     </section>
 
-    <section v-if="activeStreaks.length" class="pa-card pa-card--streaks" aria-labelledby="pa-streaks-title">
+    <section v-if="focusPatternSummary.ready" class="pa-card" aria-labelledby="pa-focus-sessions-title">
+      <div class="pa-card__head">
+        <div class="pa-card__title-group">
+          <h2 id="pa-focus-sessions-title">Focus sessions logged</h2>
+        </div>
+        <button type="button" class="pa-detail__action" @click="emit('open-review')">Open Review</button>
+      </div>
+      <dl class="pa-strip">
+        <div class="pa-strip__row">
+          <dt>Logged with Feel Check</dt>
+          <dd class="mono-num">{{ focusPatternSummary.count }}</dd>
+        </div>
+        <div class="pa-strip__row">
+          <dt>Time of day</dt>
+          <dd class="mono-num">
+            AM {{ focusPatternSummary.byTimeOfDay.morning }} · Mid {{ focusPatternSummary.byTimeOfDay.midday }} · Eve {{ focusPatternSummary.byTimeOfDay.evening }} · Night {{ focusPatternSummary.byTimeOfDay.night }}
+          </dd>
+        </div>
+        <div v-if="focusPatternSummary.topChallenge" class="pa-strip__row">
+          <dt>Most common challenge</dt>
+          <dd>{{ focusPatternSummary.topChallenge }}</dd>
+        </div>
+        <div v-if="focusPatternSummary.topAttention" class="pa-strip__row">
+          <dt>Most common attention</dt>
+          <dd>{{ focusPatternSummary.topAttention }}</dd>
+        </div>
+      </dl>
+      <p class="pa-biomarkers__copy">{{ focusPatternSummary.disclaimer }}</p>
+    </section>
+
+    <section v-if="allActiveStreaks.length" class="pa-card pa-card--streaks" aria-labelledby="pa-streaks-title">
       <div class="pa-card__head">
         <div class="pa-card__title-group">
           <span class="pa-card__badge pa-card__badge--amber" aria-hidden="true">
@@ -267,6 +305,15 @@ onMounted(async () => {
           </span>
           <h2 id="pa-streaks-title">Habit streaks</h2>
         </div>
+        <button
+          v-if="allActiveStreaks.length > 5"
+          type="button"
+          class="pa-detail__action"
+          :aria-expanded="showAllStreaks"
+          @click="showAllStreaks = !showAllStreaks"
+        >
+          {{ showAllStreaks ? 'Show fewer' : `Show all (${allActiveStreaks.length})` }}
+        </button>
       </div>
 
       <ul class="pa-streaks">

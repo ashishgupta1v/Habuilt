@@ -5,6 +5,17 @@
 
 export const CHANGELOG_ENTRIES = Object.freeze([
   {
+    id: '2026-12-28-insights-partner-r5',
+    date: 'December 28, 2026',
+    title: 'Focus session patterns, full streaks toggle, and weekly partner check-in',
+    summary: 'See gentle patterns from your own Feel Checks and optionally send a zero-text weekly partner check-in.',
+    items: [
+      'Insights now shows Focus sessions logged once you record 5 or more Feel Checks — no health or energy estimates.',
+      'Habit streaks adds a Show all toggle whenever more than 5 active streaks exist.',
+      'Optional partner cards add a zero-text Checked in for the week signal (once per day, respects quiet hours and opt-in).',
+    ],
+  },
+  {
     id: '2026-12-27-main-focus-r4',
     date: 'December 27, 2026',
     title: 'Single Main focus and calm pace chart',
