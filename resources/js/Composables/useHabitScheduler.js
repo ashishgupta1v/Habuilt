@@ -112,55 +112,58 @@ export function useHabitScheduler(currentClock, activeProtocol = null) {
     if (!isCurrentMonth) return null;
     const now = currentClock?.value || new Date();
     const currentMins = now.getHours() * 60 + now.getMinutes();
-    const uncompleted = (visibleHabits || []).filter(h => isHabitScheduledForDay(h, currentDay) && !hasCompletedDay(h, currentDay));
+    const uncompleted = (visibleHabits || [])
+      .filter((h) => isHabitScheduledForDay(h, currentDay) && !hasCompletedDay(h, currentDay))
+      .map((habit, index) => {
+        const sched = getScheduleForHabit(habit);
+        let startMins = Number.POSITIVE_INFINITY;
+        let endMins = Number.POSITIVE_INFINITY;
+        if (sched) {
+          const [sh, sm] = sched.start.split(':').map(Number);
+          const [eh, em] = sched.end.split(':').map(Number);
+          if (Number.isFinite(sh) && Number.isFinite(sm)) {
+            startMins = sh * 60 + sm;
+            endMins = (Number.isFinite(eh) && Number.isFinite(em)) ? eh * 60 + em : startMins + 30;
+          }
+        }
+        return { habit, sched, startMins, endMins, index };
+      })
+      .sort((a, b) => (a.startMins - b.startMins) || (a.index - b.index));
+
     if (uncompleted.length === 0) return null;
 
-    // Check Due Now
-    for (const habit of uncompleted) {
-      const sched = getScheduleForHabit(habit);
-      if (sched) {
-        const [sh, sm] = sched.start.split(':').map(Number);
-        const [eh, em] = sched.end.split(':').map(Number);
-        const startMins = sh * 60 + sm;
-        const endMins = eh * 60 + em;
-        if (currentMins >= startMins && currentMins <= endMins) {
-          return {
-            habit,
-            status: 'due',
-            badgeText: `Due now, ${sched.start}`,
-            shortBadge: 'Due now',
-            timeLabel: `${sched.start}–${sched.end}`
-          };
-        }
-      }
+    // 1. Chronologically earliest currently-due window (start <= now <= end)
+    const dueNow = uncompleted.find((item) => item.sched && currentMins >= item.startMins && currentMins <= item.endMins);
+    if (dueNow) {
+      return {
+        habit: dueNow.habit,
+        status: 'due',
+        badgeText: `Due now, ${dueNow.sched.start}`,
+        shortBadge: 'Due now',
+        timeLabel: `${dueNow.sched.start}–${dueNow.sched.end}`,
+      };
     }
 
-    // Check Upcoming
-    for (const habit of uncompleted) {
-      const sched = getScheduleForHabit(habit);
-      if (sched) {
-        const [sh, sm] = sched.start.split(':').map(Number);
-        const startMins = sh * 60 + sm;
-        if (startMins > currentMins) {
-          return {
-            habit,
-            status: 'upcoming',
-            badgeText: `Next at ${sched.start}`,
-            shortBadge: sched.start,
-            timeLabel: `${sched.start}–${sched.end}`
-          };
-        }
-      }
+    // 2. Chronologically earliest upcoming window (start > now)
+    const upcoming = uncompleted.find((item) => item.sched && item.startMins > currentMins);
+    if (upcoming) {
+      return {
+        habit: upcoming.habit,
+        status: 'upcoming',
+        badgeText: `Next at ${upcoming.sched.start}`,
+        shortBadge: upcoming.sched.start,
+        timeLabel: `${upcoming.sched.start}–${upcoming.sched.end}`,
+      };
     }
 
-    // Fallback to first uncompleted habit
+    // 3. Fallback to chronologically earliest still-open habit
     const first = uncompleted[0];
     return {
-      habit: first,
+      habit: first.habit,
       status: 'next',
       badgeText: 'Next',
       shortBadge: 'Next',
-      timeLabel: 'Next pending'
+      timeLabel: 'Next pending',
     };
   };
 

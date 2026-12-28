@@ -245,7 +245,7 @@ onMounted(loadDay);
           </button>
           <button
             type="button"
-            class="household-day__chip"
+            class="household-day__chip household-day__chip--weekly"
             :disabled="signalBusy || weeklyCheckInSentToday"
             @click="handleSendSignal(PARTNER_WEEKLY_CHECK_IN_PRESET.kind, PARTNER_WEEKLY_CHECK_IN_PRESET.code, PARTNER_WEEKLY_CHECK_IN_PRESET.label)"
           >
@@ -289,16 +289,12 @@ onMounted(loadDay);
 <style scoped>
 .household-day {
   display: grid;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid color-mix(in srgb, var(--cat-family) 24%, var(--surface-line));
-  border-radius: 16px;
-  background: linear-gradient(
-    145deg,
-    var(--surface-card),
-    color-mix(in srgb, var(--cat-family) 6%, var(--surface-card))
-  );
-  color: var(--text-primary);
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card, 18px);
+  background: var(--surface-1);
+  color: var(--ink-1);
 }
 
 .household-day__head {
@@ -312,9 +308,10 @@ onMounted(loadDay);
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--cat-family) 16%, var(--surface-card));
-  color: var(--cat-family-ink);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--accent-olive);
   flex-shrink: 0;
 }
 
@@ -347,19 +344,20 @@ onMounted(loadDay);
 }
 
 .household-day__person {
-  --person-accent: var(--cat-work);
-  --person-ink: var(--cat-work-ink);
+  --person-accent: var(--accent-olive);
+  --person-ink: var(--ink-2);
   display: grid;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--person-accent) 26%, var(--surface-line));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--person-accent) 6%, var(--surface-card));
+  align-content: start;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-row, 12px);
+  background: var(--surface-2);
 }
 
 .household-day__person--partner {
-  --person-accent: var(--cat-family);
-  --person-ink: var(--cat-family-ink);
+  --person-accent: var(--accent-olive);
+  --person-ink: var(--ink-2);
 }
 
 .household-day__person-top {
@@ -373,19 +371,20 @@ onMounted(loadDay);
 .household-day__person-label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   color: var(--person-ink);
-  font-size: 0.8rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .household-day__type-pill {
-  padding: 4px 8px;
+  padding: 3px 9px;
+  border: 1px solid var(--hairline);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--person-accent) 14%, var(--surface-card));
-  color: var(--person-ink);
+  background: var(--surface-1);
+  color: var(--ink-2);
   font-size: 0.72rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .household-day__status {
@@ -397,23 +396,25 @@ onMounted(loadDay);
   flex-shrink: 0;
   padding: 4px 10px;
   border-radius: 999px;
-  font-size: 0.85rem;
-  font-weight: 750;
+  font-size: 0.8125rem;
+  font-weight: 650;
 }
 
 .household-day__status--kept {
-  background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
+  background: var(--accent);
   color: var(--accent-ink);
 }
 
 .household-day__status--open {
-  background: color-mix(in srgb, var(--phase-morning) 18%, var(--surface-card));
-  color: var(--phase-morning-ink);
+  background: var(--surface-1);
+  border: 1px solid var(--hairline-strong);
+  color: var(--ink-1);
 }
 
 .household-day__status--muted {
-  background: var(--surface-wash);
-  color: var(--text-secondary);
+  background: var(--surface-1);
+  border: 1px solid var(--hairline);
+  color: var(--ink-2);
 }
 
 .household-day__controls {
@@ -552,21 +553,26 @@ onMounted(loadDay);
 .household-day__chip {
   min-height: 44px;
   padding: 6px 12px;
-  border: 1px solid var(--surface-line);
+  border: 1px solid var(--hairline-strong);
   border-radius: 999px;
-  background: var(--surface-card);
-  color: var(--text-primary);
+  background: var(--surface-1);
+  color: var(--ink-1);
   font: inherit;
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.household-day__chip--weekly {
+  width: fit-content;
+  align-self: flex-start;
 }
 
 .household-day__chip.is-on {
   background: var(--accent);
-  border-color: color-mix(in srgb, var(--tier-full) 48%, var(--surface-line));
-  color: var(--tier-full-ink);
+  border-color: var(--accent-olive-border);
+  color: var(--accent-ink);
 }
 
 .household-day__chip:disabled {

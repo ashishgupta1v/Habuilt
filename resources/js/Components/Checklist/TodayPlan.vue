@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   ArrowRight,
   Bell,
@@ -15,6 +15,7 @@ import {
   Sunrise,
 } from 'lucide-vue-next';
 import CheckInIndicator from './CheckInIndicator.vue';
+import { prefersReducedMotion } from '@/lib/calmMotion';
 import { getHabitCategory } from '@/Composables/useHabitsState';
 import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 import {
@@ -65,6 +66,48 @@ const householdOpen = ref(false);
 const activePhase = ref('all');
 const burstingHabitId = ref(null);
 let burstTimer = null;
+let flipPlugin = null;
+let gsapCore = null;
+let flipLoading = false;
+
+onMounted(() => {
+  if (prefersReducedMotion() || typeof window === 'undefined' || flipLoading) return;
+  flipLoading = true;
+  Promise.all([import('gsap'), import('gsap/Flip')])
+    .then(([gMod, fMod]) => {
+      const g = gMod.gsap || gMod.default || gMod;
+      const Flip = fMod.Flip || fMod.default || fMod;
+      if (g && Flip) {
+        g.registerPlugin(Flip);
+        gsapCore = g;
+        flipPlugin = Flip;
+      }
+    })
+    .catch(() => {});
+});
+
+function captureFlipTargets() {
+  if (!flipPlugin || !surface.value || prefersReducedMotion()) return null;
+  const rows = [...surface.value.querySelectorAll('.today-plan__sections [data-habit-id]')];
+  if (!rows.length || rows.length > 12) return null;
+  return flipPlugin.getState(rows);
+}
+
+async function selectPhaseFilter(nextId) {
+  const target = (activePhase.value === nextId && nextId !== 'all') ? 'all' : nextId;
+  if (target === activePhase.value) return;
+  const state = captureFlipTargets();
+  activePhase.value = target;
+  if (!state || !flipPlugin) return;
+  await nextTick();
+  flipPlugin.from(state, {
+    duration: 0.24,
+    ease: 'power3.out',
+    simple: true,
+    absolute: false,
+    onEnter: (els) => gsapCore?.fromTo(els, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.2, ease: 'power2.out', clearProps: 'transform,opacity' }),
+  });
+}
 
 const PHASE_ICON_MAP = {
   morning: Sunrise,
@@ -127,6 +170,30 @@ const goalTierSteps = computed(() => buildTodayTierSteps({
   points: props.points,
   thresholds: props.thresholds,
 }));
+
+const meterMax = computed(() => {
+  const fullStep = goalTierSteps.value.find((s) => s.id === 'full');
+  if (fullStep && fullStep.target > 0) return fullStep.target;
+  return Math.max(1, total.value);
+});
+
+const meterValue = computed(() => {
+  const fullStep = goalTierSteps.value.find((s) => s.id === 'full');
+  if (fullStep && fullStep.target > 0) return Math.min(Math.max(0, props.points), fullStep.target);
+  return props.checklist.kept.length;
+});
+
+const meterNotches = computed(() => {
+  const fullStep = goalTierSteps.value.find((s) => s.id === 'full');
+  if (!fullStep || fullStep.target <= 0) return [];
+  return goalTierSteps.value
+    .filter((step) => step.id !== 'full' && step.target > 0 && step.target < fullStep.target)
+    .map((step) => ({
+      id: step.id,
+      pct: Math.round((step.target / fullStep.target) * 1000) / 10,
+      reached: step.reached,
+    }));
+});
 
 const statusLabel = {
   saving: 'Saving',
@@ -293,12 +360,22 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
           <span class="today-plan__kept-status" role="status">{{ checklist.kept.length }} of {{ total }} kept</span>
           <span class="today-plan__points">{{ goalSummary.pointsLabel }} earned</span>
         </div>
-        <progress
-          class="today-plan__meter"
-          :max="total"
-          :value="checklist.kept.length"
-          aria-label="Habits kept today"
-        />
+        <div class="today-plan__meter-wrap">
+          <progress
+            class="today-plan__meter"
+            :max="meterMax"
+            :value="meterValue"
+            :aria-label="goalTierSteps.length > 0 ? 'Daily points progress' : 'Habits kept today'"
+          />
+          <span
+            v-for="notch in meterNotches"
+            :key="notch.id"
+            class="today-plan__meter-notch"
+            :class="{ 'is-reached': notch.reached }"
+            :style="{ left: `${notch.pct}%` }"
+            aria-hidden="true"
+          />
+        </div>
         <div v-if="goalTierSteps.length > 0" class="today-plan__tiers" role="group" aria-label="Daily point targets">
           <span class="today-plan__tiers-label">Point targets</span>
           <span
@@ -382,7 +459,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
             class="today-plan__filter-chip"
             :class="[`today-plan__filter-chip--${opt.id}`, { 'is-active': activePhase === opt.id }]"
             :aria-pressed="activePhase === opt.id"
-            @click="activePhase = (activePhase === opt.id && opt.id !== 'all') ? 'all' : opt.id"
+            @click="selectPhaseFilter(opt.id)"
           >
             <component :is="opt.icon" v-if="opt.icon" :size="15" aria-hidden="true" />
             <span>{{ opt.label }}</span>
@@ -405,7 +482,12 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
               </h2>
               <span class="today-plan__phase-count">{{ section.rows.length }} left</span>
             </div>
-            <ul role="list" class="today-plan__list" :aria-label="section.label || 'Next habit'">
+            <ul
+              role="list"
+              class="today-plan__list"
+              :class="section.isNext ? 'today-plan__list--next' : 'today-plan__list--phase'"
+              :aria-label="section.label || 'Next habit'"
+            >
               <li
                 v-for="{ habit, status, stackDepth } in section.rows"
                 :key="habit.id"
@@ -444,7 +526,10 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
                       <span class="today-plan__habit-head">
                         <span class="today-plan__habit-name">{{ displayHabitName(habit) }}</span>
                         <span class="today-plan__habit-meta">
-                          <span class="today-plan__habit-cat">{{ resolveHabitVisual(habit).label }}</span>
+                          <span class="today-plan__habit-cat">
+                            <span class="today-plan__cat-dot" aria-hidden="true"></span>
+                            <span>{{ resolveHabitVisual(habit).label }}</span>
+                          </span>
                           <span v-if="habitStart(habit)" class="today-plan__habit-time">{{ habitStart(habit) }}</span>
                           <span v-if="habitWeeklyBadge(habit)" class="today-plan__habit-weekly">{{ habitWeeklyBadge(habit) }}</span>
                           <span v-if="focusHabitIds.includes(String(habit.id))" class="today-plan__habit-focus">Focus</span>
@@ -556,7 +641,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
           id="today-kept-list"
           role="list"
           aria-label="Kept habits"
-          class="today-plan__list"
+          class="today-plan__list today-plan__list--phase"
         >
           <li v-for="{ habit, status } in checklist.kept" :key="habit.id">
             <div :class="{ 'today-plan__habit-wrap': rowIsFloor(habit) }">
@@ -738,43 +823,25 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
 
 .today-plan__summary {
   display: grid;
-  gap: 0.7rem;
-  padding: 1rem 1.1rem;
-  border: 1px solid var(--tp-border);
-  border-radius: 18px;
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--surface-card) 82%, var(--page-bg)),
-    color-mix(in srgb, var(--accent) 14%, var(--surface-card))
-  );
-  transition: background-color 200ms ease-out, border-color 200ms ease-out;
+  gap: 0.72rem;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card, 18px);
+  background: var(--surface-1);
+  transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 .today-plan__summary--light {
-  border-color: color-mix(in srgb, var(--tier-light) 35%, var(--surface-border));
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--tier-light) 12%, var(--surface-card)),
-    color-mix(in srgb, var(--accent) 22%, var(--surface-card))
-  );
+  border-color: color-mix(in srgb, var(--tier-light) 34%, var(--hairline));
 }
 
 .today-plan__summary--solid {
-  border-color: color-mix(in srgb, var(--tier-solid) 35%, var(--surface-border));
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--tier-solid) 11%, var(--surface-card)),
-    color-mix(in srgb, var(--accent) 28%, var(--surface-card))
-  );
+  border-color: color-mix(in srgb, var(--tier-solid) 34%, var(--hairline));
 }
 
 .today-plan__summary--full {
-  border-color: color-mix(in srgb, var(--tier-full) 44%, var(--surface-border));
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--tier-full) 14%, var(--surface-card)),
-    color-mix(in srgb, var(--accent) 48%, var(--surface-card))
-  );
+  border-color: var(--accent-olive-border);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-1));
 }
 
 .today-plan__summary-row {
@@ -787,42 +854,65 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
 
 .today-plan__kept-status {
   font-size: 0.96rem;
-  font-weight: 750;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
 .today-plan__points {
-  color: var(--tp-muted);
-  font-size: 0.875rem;
-  font-weight: 700;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.today-plan__meter-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
 }
 
 .today-plan__meter {
   appearance: none;
   display: block;
   width: 100%;
-  height: 0.58rem;
+  height: 0.5rem;
   overflow: hidden;
   border: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface-wash) 80%, var(--surface-card));
+  background: var(--surface-2);
   color: var(--tier-full);
 }
 
 .today-plan__meter::-webkit-progress-bar {
   border-radius: inherit;
-  background: color-mix(in srgb, var(--surface-wash) 80%, var(--surface-card));
+  background: var(--surface-2);
 }
 
 .today-plan__meter::-webkit-progress-value {
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid), var(--tier-full));
+  background: var(--accent-olive);
 }
 
 .today-plan__meter::-moz-progress-bar {
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--tier-light), var(--tier-solid), var(--tier-full));
+  background: var(--accent-olive);
+}
+
+.today-plan__meter-notch {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--surface-1);
+  pointer-events: none;
+  transform: translateX(-50%);
+  box-shadow: 0 0 0 1px var(--hairline-strong);
+}
+
+.today-plan__meter-notch.is-reached {
+  background: var(--accent);
 }
 
 .today-plan__tiers {
@@ -961,14 +1051,39 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   margin-top: 1.25rem;
 }
 
-.today-plan__sections,
+.today-plan__sections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+}
+
 .today-plan__list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.55rem;
+  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.today-plan__list--phase {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card, 18px);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+
+.today-plan__list--phase > li + li {
+  border-top: 1px solid var(--hairline);
+}
+
+.today-plan__list--next > li {
+  border: 1px solid var(--accent-olive-border);
+  border-radius: var(--radius-card, 18px);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-1));
+  overflow: hidden;
 }
 
 .today-plan__phase-head {
@@ -977,13 +1092,12 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 0.7rem;
-  margin-bottom: 0.55rem;
-  padding: 0.35rem 0.4rem 0.2rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--phase-accent) 22%, var(--surface-border));
-  color: var(--phase-ink);
-  font-size: 0.825rem;
-  font-weight: 750;
+  margin-top: 0.2rem;
+  margin-bottom: 0.45rem;
+  padding: 0 0.2rem;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  font-weight: 650;
 }
 
 .today-plan__phase-head--morning {
@@ -1025,16 +1139,14 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
 }
 
 .today-plan__phase-count {
-  padding: 0.1rem 0.48rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--phase-accent) 12%, var(--surface-card));
-  color: var(--phase-ink);
-  font-size: 0.74rem;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
 .today-plan__spotlight-item {
-  margin-bottom: 0.25rem;
+  margin-bottom: 0;
 }
 
 .today-plan__habit,
@@ -1052,40 +1164,32 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   width: 100%;
   align-items: center;
   gap: 0.85rem;
-  padding: 0.85rem 0.95rem;
-  border: 1.5px solid color-mix(in srgb, var(--row-accent, var(--tp-border)) 28%, var(--surface-border));
-  border-radius: 15px;
-  background: color-mix(in srgb, var(--row-accent, var(--surface-card)) 6%, var(--surface-card));
+  padding: 0.82rem 1rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   text-align: left;
-  transition: background-color 150ms ease-out, border-color 150ms ease-out, transform 120ms var(--spring-smooth), box-shadow 150ms ease-out;
+  transition: background-color 140ms ease-out, opacity 140ms ease-out, transform 120ms var(--spring-smooth);
 }
 
 .today-plan__habit:hover:not([aria-disabled='true']) {
-  border-color: color-mix(in srgb, var(--row-accent, var(--tp-border-strong)) 58%, var(--surface-border));
-  background: color-mix(in srgb, var(--row-accent, var(--surface-card)) 10%, var(--surface-card));
-  box-shadow: var(--card-elev-1);
-  transform: translateY(-1px);
+  background: var(--surface-2);
 }
 
 .today-plan__habit:hover:not([aria-disabled='true']) :deep(.check-in-indicator) {
-  transform: scale(1.06);
+  border-color: var(--ink-2);
 }
 
 .today-plan__habit:active:not([aria-disabled='true']) {
-  transform: scale(0.985);
+  transform: scale(0.992);
 }
 
 .today-plan__habit.is-next {
-  border-color: color-mix(in srgb, var(--row-accent, var(--tier-light)) 52%, var(--surface-border));
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--row-accent, var(--tier-light)) 14%, var(--surface-card)),
-    color-mix(in srgb, var(--accent) 24%, var(--surface-card))
-  );
+  background: transparent;
 }
 
 .today-plan__habit.is-next:hover:not([aria-disabled='true']) {
-  border-color: var(--row-accent, var(--tp-fill));
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-1));
 }
 
 .today-plan__habit.is-bursting {
@@ -1104,13 +1208,20 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   }
 }
 
+.today-plan__habit.is-partial {
+  background: color-mix(in srgb, var(--tier-solid) 6%, var(--surface-1));
+}
+
+.today-plan__habit.is-kept.is-floor {
+  background: color-mix(in srgb, var(--tier-light) 8%, var(--surface-1));
+}
+
 .today-plan__habit.is-failed {
-  border-color: var(--tp-danger-border);
   background: var(--tp-danger-bg);
 }
 
 .today-plan__habit.is-kept {
-  background: color-mix(in srgb, var(--row-accent, var(--semantic-success)) 6%, var(--surface-wash));
+  background: transparent;
 }
 
 .today-plan__habit.is-kept .today-plan__habit-name {
@@ -1154,20 +1265,35 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
 }
 
 .today-plan__habit-cat {
-  padding: 0.14rem 0.5rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--row-accent, var(--cat-ops)) 14%, var(--surface-card));
-  color: var(--row-ink, var(--text-primary));
-  font-size: 0.72rem;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  font-weight: 500;
   white-space: nowrap;
 }
 
-.today-plan__habit-time,
+.today-plan__cat-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--row-accent, var(--cat-ops));
+  flex-shrink: 0;
+}
+
+.today-plan__habit-time {
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .today-plan__habit-weekly,
 .today-plan__habit-pts {
-  color: var(--tp-muted);
-  font-size: 0.8125rem;
+  color: var(--ink-2);
+  font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1273,12 +1399,12 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
-  padding-left: 3.5rem;
+  padding: 0 1rem 0.82rem 3.45rem;
 }
 
 @media (max-width: 480px) {
   .today-plan__quick-actions {
-    padding-left: 0.95rem;
+    padding: 0 0.85rem 0.75rem 0.85rem;
   }
 }
 
@@ -1355,7 +1481,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
 .today-plan__next.is-due {
   border-color: var(--tp-lime-border);
   background: var(--tp-lime);
-  color: var(--tp-ink);
+  color: var(--accent-ink);
 }
 
 .today-plan__habit-note,
@@ -1464,7 +1590,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
 .today-plan__stack-btn {
   border: 1px solid var(--tp-lime-border);
   background: var(--tp-lime);
-  color: var(--tp-ink);
+  color: var(--accent-ink);
 }
 
 .today-plan__stack-dismiss {
@@ -1583,7 +1709,7 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   border: 1px solid var(--tp-lime-border);
   border-radius: 12px;
   background: var(--tp-lime);
-  color: var(--tp-ink);
+  color: var(--accent-ink);
   font-weight: 700;
   transition: background-color 140ms ease-out, transform 110ms ease-out;
 }
