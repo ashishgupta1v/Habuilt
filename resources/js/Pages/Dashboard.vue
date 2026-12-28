@@ -4779,6 +4779,38 @@ const handleQuickAddReward = async (starter) => {
   showToast(`Added: ${entry.item}`);
 };
 
+const handleQuickAddStarterSet = async () => {
+  if (rewardsSaving.value || (rewards.value || []).length > 0) return;
+  const starterCatalog = CALM_DEFAULT_REWARDS.map((reward, index) => ({
+    id: reward.id || `reward-starter-${index}`,
+    item: String(reward.item).trim(),
+    cost: Math.max(1, Number(reward.cost) || 4),
+    is_favorite: false,
+    kind: reward.kind === 'rest' || reward.kind === 'active' ? reward.kind : null,
+  }));
+  if (isGuestActive.value) {
+    rewards.value = starterCatalog;
+    saveState();
+    showToast(`Added ${starterCatalog.length} starter rewards`);
+    return;
+  }
+  rewardsSaving.value = true;
+  let saved;
+  try {
+    saved = await saveRewardCatalogToServer(starterCatalog);
+  } catch {
+    saved = null;
+  } finally {
+    rewardsSaving.value = false;
+  }
+  if (!saved) {
+    showToast('Could not add starter rewards right now.');
+    return;
+  }
+  saveState();
+  showToast(`Added ${starterCatalog.length} starter rewards`);
+};
+
 const handleToggleRewardFavorite = async (reward) => {
   if (!reward?.id || rewardFavoriteSavingId.value) return;
   const targetId = String(reward.id);
@@ -5777,6 +5809,7 @@ onBeforeUnmount(() => {
           @redeem-reward="handleRedeemReward"
           @toggle-favorite="handleToggleRewardFavorite"
           @quick-add-reward="handleQuickAddReward"
+          @quick-add-starter-set="handleQuickAddStarterSet"
           @dismiss-receipt="lastClaimedReward = null"
         />
       </section>
