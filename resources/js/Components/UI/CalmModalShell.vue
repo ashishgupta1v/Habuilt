@@ -9,8 +9,11 @@ const props = defineProps({
   subtitle: { type: String, default: '' },
   ariaLabel: { type: String, default: '' },
   maxWidth: { type: String, default: '560px' },
+  maxHeight: { type: String, default: '' },
   closeLabel: { type: String, default: 'Close dialog' },
   showClose: { type: Boolean, default: true },
+  initialFocusSelector: { type: String, default: '' },
+  surfaceStyle: { type: Object, default: null },
   fallbackFocus: { type: Function, default: null },
 });
 
@@ -21,6 +24,7 @@ const subtitleId = `calm-modal-subtitle-${useId()}`;
 const { dialog, initialFocus, keepTabInside } = useDialogFocus(
   () => props.open,
   () => (typeof props.fallbackFocus === 'function' ? props.fallbackFocus() : null),
+  () => props.initialFocusSelector || '',
 );
 
 function handleKeydown(event) {
@@ -69,7 +73,11 @@ onBeforeUnmount(() => {
           :aria-label="ariaLabel || undefined"
           :aria-labelledby="ariaLabel ? undefined : titleId"
           :aria-describedby="subtitle ? subtitleId : undefined"
-          :style="{ maxWidth }"
+          :style="{
+            ...(surfaceStyle || {}),
+            maxWidth,
+            ...(maxHeight ? { maxHeight } : {}),
+          }"
         >
           <header class="calm-modal__head">
             <div class="calm-modal__title-wrap">

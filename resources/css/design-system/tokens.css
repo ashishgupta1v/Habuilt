@@ -439,7 +439,7 @@ html[data-theme='dark'][data-contrast='high'] :is(button, a, input, select, text
   outline-offset: 2px !important;
 }
 
-html[data-contrast='high'] :is(.today-plan__habit, .mobile-daily__card, .today-plan__summary, .habits-day-card, .pset-dialog, .habit-modal-card, .calm-card) {
+html[data-contrast='high'] :is(.today-plan__habit, .mobile-daily__card, .today-plan__summary, .habits-day-card, .pset-dialog, .habit-modal-card, .calm-modal__surface, .calm-card) {
   border-width: 2px !important;
   box-shadow: none !important;
 }

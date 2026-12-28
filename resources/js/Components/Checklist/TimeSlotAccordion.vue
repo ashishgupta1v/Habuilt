@@ -63,10 +63,10 @@ function slotIcon(slot) {
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  margin-top: 20px;
-  margin-bottom: 8px;
-  padding-top: 12px;
-  border-top: 1px solid color-mix(in srgb, var(--slot-accent) 20%, var(--surface-border));
+  margin-top: 18px;
+  margin-bottom: 6px;
+  padding-top: 4px;
+  border-top: 0;
 }
 
 .habit-slot--morning {
@@ -87,8 +87,6 @@ function slotIcon(slot) {
 
 .habit-slot:first-of-type {
   margin-top: 4px;
-  padding-top: 4px;
-  border-top: 0;
 }
 
 .habit-slot__name {
@@ -101,7 +99,7 @@ function slotIcon(slot) {
   padding: 4px 0;
   border: 0;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--ink-1);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -116,10 +114,11 @@ function slotIcon(slot) {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--hairline);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--slot-accent) 16%, var(--surface-card));
+  background: var(--surface-1);
   color: var(--slot-ink);
 }
 
@@ -131,22 +130,21 @@ function slotIcon(slot) {
 }
 
 .habit-slot__name strong {
-  font-size: 0.98rem;
-  font-weight: 750;
+  font-size: 0.9375rem;
+  font-weight: 700;
   letter-spacing: -0.015em;
 }
 
 .habit-slot__name small {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--slot-accent) 11%, var(--surface-card));
-  color: var(--slot-ink);
-  font-size: 0.78rem;
-  font-weight: 650;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .habit-slot__chevron {
-  color: var(--text-secondary);
+  color: var(--ink-3);
   flex-shrink: 0;
   transition: transform 0.16s ease;
 }
@@ -157,21 +155,20 @@ function slotIcon(slot) {
 
 .habit-slot__keep {
   min-height: 44px;
-  padding: 0 16px;
-  border: 1px solid color-mix(in srgb, var(--slot-accent) 32%, var(--surface-line));
+  padding: 0 14px;
+  border: 1px solid var(--hairline-strong);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--slot-accent) 8%, var(--surface-card));
-  color: var(--slot-ink);
+  background: var(--surface-1);
+  color: var(--ink-1);
   font: inherit;
   font-size: 0.8125rem;
-  font-weight: 650;
+  font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s var(--spring-smooth);
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s var(--spring-smooth);
 }
 
 .habit-slot__keep:hover {
-  background: color-mix(in srgb, var(--slot-accent) 18%, var(--surface-card));
-  border-color: color-mix(in srgb, var(--slot-accent) 55%, var(--surface-border));
+  background: var(--surface-2);
 }
 
 .habit-slot__keep:active {

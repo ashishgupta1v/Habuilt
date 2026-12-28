@@ -89,23 +89,37 @@ onMounted(() => heading.value?.focus());
 </template>
 
 <style scoped>
-.manage-list { display: grid; gap: 12px; max-width: 46rem; margin: 0 auto; }
+.manage-list { display: grid; gap: 14px; max-width: 46rem; margin: 0 auto; color: var(--ink-1); }
 .manage-list h1 {
   margin: 0;
-  font: 800 clamp(1.85rem, 6vw, 2.65rem)/1.1 var(--font-display, Urbanist, sans-serif);
-  letter-spacing: -.035em;
+  font: 700 clamp(1.85rem, 6vw, 2.5rem)/1.08 var(--font-display);
+  letter-spacing: var(--letter-spacing-tight);
 }
-.manage-list p { margin: 0; }
-.manage-list p { color: #50594b; }
-.manage-list__rows { padding: 0; margin: 0; list-style: none; }
-.manage-list__row { display: flex; align-items: center; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid #e0e4d7; }
+.manage-list p { margin: 0; color: var(--ink-2); }
+.manage-list__rows {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card, 18px);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+.manage-list__row {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.manage-list__row:last-child { border-bottom: 0; }
 .manage-list__name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.manage-list__name small { display: block; color: #50594b; }
+.manage-list__name small { display: block; color: var(--ink-3); }
 .manage-list__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .manage-list__actions .btn { min-width: 44px; min-height: 44px; margin: 0; }
 .manage-list__row .manage-list__actions { flex: none; gap: 2px; }
 .manage-list__actions .manage-list__archive { min-width: 72px; padding-inline: 8px; }
-.manage-list__starters summary { display: list-item; align-content: center; min-height: 44px; cursor: pointer; }
+.manage-list__starters summary { display: list-item; align-content: center; min-height: 44px; cursor: pointer; color: var(--ink-1); font-weight: 600; }
 .manage-list__starters p { margin-block: 8px; }
 .manage-list__individual button { min-height: 44px; text-align: left; }
 .manage-list__footer {
@@ -113,9 +127,9 @@ onMounted(() => heading.value?.focus());
   z-index: 1;
   bottom: 0;
   justify-content: flex-end;
-  padding-block: 8px;
-  border-top: 1px solid #e0e4d7;
-  background: #f6f7ef;
+  padding-block: 10px;
+  border-top: 1px solid var(--hairline);
+  background: var(--canvas);
 }
 .manage-list :is(button, summary) { scroll-margin-block-end: 70px; }
 @media (max-width: 767px) {

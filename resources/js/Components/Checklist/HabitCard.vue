@@ -219,6 +219,27 @@ const categoryVisual = computed(() => {
   return resolveCategoryAppearance(catId, meta);
 });
 
+const compactScheduleLabel = computed(() => {
+  const s = props.habit?.scheduleType || 'daily';
+  if (props.habit?.scheduleLabel) {
+    return String(props.habit.scheduleLabel)
+      .replace(/\s+per\s+week/i, '/wk')
+      .replace(/^(\d+)x\/wk/i, '$1x/wk');
+  }
+  if (s === 'weekdays') return 'Weekdays';
+  if (s === 'custom') return 'Custom';
+  if (s === 'weekly') {
+    const t = Math.max(1, Number(props.habit?.weeklyTarget) || 1);
+    return `${t}x/wk`;
+  }
+  return 'Daily';
+});
+
+const metaPillLabel = computed(() => {
+  const pts = `${displayPoints.value} ${displayPoints.value === 1 ? 'pt' : 'pts'}`;
+  return `${compactScheduleLabel.value}, ${pts}`;
+});
+
 const cardDynamicStyle = computed(() => ({
   '--row-accent': categoryVisual.value.accentVar,
   '--row-ink': categoryVisual.value.inkVar,
@@ -286,7 +307,10 @@ const cardDynamicStyle = computed(() => ({
           <span class="mobile-daily__card-name">{{ parsedHabitLabel.title }}</span>
         </div>
         <span class="mobile-daily__card-meta">
-          <span class="habit-category-pill">{{ categoryVisual.label }}</span>
+          <span class="habit-category-pill">
+            <span class="habit-category-dot" aria-hidden="true"></span>
+            <span>{{ categoryVisual.label }}</span>
+          </span>
           <span v-if="mobileDayIsToday && isUpNext && !isDone" class="habit-row__next">
             <Clock class="icon-xs" aria-hidden="true" /> {{ upNextLabel }}
           </span>
@@ -420,12 +444,11 @@ const cardDynamicStyle = computed(() => ({
           class="habit-meta-pill mono-num"
           :class="{ 'is-custom-tier': tier > 1, 'is-open': tierDetailExpanded }"
           :aria-expanded="tierDetailExpanded"
-          :aria-label="`Habit scoring options for ${habit.name}: +${displayPoints} pt, Tier ${tier}`"
-          title="Change tier & points"
+          :aria-label="`Habit schedule and points for ${habit.name}: ${metaPillLabel}`"
+          title="Change schedule weight & points"
           @click.stop="emit('toggle-tier-detail')"
         >
-          <span>+{{ displayPoints }} pt{{ displayPoints !== 1 ? 's' : '' }}</span>
-          <span class="habit-meta-pill__tier">T{{ tier }}</span>
+          <span>{{ metaPillLabel }}</span>
         </button>
 
         <button
@@ -474,52 +497,44 @@ const cardDynamicStyle = computed(() => ({
 
 <style scoped>
 .habit-card-wrapper {
-  border-radius: 16px;
+  border-radius: 0;
 }
 
 .mobile-daily__card {
-  display: flex !important;
-  align-items: flex-start !important;
-  gap: 8px !important;
-  padding: 8px 12px 8px 8px !important;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px 10px 8px;
   min-height: 60px;
-  margin-bottom: 0 !important;
-  border: 1.5px solid color-mix(in srgb, var(--row-accent, var(--surface-line)) 28%, var(--surface-line)) !important;
-  border-radius: 16px !important;
-  background: color-mix(in srgb, var(--row-accent, var(--surface-card)) 6%, var(--surface-card)) !important;
-  box-shadow: none !important;
-  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s var(--spring-smooth) !important;
+  margin-bottom: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: background-color 0.14s ease, transform 0.14s var(--spring-smooth);
 }
 
 .mobile-daily__card:hover {
-  transform: translateY(-1px) !important;
-  border-color: color-mix(in srgb, var(--row-accent, var(--surface-line)) 58%, var(--surface-line)) !important;
-  background: color-mix(in srgb, var(--row-accent, var(--surface-card)) 10%, var(--surface-card)) !important;
-  box-shadow: var(--card-elev-1) !important;
+  transform: none;
+  background: var(--surface-2);
 }
 
 .mobile-daily__card:active {
-  transform: scale(0.992) !important;
+  transform: scale(0.994);
 }
 
 .mobile-daily__card--done {
-  background: color-mix(in srgb, var(--row-accent, var(--accent)) 8%, var(--surface-wash)) !important;
-  border-color: color-mix(in srgb, var(--tier-full) 34%, var(--surface-line)) !important;
+  background: transparent;
 }
 
 .mobile-daily__card--done .mobile-daily__card-name {
-  color: var(--text-secondary) !important;
+  color: var(--ink-3);
   text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--row-accent, var(--semantic-success)) 55%, var(--surface-line));
+  text-decoration-color: var(--hairline-strong);
 }
 
 .mobile-daily__card--up-next {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--row-accent, var(--tier-light)) 14%, var(--surface-card)),
-    color-mix(in srgb, var(--accent) 24%, var(--surface-card))
-  ) !important;
-  border-color: color-mix(in srgb, var(--row-accent, var(--tier-light)) 52%, var(--surface-line)) !important;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
 }
 
 .mobile-daily__card-check-btn {
@@ -562,18 +577,19 @@ const cardDynamicStyle = computed(() => ({
 
 .habit-row__time {
   flex: 0 0 3.1rem;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
-  font-weight: 650;
-  color: var(--text-secondary);
-  letter-spacing: 0.01em;
+  font-weight: 500;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .mobile-daily__card-name {
-  font-size: 0.92rem !important;
-  font-weight: 650 !important;
-  color: var(--text-primary) !important;
-  line-height: 1.35 !important;
-  letter-spacing: -0.01em !important;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink-1);
+  line-height: 1.35;
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 
@@ -587,12 +603,18 @@ const cardDynamicStyle = computed(() => ({
 .habit-category-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  gap: 5px;
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.habit-category-dot {
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--row-accent, var(--cat-ops)) 14%, var(--surface-card));
-  color: var(--row-ink, var(--text-primary));
-  font-size: 0.72rem;
-  font-weight: 700;
+  background: var(--row-accent, var(--cat-ops));
+  flex-shrink: 0;
 }
 
 .habit-row__next {
@@ -648,13 +670,11 @@ const cardDynamicStyle = computed(() => ({
 }
 
 .mobile-daily__card--partial {
-  border-color: color-mix(in srgb, var(--tier-solid) 46%, var(--surface-line)) !important;
-  background: color-mix(in srgb, var(--tier-solid) 7%, var(--surface-card)) !important;
+  background: color-mix(in srgb, var(--tier-solid) 6%, var(--surface-1));
 }
 
 .mobile-daily__card--floor {
-  border-color: color-mix(in srgb, var(--tier-light) 46%, var(--surface-line)) !important;
-  background: color-mix(in srgb, var(--tier-light) 10%, var(--surface-card)) !important;
+  background: color-mix(in srgb, var(--tier-light) 8%, var(--surface-1));
 }
 
 .habit-progress-wrap {
@@ -746,25 +766,27 @@ const cardDynamicStyle = computed(() => ({
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-height: 44px;
-  padding: 0 12px;
-  margin-right: 4px;
+  padding: 0 11px;
+  margin-right: 2px;
   border-radius: 999px;
-  border: 1px solid var(--surface-border);
-  background: var(--page-bg);
-  color: var(--text-secondary);
-  font-size: 0.75rem;
-  font-weight: 650;
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s var(--spring-smooth);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s var(--spring-smooth);
 }
 
 .habit-meta-pill:hover,
 .habit-meta-pill.is-open {
-  background: color-mix(in srgb, var(--row-accent, var(--accent)) 18%, var(--surface-card));
-  border-color: color-mix(in srgb, var(--row-accent, var(--semantic-success)) 48%, var(--surface-border));
-  color: var(--text-primary);
+  background: var(--canvas);
+  border-color: var(--hairline-strong);
+  color: var(--ink-1);
 }
 
 .habit-meta-pill:active {
@@ -772,14 +794,9 @@ const cardDynamicStyle = computed(() => ({
 }
 
 .habit-meta-pill.is-custom-tier {
-  background: color-mix(in srgb, var(--accent) 42%, var(--surface-card));
-  border-color: color-mix(in srgb, var(--semantic-success) 40%, var(--surface-line));
-  color: var(--text-primary);
-}
-
-.habit-meta-pill__tier {
-  padding-left: 8px;
-  border-left: 1px solid var(--surface-line);
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface-2));
+  border-color: var(--accent-olive-border);
+  color: var(--ink-1);
 }
 
 .habit-action-btn {

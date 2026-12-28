@@ -6376,8 +6376,8 @@ onBeforeUnmount(() => {
   gap: 3px;
   padding: 2px;
   margin-bottom: 0;
-  background: var(--surface-card);
-  border: 1px solid #dce1d3;
+  background: var(--surface-1);
+  border: 1px solid var(--hairline);
   border-radius: 12px;
 }
 .habits-views button {
@@ -6386,12 +6386,16 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 9px;
   background: transparent;
-  color: inherit;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.habits-views [aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
   font-weight: 650;
 }
-.habits-views [aria-pressed='true'] { background: #d9f27a; }
 .habits-views button:focus-visible,
-#habits [aria-label='Habit list']:focus-visible { outline: 2px solid #435a1e; outline-offset: 2px; }
+#habits [aria-label='Habit list']:focus-visible { outline: 2px solid var(--ink-1); outline-offset: 2px; }
 .calm-page__head {
   display: flex;
   flex-wrap: wrap;

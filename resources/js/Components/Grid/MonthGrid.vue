@@ -163,18 +163,18 @@ function moveDayFocus(event, day) {
 }
 
 .habit-calendar__swatch--low {
-  background: color-mix(in srgb, var(--phase-morning) 26%, var(--surface-card));
-  border-color: color-mix(in srgb, var(--phase-morning) 45%, var(--surface-line));
+  background: color-mix(in srgb, var(--accent-olive) 18%, var(--surface-1));
+  border-color: color-mix(in srgb, var(--accent-olive) 32%, var(--hairline));
 }
 
 .habit-calendar__swatch--mid {
-  background: color-mix(in srgb, var(--tier-solid) 24%, var(--accent));
-  border-color: color-mix(in srgb, var(--tier-solid) 42%, var(--surface-line));
+  background: color-mix(in srgb, var(--accent-olive) 40%, var(--surface-1));
+  border-color: color-mix(in srgb, var(--accent-olive) 50%, var(--hairline));
 }
 
 .habit-calendar__swatch--high {
-  background: color-mix(in srgb, var(--tier-full) 28%, var(--accent));
-  border-color: color-mix(in srgb, var(--tier-full) 52%, var(--surface-line));
+  background: var(--accent);
+  border-color: var(--accent-olive-border);
 }
 
 .habit-calendar__days {
@@ -185,9 +185,9 @@ function moveDayFocus(event, day) {
 
 .habit-calendar__weekday {
   text-align: center;
-  color: var(--text-secondary);
+  color: var(--ink-3);
   font-size: 0.75rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .habit-calendar__day {
@@ -197,19 +197,22 @@ function moveDayFocus(event, day) {
   min-width: 0;
   min-height: 48px;
   padding: 4px 0;
-  background: var(--surface-card);
-  border: 1px solid var(--surface-line);
-  border-radius: 10px;
-  color: var(--text-primary);
-  font-weight: 650;
+  background: var(--surface-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-row, 12px);
+  color: var(--ink-1);
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1.15;
   cursor: pointer;
-  transition: transform 0.12s var(--spring-smooth), background-color 0.15s ease, border-color 0.15s ease;
+  transition: transform 0.12s var(--spring-smooth), background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .habit-calendar__day:hover:not(:disabled) {
   transform: translateY(-1px);
-  border-color: var(--text-primary);
+  border-color: var(--hairline-strong);
 }
 
 .habit-calendar__day:active:not(:disabled) {
@@ -217,38 +220,45 @@ function moveDayFocus(event, day) {
 }
 
 .habit-calendar__day small {
-  color: var(--text-secondary);
-  font-size: 0.7rem;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
 }
 
 .habit-calendar__day--low {
-  background: color-mix(in srgb, var(--phase-morning) 22%, var(--surface-card));
-  border-color: color-mix(in srgb, var(--phase-morning) 42%, var(--surface-line));
+  background: color-mix(in srgb, var(--accent-olive) 14%, var(--surface-1));
+  border-color: color-mix(in srgb, var(--accent-olive) 26%, var(--hairline));
 }
 
 .habit-calendar__day--mid {
-  background: color-mix(in srgb, var(--tier-solid) 20%, var(--accent));
-  border-color: color-mix(in srgb, var(--tier-solid) 40%, var(--surface-line));
+  background: color-mix(in srgb, var(--accent-olive) 32%, var(--surface-1));
+  border-color: color-mix(in srgb, var(--accent-olive) 44%, var(--hairline));
 }
 
 .habit-calendar__day--high {
-  background: color-mix(in srgb, var(--tier-full) 26%, var(--accent));
-  border-color: color-mix(in srgb, var(--tier-full) 48%, var(--surface-line));
+  background: color-mix(in srgb, var(--accent) 68%, var(--surface-1));
+  border-color: var(--accent-olive-border);
+  color: var(--accent-ink);
+}
+
+.habit-calendar__day--high small {
+  color: var(--accent-ink);
 }
 
 .habit-calendar__day[aria-pressed='true'] {
-  background: linear-gradient(
-    145deg,
-    var(--accent),
-    color-mix(in srgb, var(--tier-full) 25%, var(--accent))
-  );
-  border-color: var(--semantic-success);
+  background: var(--accent);
+  border-color: var(--accent-olive-border);
+  color: var(--accent-ink);
   box-shadow: var(--card-elev-1);
 }
 
+.habit-calendar__day[aria-pressed='true'] small {
+  color: var(--accent-ink);
+}
+
 .habit-calendar__day[aria-current='date'] {
-  box-shadow: inset 0 0 0 2px var(--cat-work);
+  box-shadow: inset 0 0 0 2px var(--accent-olive);
 }
 
 .habit-calendar__day[aria-current='date'] > span {

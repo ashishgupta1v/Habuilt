@@ -453,15 +453,11 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
 }
 
 .habits-day-card {
-  background: linear-gradient(
-    145deg,
-    var(--surface-card),
-    color-mix(in srgb, var(--accent) 11%, var(--surface-card))
-  );
-  border: 1px solid var(--surface-line);
-  border-radius: 18px;
-  padding: 12px 16px;
-  margin-bottom: 12px;
+  background: var(--surface-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card, 18px);
+  padding: 14px 16px;
+  margin-bottom: 14px;
 }
 
 .habits-day-card__top {
@@ -528,10 +524,10 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
 .habits-day-card__today {
   padding: 4px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 75%, var(--tier-full));
-  color: var(--text-primary);
+  background: var(--accent);
+  color: var(--accent-ink);
   font-size: 0.72rem;
-  font-weight: 750;
+  font-weight: 700;
 }
 
 .habits-day-card__jump {
@@ -656,19 +652,15 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
 }
 
 .mobile-daily .mobile-week-strip__pill--selected {
-  background: linear-gradient(
-    145deg,
-    var(--accent),
-    color-mix(in srgb, var(--tier-full) 24%, var(--accent))
-  ) !important;
-  color: var(--text-primary) !important;
-  border-color: color-mix(in srgb, var(--semantic-success) 52%, var(--surface-border));
-  box-shadow: none !important;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent-olive-border);
+  box-shadow: none;
 }
 
 .mobile-daily .mobile-week-strip__pill--selected .mobile-week-strip__dow,
 .mobile-daily .mobile-week-strip__pill--selected .mobile-week-strip__num {
-  color: var(--text-primary);
+  color: var(--accent-ink);
 }
 
 .mobile-daily .mobile-week-strip__dot {
@@ -747,7 +739,15 @@ const dayProgressTotal = computed(() => Math.max(1, Number(props.timeSlotCounts?
 
 .mobile-daily__slot {
   display: grid;
-  gap: 8px;
+  gap: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card, 18px);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+
+.mobile-daily__slot > :deep(.habit-card-wrapper + .habit-card-wrapper) {
+  border-top: 1px solid var(--hairline);
 }
 
 .habits-search-row {

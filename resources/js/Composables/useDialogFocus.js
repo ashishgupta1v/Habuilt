@@ -1,6 +1,6 @@
 import { nextTick, ref, watch } from 'vue';
 
-export function useDialogFocus(isOpen, fallbackTarget) {
+export function useDialogFocus(isOpen, fallbackTarget, initialFocusSelector = null) {
   const dialog = ref(null);
   const initialFocus = ref(null);
   let opener;
@@ -11,7 +11,9 @@ export function useDialogFocus(isOpen, fallbackTarget) {
     await nextTick();
     if (open !== isOpen()) return;
     if (open) {
-      initialFocus.value?.focus({ preventScroll: true });
+      const selector = typeof initialFocusSelector === 'function' ? initialFocusSelector() : initialFocusSelector;
+      const customTarget = selector && dialog.value ? dialog.value.querySelector(selector) : null;
+      (customTarget || initialFocus.value)?.focus({ preventScroll: true });
     } else {
       const target = opener?.isConnected && opener !== document.body ? opener : fallbackTarget();
       target?.focus({ preventScroll: true });
