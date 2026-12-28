@@ -1221,7 +1221,7 @@ def check_review_habit_suggestions(browser, url):
         draft = review.get_by_role("button", name="Use as draft", exact=True)
         disclosure = review.locator("details.week-habits-disclosure")
         disclosure.locator("summary").click()
-        expect(disclosure.get_by_text("0/1 kept · 1 open today", exact=True)).to_be_visible()
+        expect(disclosure.get_by_text("0/1 kept, 1 open today", exact=True)).to_be_visible()
         expect(draft).to_have_count(0)
 
         page.clock.set_fixed_time(FIXED_TIME + timedelta(days=1))
@@ -1230,8 +1230,8 @@ def check_review_habit_suggestions(browser, url):
         expect(draft).to_be_visible()
         if disclosure.get_attribute("open") is None:
             disclosure.locator("summary").click()
-        expect(disclosure.get_by_text("0/2 kept · 1 missed · 1 open today", exact=True)).to_be_visible()
-        expect(disclosure.get_by_text("1/2 kept · 1 open today", exact=True)).to_be_visible()
+        expect(disclosure.get_by_text("0/2 kept, 1 missed, 1 open today", exact=True)).to_be_visible()
+        expect(disclosure.get_by_text("1/2 kept, 1 open today", exact=True)).to_be_visible()
         field.fill("My own private plan")
         expect(draft).to_have_count(0)
         expect(field).to_have_value("My own private plan")
@@ -2284,9 +2284,9 @@ def check_weekly_experiment(browser, url):
         review = page.locator("#weekly-review")
 
         # Delta row & Keep doing highlight
-        expect(review.locator(".week-delta")).to_contain_text("+1 kept vs. last week (3 vs. 2, first 3 days)")
-        expect(review.locator(".week-delta")).to_contain_text("Last week full: 5 kept")
-        expect(review.locator(".week-keep-doing")).to_contain_text("Walk outside")
+        expect(review.locator(".week-hero__delta")).to_contain_text("+1 kept vs. last week (3 vs. 2, first 3 days)")
+        expect(review.locator(".week-hero__delta")).to_contain_text("Last week full: 5 kept")
+        expect(review.locator(".week-hero__keep-doing")).to_contain_text("Walk outside")
 
         # Draft an unsaved reflection note, then apply Pause 1 week and verify note survives.
         note = review.get_by_label("What will you try next week?")

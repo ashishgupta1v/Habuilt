@@ -109,7 +109,12 @@ test('buildPrivateReviewInsight hides week-over-week delta when schedule history
 });
 
 test('SundayReview wires Private review assistant with privacy note and calm tokens', () => {
-  const src = fs.readFileSync('resources/js/Components/Review/SundayReview.vue', 'utf8');
+  const src = [
+    'SundayReview.vue',
+    'ReviewHeroCard.vue',
+    'ReviewExperimentCard.vue',
+    'ReviewNotesCard.vue',
+  ].map((file) => fs.readFileSync(`resources/js/Components/Review/${file}`, 'utf8')).join('\n');
   assert.match(src, /buildPrivateReviewInsight/);
   assert.match(src, /Private review assistant/);
   assert.match(src, /Use suggestion/);

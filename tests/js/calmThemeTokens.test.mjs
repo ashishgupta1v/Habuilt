@@ -99,10 +99,12 @@ test('HabitFormModal follows Calm Ivory tokens, flat timing, and accessible cont
 });
 
 test('SundayReview uses Calm Ivory tokens, daily week strip, and accessible save/checklist controls', () => {
-  const review = readFileSync(
-    new URL('../../resources/js/Components/Review/SundayReview.vue', import.meta.url),
-    'utf8',
-  );
+  const review = [
+    'SundayReview.vue',
+    'ReviewHeroCard.vue',
+    'ReviewExperimentCard.vue',
+    'ReviewNotesCard.vue',
+  ].map((file) => readFileSync(new URL(`../../resources/js/Components/Review/${file}`, import.meta.url), 'utf8')).join('\n');
   const dashboard = readFileSync(new URL('../../resources/js/Pages/Dashboard.vue', import.meta.url), 'utf8');
 
   assert.match(review, /week-summary__days/);
@@ -218,6 +220,9 @@ test('Today, Habits, Calendar, and Rewards use Warm Multi-Accent Calm tokens cle
 test('Review and Insights use Warm Multi-Accent Calm tokens and native progress meters', () => {
   const files = [
     '../../resources/js/Components/Review/SundayReview.vue',
+    '../../resources/js/Components/Review/ReviewHeroCard.vue',
+    '../../resources/js/Components/Review/ReviewExperimentCard.vue',
+    '../../resources/js/Components/Review/ReviewNotesCard.vue',
     '../../resources/js/Components/Analytics/PerformanceAnalytics.vue',
     '../../resources/js/Components/Intelligence/ZoetiCoachAdherenceHud.vue',
     '../../resources/js/Components/Intelligence/InsightsToolsCard.vue',
@@ -229,7 +234,12 @@ test('Review and Insights use Warm Multi-Accent Calm tokens and native progress 
     assert.match(src, /prefers-reduced-motion:\s*reduce/, file);
   }
 
-  const review = readFileSync(new URL('../../resources/js/Components/Review/SundayReview.vue', import.meta.url), 'utf8');
+  const review = [
+    'SundayReview.vue',
+    'ReviewHeroCard.vue',
+    'ReviewExperimentCard.vue',
+    'ReviewNotesCard.vue',
+  ].map((file) => readFileSync(new URL(`../../resources/js/Components/Review/${file}`, import.meta.url), 'utf8')).join('\n');
   const pa = readFileSync(new URL('../../resources/js/Components/Analytics/PerformanceAnalytics.vue', import.meta.url), 'utf8');
   const hud = readFileSync(new URL('../../resources/js/Components/Intelligence/ZoetiCoachAdherenceHud.vue', import.meta.url), 'utf8');
   const cockpit = readFileSync(new URL('../../resources/js/Components/Intelligence/InsightsToolsCard.vue', import.meta.url), 'utf8');
@@ -331,7 +341,12 @@ test('Phase 2 unifies slot labels, promotes primary CTAs, and aligns copy across
   const todayChecklist = readFileSync(new URL('../../resources/js/Components/Checklist/TodayChecklist.vue', import.meta.url), 'utf8');
   const todayPlan = readFileSync(new URL('../../resources/js/Components/Checklist/TodayPlan.vue', import.meta.url), 'utf8');
   const focus = readFileSync(new URL('../../resources/js/Components/Focus/DeepWorkStation.vue', import.meta.url), 'utf8');
-  const review = readFileSync(new URL('../../resources/js/Components/Review/SundayReview.vue', import.meta.url), 'utf8');
+  const review = [
+    'SundayReview.vue',
+    'ReviewHeroCard.vue',
+    'ReviewExperimentCard.vue',
+    'ReviewNotesCard.vue',
+  ].map((file) => readFileSync(new URL(`../../resources/js/Components/Review/${file}`, import.meta.url), 'utf8')).join('\n');
   const rewards = readFileSync(new URL('../../resources/js/Components/Rewards/RewardShop.vue', import.meta.url), 'utf8');
   const installModal = readFileSync(new URL('../../resources/js/Components/Modals/AppInstallModal.vue', import.meta.url), 'utf8');
   const householdDay = readFileSync(new URL('../../resources/js/Components/Household/HouseholdDayCard.vue', import.meta.url), 'utf8');
@@ -360,7 +375,7 @@ test('Phase 2 unifies slot labels, promotes primary CTAs, and aligns copy across
   assert.match(focus, /focus-deck__quick-row/);
   assert.match(focus, /activeSoundscape\.name/);
 
-  assert.match(review, /week-summary__hint/);
+  assert.match(review, /week-hero__hint/);
   const nextWeekIdx = review.indexOf('weeklyReview.reflections.nextWeekFocus');
   const extraNotesIdx = review.indexOf('class="week-checklist-disclosure week-notes-disclosure"');
   assert.ok(nextWeekIdx > -1 && extraNotesIdx > -1 && nextWeekIdx < extraNotesIdx, 'Next-week prompt sits above extra notes disclosure');
@@ -392,7 +407,12 @@ test('Phase 3 supports onboarding starter chips, pause/skip, duplicate, search, 
   const savedList = readFileSync(new URL('../../resources/js/lib/savedHabitList.js', import.meta.url), 'utf8');
   const habitForm = readFileSync(new URL('../../resources/js/Components/Modals/HabitFormModal.vue', import.meta.url), 'utf8');
   const todayChecklist = readFileSync(new URL('../../resources/js/Components/Checklist/TodayChecklist.vue', import.meta.url), 'utf8');
-  const review = readFileSync(new URL('../../resources/js/Components/Review/SundayReview.vue', import.meta.url), 'utf8');
+  const review = [
+    'SundayReview.vue',
+    'ReviewHeroCard.vue',
+    'ReviewExperimentCard.vue',
+    'ReviewNotesCard.vue',
+  ].map((file) => readFileSync(new URL(`../../resources/js/Components/Review/${file}`, import.meta.url), 'utf8')).join('\n');
   const backup = readFileSync(new URL('../../resources/js/Components/Modals/DataBackupModal.vue', import.meta.url), 'utf8');
   const appCss = readFileSync(new URL('../../resources/css/app.css', import.meta.url), 'utf8');
 
