@@ -81,7 +81,7 @@ const autoProtocolBadge = computed(() => {
 
 <template>
   <header class="mobile-compact-bar mcb--light">
-    <!-- Slim 52px Executive Bar -->
+    <!-- Slim 52px Compact Header Bar -->
     <div class="mcb-primary-bar">
       <!-- Left: Brand Logo & User Grade -->
       <div class="mcb-identity" @click="isExpanded = !isExpanded">
@@ -276,18 +276,12 @@ const autoProtocolBadge = computed(() => {
   padding-right: 0 !important;
   padding-bottom: 0 !important;
   margin: 0 !important;
-  background: rgba(255, 255, 255, 0.95);
+  background: var(--glass-bg);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.mobile-compact-bar.mcb--dark {
-  background: rgba(9, 13, 22, 0.95);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+  border-bottom: 1px solid var(--hairline);
+  box-shadow: var(--card-elev-1);
+  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
 }
 
 .mcb-brand-icon {
@@ -326,12 +320,8 @@ const autoProtocolBadge = computed(() => {
   font-size: 0.88rem;
   font-weight: 800;
   letter-spacing: -0.02em;
-  color: var(--text-primary, #0f172a);
+  color: var(--ink-1);
   white-space: nowrap;
-}
-
-.mcb--dark .mcb-user-name {
-  color: var(--surface-wash);
 }
 
 .mcb-grade {
@@ -389,27 +379,27 @@ const autoProtocolBadge = computed(() => {
 }
 
 .mcb-auto-badge--base {
-  background: rgba(100, 116, 139, 0.12);
-  color: #94a3b8;
-  border: 1px solid rgba(100, 116, 139, 0.2);
+  background: var(--surface-2);
+  color: var(--ink-3);
+  border: 1px solid var(--hairline);
 }
 
 .mcb-auto-badge--floor {
-  background: rgba(245, 158, 11, 0.12);
-  color: #f59e0b;
-  border: 1px solid rgba(245, 158, 11, 0.28);
+  background: color-mix(in srgb, var(--tier-light) 12%, transparent);
+  color: var(--tier-light-ink);
+  border: 1px solid color-mix(in srgb, var(--tier-light) 28%, transparent);
 }
 
 .mcb-auto-badge--half {
-  background: rgba(99, 102, 241, 0.12);
-  color: #818cf8;
-  border: 1px solid rgba(99, 102, 241, 0.28);
+  background: color-mix(in srgb, var(--tier-solid) 12%, transparent);
+  color: var(--tier-solid-ink);
+  border: 1px solid color-mix(in srgb, var(--tier-solid) 28%, transparent);
 }
 
 .mcb-auto-badge--full {
-  background: rgba(16, 185, 129, 0.14);
-  color: #10b981;
-  border: 1px solid rgba(16, 185, 129, 0.32);
+  background: color-mix(in srgb, var(--tier-full) 14%, transparent);
+  color: var(--tier-full-ink);
+  border: 1px solid color-mix(in srgb, var(--tier-full) 32%, transparent);
 }
 
 .mcb-actions {
@@ -427,9 +417,9 @@ const autoProtocolBadge = computed(() => {
   border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 750;
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.22);
-  color: #f59e0b;
+  background: color-mix(in srgb, var(--cat-nutrition) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cat-nutrition) 24%, transparent);
+  color: var(--cat-nutrition-ink);
 }
 
 .mcb-btn {
@@ -440,12 +430,12 @@ const autoProtocolBadge = computed(() => {
   height: 32px;
   min-width: 32px;
   border-radius: var(--radius-sm, 8px);
-  background: rgba(0, 0, 0, 0.04);
-  border: 1px solid rgba(0, 0, 0, 0.07);
-  color: var(--text-secondary);
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  color: var(--ink-2);
   cursor: pointer;
   padding: 0;
-  transition: all 0.14s ease;
+  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   touch-action: manipulation;
   position: relative;
 }
@@ -476,9 +466,9 @@ const autoProtocolBadge = computed(() => {
 }
 
 .mcb-btn--travel-active {
-  background: rgba(59, 130, 246, 0.18) !important;
-  border-color: rgba(59, 130, 246, 0.35) !important;
-  color: #60a5fa !important;
+  background: color-mix(in srgb, var(--cat-work) 16%, transparent);
+  border-color: color-mix(in srgb, var(--cat-work) 35%, transparent);
+  color: var(--cat-work-ink);
 }
 
 .mcb-expand-arrow {
@@ -492,11 +482,11 @@ const autoProtocolBadge = computed(() => {
 /* Expandable Drawer */
 .mcb-expanded-drawer {
   padding: 8px 12px 10px;
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  border-top: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: rgba(241, 245, 249, 0.8);
+  background: var(--surface-2);
 }
 
 .mcb-expanded-row {
@@ -510,7 +500,7 @@ const autoProtocolBadge = computed(() => {
   align-items: center;
   justify-content: space-between;
   font-size: 0.72rem;
-  color: var(--text-muted, #64748b);
+  color: var(--ink-3);
   font-weight: 600;
 }
 
@@ -518,15 +508,14 @@ const autoProtocolBadge = computed(() => {
   width: 100%;
   height: 5px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.08);
+  background: var(--hairline);
   overflow: hidden;
 }
 
 .mcb-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #10b981 0%, #34d399 100%);
+  background: var(--semantic-success);
   border-radius: 999px;
-  transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .mcb-drawer-stats {
@@ -556,8 +545,8 @@ const autoProtocolBadge = computed(() => {
   gap: 8px;
   padding: 6px 10px;
   border-radius: var(--radius-sm, 8px);
-  background: rgba(16, 185, 129, 0.08);
-  border: 1px solid rgba(16, 185, 129, 0.22);
+  background: color-mix(in srgb, var(--semantic-success) 10%, var(--surface-1));
+  border: 1px solid var(--semantic-success-border);
   cursor: pointer;
 }
 
@@ -579,14 +568,14 @@ const autoProtocolBadge = computed(() => {
 }
 
 .mcb-upnext-tag--due {
-  background: rgba(245, 158, 11, 0.2);
-  color: #f59e0b;
+  background: color-mix(in srgb, var(--cat-nutrition) 18%, transparent);
+  color: var(--cat-nutrition-ink);
 }
 
 .mcb-upnext-name {
   font-size: 11.5px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--ink-1);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -676,7 +665,7 @@ const autoProtocolBadge = computed(() => {
   font-size: 0.85rem;
   font-weight: 800;
   letter-spacing: -0.01em;
-  color: #0f172a;
+  color: var(--ink-1);
 }
 
 .mcb-tools-close {
@@ -689,9 +678,9 @@ const autoProtocolBadge = computed(() => {
   width: 32px;
   height: 32px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--surface-2);
   border: none;
-  color: var(--text-secondary);
+  color: var(--ink-2);
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -719,19 +708,19 @@ const autoProtocolBadge = computed(() => {
   gap: 6px;
   padding: 12px 6px;
   border-radius: var(--radius-md, 12px);
-  background: rgba(0, 0, 0, 0.02);
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  color: #0f172a;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  color: var(--ink-1);
   cursor: pointer;
   font-size: 0.72rem;
   font-weight: 600;
   text-align: center;
-  transition: all 0.14s ease;
+  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
 }
 
 .mcb-tool-item:active {
   transform: scale(0.94);
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--canvas);
 }
 
 .mcb-tool-icon {
@@ -741,27 +730,24 @@ const autoProtocolBadge = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--surface-1);
 }
 
-.text-rose-400 { color: #e11d48; }
-.text-amber-400 { color: #d97706; }
-.text-slate-400 { color: var(--text-secondary); }
+.text-rose-400 { color: var(--danger); }
+.text-amber-400 { color: var(--cat-nutrition-ink); }
+.text-slate-400 { color: var(--ink-2); }
 
 /* Animations */
 .hud-slide-enter-active,
 .hud-slide-leave-active {
-  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  max-height: 140px;
-  overflow: hidden;
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+  transform-origin: top center;
 }
 
 .hud-slide-enter-from,
 .hud-slide-leave-to {
-  max-height: 0;
   opacity: 0;
-  padding-top: 0;
-  padding-bottom: 0;
+  transform: translateY(-6px);
 }
 
 .tools-fade-enter-active,
@@ -782,5 +768,21 @@ const autoProtocolBadge = computed(() => {
 .tools-fade-enter-from .mcb-tools-sheet,
 .tools-fade-leave-to .mcb-tools-sheet {
   transform: translateY(100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-compact-bar,
+  .mcb-btn,
+  .mcb-expand-arrow,
+  .mcb-tool-item,
+  .hud-slide-enter-active,
+  .hud-slide-leave-active,
+  .tools-fade-enter-active,
+  .tools-fade-leave-active,
+  .tools-fade-enter-active .mcb-tools-sheet,
+  .tools-fade-leave-active .mcb-tools-sheet {
+    transition: none;
+    transform: none;
+  }
 }
 </style>

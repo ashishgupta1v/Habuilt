@@ -64,7 +64,7 @@ import { CHECKLIST_REPLACE_COPY, starterListReplacesChecklist } from '@/lib/prot
 import { accountMenuAction, guestBlobIsWaiting } from '@/lib/followUpGates';
 import { CHECK_IN_REJECTED_EVENT, CHECK_IN_SAVED_EVENT } from '@/lib/checkInWrite';
 import { plainStatusText } from '@/lib/statusCopy';
-import { animateShell, animateToday } from '@/lib/calmMotion';
+import { animateShell, animateToday, createMotionContext, moveTabPill } from '@/lib/calmMotion';
 import { syncEngine, retryDeadLetterMutations, discardDeadLetterMutations } from '@/lib/syncEngine';
 import { flushZoetiCoachQueue, getZoetiCoachQueueCount } from '@/lib/zoetiCoachBridge';
 import {
@@ -434,7 +434,24 @@ const primaryTabs = [
 ];
 const shellFlow = ref(null);
 const calmTabs = ref(null);
+const calmTabPillRef = ref(null);
 let calmTabsResize;
+let calmTabsCtx = null;
+
+function syncCalmTabPill(instant = false) {
+  const nav = calmTabs.value;
+  const pill = calmTabPillRef.value;
+  if (!nav || !pill) return;
+  const activeBtn = nav.querySelector('button[aria-current="page"]');
+  const isFixedMobile = typeof window !== 'undefined' && getComputedStyle(nav).position === 'fixed';
+  const target = activeBtn ? (isFixedMobile ? activeBtn.querySelector('.calm-tab-icon') || activeBtn : activeBtn) : null;
+  const run = () => moveTabPill(nav, pill, target, { instant });
+  if (calmTabsCtx) {
+    calmTabsCtx.add(run);
+  } else {
+    run();
+  }
+}
 const accountMenuOpen = ref(false);
 const calmAccountBtnRef = ref(null);
 const calmAccountDialogRef = ref(null);
@@ -2035,6 +2052,7 @@ watch([shellTab, () => props.today], ensureTodayMonth);
 watch(shellTab, async (tab) => {
   if (tab !== 'insights') showAdherence.value = false;
   await nextTick();
+  syncCalmTabPill(false);
   animateShell(shellFlow.value);
 });
 
@@ -4955,6 +4973,10 @@ const handleVisibilityChange = () => {
 onMounted(() => {
   document.body.classList.add('has-calm-tabs');
   const tabs = calmTabs.value;
+  if (tabs) {
+    calmTabsCtx = createMotionContext(tabs);
+    nextTick(() => syncCalmTabPill(true));
+  }
   if (tabs && typeof ResizeObserver !== 'undefined') {
     const measureTabs = () => {
       if (getComputedStyle(tabs).position === 'fixed') {
@@ -4962,6 +4984,7 @@ onMounted(() => {
       } else {
         document.body.style.removeProperty('--calm-tab-offset');
       }
+      syncCalmTabPill(true);
     };
     calmTabsResize = new ResizeObserver(measureTabs);
     calmTabsResize.observe(tabs);
@@ -5148,6 +5171,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearSavedListRetryTimer();
   calmTabsResize?.disconnect();
+  calmTabsCtx?.revert();
+  calmTabsCtx = null;
   if (typeof window !== 'undefined') {
     window.removeEventListener('hashchange', handleRoutineHashFromUrl);
   }
@@ -5300,6 +5325,7 @@ onBeforeUnmount(() => {
       <header class="calm-chrome">
         <HabuiltLogo with-text :show-badge="false" size="sm" />
         <nav ref="calmTabs" class="calm-tabs" aria-label="Habuilt">
+          <span ref="calmTabPillRef" class="calm-tab-pill" aria-hidden="true"></span>
           <button
             v-for="tab in primaryTabs"
             :key="tab.id"
@@ -5316,16 +5342,26 @@ onBeforeUnmount(() => {
             <span>{{ tab.label }}</span>
           </button>
         </nav>
-        <button
-          ref="calmAccountBtnRef"
-          type="button"
-          class="calm-account-btn"
-          :aria-expanded="accountMenuOpen ? 'true' : 'false'"
-          aria-haspopup="dialog"
-          @click="openAccountMenu"
-        >
-          <UserRound :size="17" aria-hidden="true" /> Account
-        </button>
+        <div class="calm-header-actions">
+          <button
+            type="button"
+            class="calm-insights-btn"
+            :aria-current="shellTab === 'insights' ? 'page' : undefined"
+            @click="shellTab = 'insights'"
+          >
+            <BarChart3 :size="16" aria-hidden="true" /> Insights
+          </button>
+          <button
+            ref="calmAccountBtnRef"
+            type="button"
+            class="calm-account-btn"
+            :aria-expanded="accountMenuOpen ? 'true' : 'false'"
+            aria-haspopup="dialog"
+            @click="openAccountMenu"
+          >
+            <UserRound :size="17" aria-hidden="true" /> Account
+          </button>
+        </div>
       </header>
       <span v-if="showRewardReadyNudge" id="rewards-ready-hint" class="sr-only">
         {{ affordableRewardsCount }} {{ affordableRewardsCount === 1 ? 'reward' : 'rewards' }} ready to redeem
@@ -6147,7 +6183,53 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 16px;
   padding: calc(4px + env(safe-area-inset-top, 0px)) 0 14px;
-  border-bottom: 1px solid #e0e4d7;
+  border-bottom: 1px solid var(--surface-border);
+}
+.calm-header-actions {
+  display: inline-flex;
+  justify-self: end;
+  align-items: center;
+  gap: 8px;
+}
+.calm-insights-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  box-sizing: border-box;
+  border: 1px solid var(--surface-border);
+  background: var(--surface-1);
+  border-radius: 999px;
+  padding: 10px 15px;
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--ink-1);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s var(--spring-smooth), background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+@media (min-width: 1024px) {
+  .calm-insights-btn {
+    display: inline-flex;
+  }
+}
+.calm-insights-btn:hover {
+  border-color: var(--hairline-strong);
+}
+.calm-insights-btn[aria-current='page'] {
+  background: var(--accent);
+  border-color: var(--accent-olive-border);
+  color: var(--accent-ink);
+}
+.calm-insights-btn:active {
+  transform: scale(0.98);
+}
+.calm-insights-btn:focus-visible {
+  outline: 2px solid var(--ink-1);
+  outline-offset: 2px;
 }
 .calm-account-btn,
 .calm-tabs button,
@@ -6158,7 +6240,6 @@ onBeforeUnmount(() => {
 }
 .calm-account-btn {
   display: inline-flex;
-  justify-self: end;
   align-items: center;
   justify-content: center;
   gap: 7px;
@@ -6189,6 +6270,7 @@ onBeforeUnmount(() => {
   transform: scale(0.98);
 }
 .calm-tabs {
+  position: relative;
   display: flex;
   gap: 3px;
   width: fit-content;
@@ -6199,7 +6281,23 @@ onBeforeUnmount(() => {
   background: var(--surface-card);
   box-sizing: border-box;
 }
+.calm-tab-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100px;
+  height: 44px;
+  border-radius: 11px;
+  background: var(--accent);
+  transform-origin: 0 0;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 0;
+  will-change: transform, opacity;
+}
 .calm-tabs button {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -6238,14 +6336,14 @@ onBeforeUnmount(() => {
 .calm-tabs button[data-tab='rewards'] { --tab-accent: var(--tab-rewards, #f59e0b); }
 .calm-tabs button[data-tab='review'] { --tab-accent: var(--tab-review, #7c3aed); }
 .calm-tabs button[aria-current='page'] {
-  background: color-mix(in srgb, var(--accent, #D9F27A) 76%, var(--tab-accent, #D9F27A));
+  background: transparent;
   color: var(--accent-ink);
 }
 .calm-tabs button[aria-current='page'] .calm-tab-icon {
   color: var(--accent-ink);
 }
 .calm-tabs button:not([aria-current]):hover {
-  background: color-mix(in srgb, var(--tab-accent, #D9F27A) 11%, var(--page-bg, #F7F8F2));
+  background: var(--btn-ghost-hover-bg);
 }
 .calm-tabs button:not([aria-current]):hover .calm-tab-icon {
   transform: translateY(-1px) scale(1.06);
@@ -6609,9 +6707,14 @@ onBeforeUnmount(() => {
     width: auto;
     padding: 5px max(10px, env(safe-area-inset-right, 0px)) calc(5px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
     border: 0;
-    border-top: 1px solid #e0e4d7;
+    border-top: 1px solid var(--surface-border);
     border-radius: 0;
-    background: #fbfcf8;
+    background: var(--surface-1);
+  }
+  .calm-tab-pill {
+    width: 48px;
+    height: 28px;
+    border-radius: 999px;
   }
   .calm-tabs button {
     flex-direction: column;
@@ -6627,8 +6730,9 @@ onBeforeUnmount(() => {
   .calm-tabs button[aria-current='page'] { background: transparent; color: var(--text-primary); }
   .calm-tab-icon { width: 48px; min-height: 28px; border-radius: 99px; }
   .calm-tabs button[aria-current='page'] .calm-tab-icon {
-    background: color-mix(in srgb, var(--accent, #D9F27A) 72%, var(--tab-accent, #D9F27A));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tab-accent, #0C110D) 22%, transparent);
+    background: transparent;
+    color: var(--accent-ink);
+    box-shadow: none;
   }
   .calm-page__head :deep(.btn) {
     margin: 0;
@@ -6637,6 +6741,8 @@ onBeforeUnmount(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   .calm-tabs button,
+  .calm-tab-pill,
+  .calm-insights-btn,
   .calm-account button,
   .calm-account-btn,
   .calm-advanced summary,
