@@ -9,7 +9,7 @@
         <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=20261215">
         <link rel="shortcut icon" href="/favicon.ico?v=20261215">
         <link rel="manifest" href="/manifest.webmanifest">
-        <meta name="theme-color" content="#F7F8F2">
+        <meta name="theme-color" content="#F6F7F1">
         <meta name="apple-mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-status-bar-style" content="default">
         <meta name="apple-mobile-web-app-title" content="Habuilt">
@@ -25,9 +25,8 @@
         <meta name="twitter:title" content="Habuilt">
         <meta name="twitter:description" content="A calm habit tracker for today's list, reminders, Sunday review, and the reward shop.">
         <meta name="twitter:image" content="https://habuilt.com/og-image.png?v=20261215">
-        <link rel="preconnect" href="https://fonts.googleapis.com">
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Urbanist:wght@500;600;700;800&display=swap" rel="stylesheet">
+        <link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+        <link rel="preload" href="/fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
         <meta name="habuilt-app-env" content="{{ config('services.sentry.environment') ?: config('app.env', 'production') }}">
         <script src="/boot.js"></script>
         @vite('resources/js/app.js')

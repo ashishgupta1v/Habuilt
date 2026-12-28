@@ -14,7 +14,7 @@ test('public surfaces say Habuilt and drop the dark boot', () => {
   assert.match(manifest, /habit tracker/i);
   assert.doesNotMatch(manifest, /Executive Habit Protocol|circadian executive/i);
   const blade = readFileSync(new URL('../../resources/views/app.blade.php', import.meta.url), 'utf8');
-  assert.match(blade, /#F7F8F2/);
+  assert.match(blade, /#F6F7F1/);
   assert.match(blade, /habit tracker/i);
   assert.doesNotMatch(blade, /#0d9488|#090d16|Executive Habit Protocol/i);
   assert.match(sw, /const CACHE_NAME = 'habuilt-cache-(?:calm-)?\d{4}-\d{2}-\d{2}'/);

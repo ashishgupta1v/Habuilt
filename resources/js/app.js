@@ -31,7 +31,7 @@ const syncNativeStatusBar = (resolved) => {
 if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
   try {
     StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-    StatusBar.setBackgroundColor({ color: '#F7F8F2' }).catch(() => {});
+    StatusBar.setBackgroundColor({ color: '#F6F7F1' }).catch(() => {});
   } catch {
     // Non-native / fallback
   }

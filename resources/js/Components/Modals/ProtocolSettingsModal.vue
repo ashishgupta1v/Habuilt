@@ -4710,7 +4710,7 @@ watch(
 }
 
 .pset-appearance-swatch.is-light {
-  background: #F7F8F2;
+  background: #F6F7F1;
 }
 
 .pset-appearance-swatch.is-light .pset-appearance-swatch__card {
@@ -4718,7 +4718,7 @@ watch(
 }
 
 .pset-appearance-swatch.is-dark {
-  background: #111512;
+  background: #0E120F;
 }
 
 .pset-appearance-swatch.is-dark .pset-appearance-swatch__card {
@@ -4727,7 +4727,7 @@ watch(
 }
 
 .pset-appearance-swatch.is-system {
-  background: linear-gradient(135deg, #F7F8F2 50%, #111512 50%);
+  background: linear-gradient(135deg, #F6F7F1 50%, #0E120F 50%);
 }
 
 .pset-appearance-swatch.is-system .pset-appearance-swatch__card {

@@ -58,11 +58,11 @@ const handleDismiss = () => {
       <div class="recovery-header">
         <div class="recovery-badge">
           <ShieldAlert class="icon-18 text-rose" />
-          <span>Sovereign Fault Recovery</span>
+          <span>Recovery mode</span>
         </div>
-        <h2 class="recovery-title">Runtime Anomaly Contained</h2>
+        <h2 class="recovery-title">Something paused unexpectedly</h2>
         <p class="recovery-desc">
-          An unexpected interface exception was safely intercepted. Your habit records, streaks, and local data remain 100% secure in local storage.
+          An interface error interrupted this view. Your habit records, streaks, and saved check-ins are safe on this device.
         </p>
       </div>
 
@@ -141,7 +141,7 @@ const handleDismiss = () => {
   justify-content: center;
   padding: 32px 16px;
   background: var(--page-bg);
-  font-family: var(--font-sans, 'Inter', sans-serif);
+  font-family: var(--font-base);
   color: var(--text-primary);
 }
 
@@ -217,7 +217,7 @@ const handleDismiss = () => {
   box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
 }
 .btn-recovery-primary:hover {
-  background: #E7F7A8;
+  background: color-mix(in srgb, var(--accent) 88%, var(--ink-1));
 }
 
 .btn-recovery-secondary {
@@ -236,12 +236,12 @@ const handleDismiss = () => {
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .btn-recovery-secondary:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--surface-inset);
   color: var(--text-primary);
 }
 
 .tech-details-wrap {
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--surface-border);
   padding-top: 16px;
 }
 
@@ -270,7 +270,7 @@ const handleDismiss = () => {
   border: 1px solid var(--surface-border);
   border-radius: 12px;
   font-size: 11.5px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--font-mono);
   color: var(--text-primary);
 }
 

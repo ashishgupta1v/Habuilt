@@ -28,7 +28,7 @@ Habit definitions are name, schedule, time, points, category, and hint. Personal
 
 ## Brand Commitments
 
-The name is Habuilt. The ground is #F7F8F2, body and button text is #0C110D, and #D9F27A is a fill only. Titles use Urbanist. The interface uses Inter. The voice is a calm habit tracker. Do not use warrior, executive, or vitality marketing, and do not use the Peridot name.
+The name is Habuilt. The ground is #F6F7F1 (Calm Ivory) and #0E120F (Charcoal-Moss Dark), body text is #111612 / #F2F4EC, and #D9F27A is a fill only paired with #0C110D ink. UI and display titles use self-hosted Geist Variable; tabular numerals, times, and points use self-hosted JetBrains Mono. The voice is a calm habit tracker. Do not use warrior, Sovereign, executive, or vitality marketing, and do not use the Peridot name.
 
 ## Evidence on Hand
 

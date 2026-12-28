@@ -5,12 +5,12 @@ import { readFileSync } from 'node:fs';
 const css = readFileSync(new URL('../../resources/css/design-system/tokens.css', import.meta.url), 'utf8');
 
 test('calm tokens use lime fills and charcoal text', () => {
-  assert.match(css, /--text-primary:\s*#0C110D/i);
+  assert.match(css, /--text-primary:\s*(?:#0C110D|var\(--ink-1\))/i);
   assert.match(css, /--accent:\s*#D9F27A/i);
   assert.match(css, /--btn-primary-bg:\s*#D9F27A/i);
   assert.match(css, /--btn-primary-text:\s*#0C110D/i);
-  assert.match(css, /--font-display:\s*'Urbanist'/);
-  assert.match(css, /--font-base:\s*'Inter'/);
+  assert.match(css, /--font-display:\s*'Geist'/);
+  assert.match(css, /--font-base:\s*'Geist'/);
   assert.doesNotMatch(css, /--btn-primary-text:\s*#fff/i);
 });
 

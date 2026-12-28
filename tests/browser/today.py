@@ -2151,8 +2151,8 @@ def check_appearance_and_accessibility(browser, url):
         # Switch to Dark mode
         settings.get_by_role("button", name="Dark", exact=False).click()
         expect(page.locator("html")).to_have_attribute("data-theme", "dark")
-        expect(page.locator("body")).to_have_css("background-color", "rgb(17, 21, 18)")
-        assert page.evaluate("document.querySelector('meta[name=\"theme-color\"]').content") == "#111512"
+        expect(page.locator("body")).to_have_css("background-color", "rgb(14, 18, 15)")
+        assert page.evaluate("document.querySelector('meta[name=\"theme-color\"]').content") == "#0E120F"
 
         # Enable High contrast (AAA Dark)
         contrast_switch = settings.get_by_role("switch", name="High contrast", exact=True)
@@ -2198,7 +2198,7 @@ def check_appearance_and_accessibility(browser, url):
         expect(page.locator("html")).to_have_attribute("data-theme", "light")
         expect(page.locator("html")).to_have_attribute("data-contrast", "normal")
         expect(page.locator("html")).to_have_attribute("data-text-size", "md")
-        expect(page.locator("body")).to_have_css("background-color", "rgb(247, 248, 242)")
+        expect(page.locator("body")).to_have_css("background-color", "rgb(246, 247, 241)")
         assert modes["settings"]["appearance_preferences"]["weekStart"] == "sun"
         settings.get_by_role("button", name="Close settings", exact=True).click()
 

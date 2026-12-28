@@ -47,12 +47,12 @@ test('appearancePreferences normalizes, persists, resolves system theme, and app
     dispatchEvent(evt) { this.dispatched.push(evt); },
   };
   assert.equal(resolveEffectiveTheme('system', darkWin), 'dark');
-  assert.equal(themeSurfaceColor('light', false), '#F7F8F2');
+  assert.equal(themeSurfaceColor('light', false), '#F6F7F1');
   assert.equal(themeSurfaceColor('light', true), '#FFFFFF');
-  assert.equal(themeSurfaceColor('dark', false), '#111512');
+  assert.equal(themeSurfaceColor('dark', false), '#0E120F');
   assert.equal(themeSurfaceColor('dark', true), '#080A08');
 
-  let metaColor = '#F7F8F2';
+  let metaColor = '#F6F7F1';
   const doc = {
     documentElement: { dataset: {}, style: {} },
     querySelector: (sel) => (sel === 'meta[name="theme-color"]' ? { setAttribute: (_, v) => { metaColor = v; } } : null),
@@ -74,12 +74,12 @@ test('appearancePreferences normalizes, persists, resolves system theme, and app
 
 test('tokens.css defines Calm Charcoal-Moss Dark, High Contrast AAA, and rem text scaling', () => {
   const tokens = readFileSync(new URL('../../resources/css/design-system/tokens.css', import.meta.url), 'utf8');
-  assert.match(tokens, /--font-size-md:\s*0\.90625rem;/);
+  assert.match(tokens, /--font-size-md:\s*0\.9375rem;/);
   assert.match(tokens, /html\[data-text-size='lg'\]\s*\{\s*font-size:\s*112\.5%;\s*\}/);
   assert.match(tokens, /html\[data-text-size='xl'\]\s*\{\s*font-size:\s*125%;\s*\}/);
   assert.match(tokens, /html\[data-theme='dark'\]/);
-  assert.match(tokens, /--page-bg:\s*#111512;/);
+  assert.match(tokens, /--canvas:\s*#0E120F;/);
   assert.match(tokens, /html\[data-contrast='high'\]/);
   assert.match(tokens, /html\[data-theme='dark'\]\[data-contrast='high'\]/);
-  assert.match(tokens, /--page-bg:\s*#080A08;/);
+  assert.match(tokens, /--canvas:\s*#080A08;/);
 });

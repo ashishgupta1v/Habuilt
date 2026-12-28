@@ -8,7 +8,7 @@ test('native status bar launches on the light ground', () => {
 
   for (const source of [main, boot]) {
     assert.doesNotMatch(source, /#090[Dd]16/);
-    assert.match(source, /StatusBar\.setBackgroundColor\(\{\s*color:\s*'#F7F8F2'\s*\}\)/);
+    assert.match(source, /StatusBar\.setBackgroundColor\(\{\s*color:\s*'#F6F7F1'\s*\}\)/);
     assert.match(source, /StatusBar\.setStyle\(\{\s*style:\s*Style\.Dark\s*\}\)/);
   }
 });

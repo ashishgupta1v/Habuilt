@@ -26,7 +26,7 @@ export const PROTOCOL_ARCHETYPES = {
   founder: {
     id: 'archetype-founder',
     key: 'founder',
-    name: 'Founder / Deep Work Executive',
+    name: 'Focused work',
     badge: '⚡ High Leverage',
     icon: 'briefcase',
     tagline: 'Deep work blocks, movement, and an evening shutdown.',

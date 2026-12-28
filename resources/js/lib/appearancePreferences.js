@@ -64,9 +64,9 @@ export function resolveEffectiveTheme(themeMode, win = typeof window !== 'undefi
 
 export function themeSurfaceColor(effectiveTheme, highContrast = false) {
   if (effectiveTheme === 'dark') {
-    return highContrast ? '#080A08' : '#111512';
+    return highContrast ? '#080A08' : '#0E120F';
   }
-  return highContrast ? '#FFFFFF' : '#F7F8F2';
+  return highContrast ? '#FFFFFF' : '#F6F7F1';
 }
 
 export function applyAppearance(

@@ -182,7 +182,7 @@ const systemCommands = computed(() => {
       id: 'cmd-nav-rewards',
       category: 'Navigation',
       title: 'Open Reward Vault',
-      subtitle: 'Redeem XP points for verified rewards',
+      subtitle: 'Redeem points for chosen rewards',
       icon: Award,
       badge: 'View',
       action: () => emit('set-tab', 'rewards'),
@@ -255,7 +255,7 @@ const systemCommands = computed(() => {
     {
       id: 'cmd-switch-founder',
       category: 'Protocols',
-      title: 'Switch to Founder / Deep Work Executive',
+      title: 'Switch to Focused work',
       subtitle: '16 core habits • deep work blocks and an evening shutdown',
       icon: Briefcase,
       badge: 'Archetype',

@@ -395,7 +395,7 @@ onMounted(async () => {
       await StatusBar.setBackgroundColor({ color: resolved.bgColor });
     } else {
       await StatusBar.setStyle({ style: Style.Dark });
-      await StatusBar.setBackgroundColor({ color: '#F7F8F2' });
+      await StatusBar.setBackgroundColor({ color: '#F6F7F1' });
     }
   } catch { /* non-native */ }
 

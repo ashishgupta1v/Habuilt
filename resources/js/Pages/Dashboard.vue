@@ -5315,9 +5315,6 @@ onBeforeUnmount(() => {
             </span>
             <span>{{ tab.label }}</span>
           </button>
-          <span v-if="showRewardReadyNudge" id="rewards-ready-hint" class="sr-only">
-            {{ affordableRewardsCount }} {{ affordableRewardsCount === 1 ? 'reward' : 'rewards' }} ready to redeem
-          </span>
         </nav>
         <button
           ref="calmAccountBtnRef"
@@ -5330,6 +5327,9 @@ onBeforeUnmount(() => {
           <UserRound :size="17" aria-hidden="true" /> Account
         </button>
       </header>
+      <span v-if="showRewardReadyNudge" id="rewards-ready-hint" class="sr-only">
+        {{ affordableRewardsCount }} {{ affordableRewardsCount === 1 ? 'reward' : 'rewards' }} ready to redeem
+      </span>
       <div
         v-if="habitEditRecord && !habitsEditing && !isHabitFormModalOpen"
         ref="editNotice"
@@ -6194,7 +6194,7 @@ onBeforeUnmount(() => {
   width: fit-content;
   max-width: 100%;
   padding: 4px;
-  border: 1px solid #e0e4d7;
+  border: 1px solid var(--surface-border);
   border-radius: 16px;
   background: var(--surface-card);
   box-sizing: border-box;
@@ -6239,10 +6239,10 @@ onBeforeUnmount(() => {
 .calm-tabs button[data-tab='review'] { --tab-accent: var(--tab-review, #7c3aed); }
 .calm-tabs button[aria-current='page'] {
   background: color-mix(in srgb, var(--accent, #D9F27A) 76%, var(--tab-accent, #D9F27A));
-  color: var(--text-primary, #0C110D);
+  color: var(--accent-ink);
 }
 .calm-tabs button[aria-current='page'] .calm-tab-icon {
-  color: var(--text-primary, #0C110D);
+  color: var(--accent-ink);
 }
 .calm-tabs button:not([aria-current]):hover {
   background: color-mix(in srgb, var(--tab-accent, #D9F27A) 11%, var(--page-bg, #F7F8F2));
@@ -6624,7 +6624,7 @@ onBeforeUnmount(() => {
     overflow-wrap: anywhere;
     text-align: center;
   }
-  .calm-tabs button[aria-current='page'] { background: transparent; }
+  .calm-tabs button[aria-current='page'] { background: transparent; color: var(--text-primary); }
   .calm-tab-icon { width: 48px; min-height: 28px; border-radius: 99px; }
   .calm-tabs button[aria-current='page'] .calm-tab-icon {
     background: color-mix(in srgb, var(--accent, #D9F27A) 72%, var(--tab-accent, #D9F27A));

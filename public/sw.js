@@ -13,6 +13,8 @@ const SHELL_ASSETS = [
   '/manifest.webmanifest',
   '/favicon.svg',
   '/favicon.ico',
+  '/fonts/geist-latin.woff2',
+  '/fonts/jetbrains-mono-latin.woff2',
   '/icons/icon-192x192.png',
   '/icons/icon-512x512.png',
 ];
