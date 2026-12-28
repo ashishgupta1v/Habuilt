@@ -8757,19 +8757,19 @@ body.has-calm-tabs #habits,
 
 }
 /* Focus and Insights use the calm surfaces. Lime is the only fill. */
-body .calm-tool,
-body .calm-tool.card,
+body .calm-tool:not(.focus-deck),
+body .calm-tool.card:not(.focus-deck),
 body .calm-tool .card,
-body .dashboard-flow .calm-tool {
+body .dashboard-flow .calm-tool:not(.focus-deck) {
   background: var(--page-bg) !important;
   color: var(--text-primary) !important;
 }
-body .calm-tool h1,
-body .calm-tool h2,
-body .calm-tool h3,
-body .calm-tool p,
-body .calm-tool label,
-body .calm-tool li {
+body .calm-tool:not(.focus-deck) h1,
+body .calm-tool:not(.focus-deck) h2,
+body .calm-tool:not(.focus-deck) h3,
+body .calm-tool:not(.focus-deck) p,
+body .calm-tool:not(.focus-deck) label,
+body .calm-tool:not(.focus-deck) li {
   color: var(--text-primary);
 }
 body .calm-tool .btn--primary-action,

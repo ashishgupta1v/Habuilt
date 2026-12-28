@@ -79,11 +79,16 @@ export function buildPaceChartGeometry({
 
   // Pace path (2 segments if ramp-up, 1 straight line otherwise)
   const paceCoords = [];
+  let rampAreaPath = '';
   if (rampUp && totalDays >= 14) {
     const rampDays = Math.min(21, Math.round(totalDays * 0.35));
+    const rx = xAt(rampDays);
+    const ry = yAt(expectedPaceFraction(rampDays, totalDays, true));
     paceCoords.push([xAt(0), yAt(0)]);
-    paceCoords.push([xAt(rampDays), yAt(expectedPaceFraction(rampDays, totalDays, true))]);
+    paceCoords.push([rx, ry]);
     paceCoords.push([xAt(totalDays), yAt(1)]);
+    const baseY = yAt(0);
+    rampAreaPath = `M${xAt(0).toFixed(1)},${baseY.toFixed(1)} L${rx.toFixed(1)},${ry.toFixed(1)} L${rx.toFixed(1)},${baseY.toFixed(1)} Z`;
   } else {
     paceCoords.push([xAt(0), yAt(0)]);
     paceCoords.push([xAt(totalDays), yAt(1)]);
@@ -102,16 +107,64 @@ export function buildPaceChartGeometry({
     .sort((a, b) => a.date.localeCompare(b.date));
 
   const actualCoords = [[xAt(0), yAt(0)]];
+  const actualPoints = [{
+    date: startedOn,
+    value: from,
+    x: Number(xAt(0).toFixed(1)),
+    y: Number(yAt(0).toFixed(1)),
+    pct: 0,
+  }];
   for (const pt of rawPoints) {
-    actualCoords.push([xAt(diffDays(startedOn, pt.date)), yAt(norm(pt.value))]);
+    const frac = norm(pt.value);
+    const px = Number(xAt(diffDays(startedOn, pt.date)).toFixed(1));
+    const py = Number(yAt(frac).toFixed(1));
+    actualCoords.push([px, py]);
+    actualPoints.push({
+      date: pt.date,
+      value: pt.value,
+      x: px,
+      y: py,
+      pct: Math.round(frac * 100),
+    });
   }
   if (!rawPoints.length && current !== from) {
-    actualCoords.push([xAt(elapsedDays), yAt(norm(current))]);
+    const frac = norm(current);
+    const px = Number(xAt(elapsedDays).toFixed(1));
+    const py = Number(yAt(frac).toFixed(1));
+    actualCoords.push([px, py]);
+    actualPoints.push({
+      date: safeToday,
+      value: current,
+      x: px,
+      y: py,
+      pct: Math.round(frac * 100),
+    });
   }
   const actualPath = actualCoords
     .map(([x, y], idx) => `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`)
     .join(' ');
   const lastActual = actualCoords[actualCoords.length - 1];
+
+  const gridLines = [0, 0.5, 1].map((frac) => ({
+    y: Number(yAt(frac).toFixed(1)),
+    label: `${Math.round(frac * 100)}%`,
+  }));
+
+  const milestonePoints = (Array.isArray(goal.milestones) ? goal.milestones : [])
+    .filter((m) => m && m.id && /^\d{4}-\d{2}-\d{2}$/.test(String(m.due_date || '')))
+    .map((m) => {
+      const offset = diffDays(startedOn, String(m.due_date));
+      const pFrac = expectedPaceFraction(offset, totalDays, rampUp);
+      return {
+        id: String(m.id),
+        label: String(m.label || ''),
+        dueDate: String(m.due_date).slice(0, 10),
+        done: Boolean(m.done),
+        overdue: !m.done && String(m.due_date).slice(0, 10) < safeToday,
+        x: Number(xAt(offset).toFixed(1)),
+        y: Number(yAt(pFrac).toFixed(1)),
+      };
+    });
 
   const expectedFrac = expectedPaceFraction(elapsedDays, totalDays, rampUp);
   const actualFrac = norm(current);
@@ -132,8 +185,15 @@ export function buildPaceChartGeometry({
   return {
     width,
     height,
+    padding,
+    startedOn,
+    targetDate,
     pacePath,
+    rampAreaPath,
     actualPath,
+    gridLines,
+    actualPoints,
+    milestonePoints,
     todayX: Number(xAt(elapsedDays).toFixed(1)),
     lastActualX: Number(lastActual[0].toFixed(1)),
     lastActualY: Number(lastActual[1].toFixed(1)),

@@ -1,6 +1,8 @@
 <script setup>
-import { computed, ref, useId } from 'vue';
+import { computed, onUnmounted, ref, useId, watch } from 'vue';
+import gsap from 'gsap';
 import { Calendar, Check, ChevronDown, Flag, Target } from 'lucide-vue-next';
+import { prefersReducedMotion } from '@/lib/calmMotion';
 import {
   FOCUS_OPTIMIZING_QUESTIONS,
   buildPaceChartGeometry,
@@ -30,6 +32,10 @@ const emit = defineEmits([
 
 const titleId = useId();
 const readingInputId = useId();
+const scrubDotRef = ref(null);
+const activeScrubIndex = ref(-1);
+let quickX = null;
+let quickY = null;
 
 const activeHabits = computed(() => (
   (Array.isArray(props.habits) ? props.habits : []).filter((h) => h && h.id && h.archived !== true)
@@ -44,7 +50,74 @@ const pace = computed(() => buildPaceChartGeometry({
   goal: props.goal,
   readings: props.readings,
   today: props.todayDate,
+  width: 380,
+  height: 152,
+  padding: 20,
 }));
+
+const activeScrubPoint = computed(() => {
+  const pts = pace.value?.actualPoints || [];
+  if (!pts.length) return null;
+  if (activeScrubIndex.value >= 0 && activeScrubIndex.value < pts.length) return pts[activeScrubIndex.value];
+  return pts[pts.length - 1];
+});
+
+const scrubReadout = computed(() => {
+  const pt = activeScrubPoint.value;
+  if (!pt) return '';
+  const unit = props.goal?.unit ? ` ${props.goal.unit}` : '';
+  return `${pt.date}: ${pt.value}${unit} (${pt.pct}%)`;
+});
+
+function moveScrubDot(index) {
+  const pts = pace.value?.actualPoints || [];
+  const pt = pts[index];
+  if (!pt) return;
+  activeScrubIndex.value = index;
+  const el = scrubDotRef.value;
+  if (!el) return;
+  if (prefersReducedMotion()) {
+    el.setAttribute('cx', String(pt.x));
+    el.setAttribute('cy', String(pt.y));
+    return;
+  }
+  if (!quickX || !quickY) {
+    quickX = gsap.quickTo(el, 'attr:cx', { duration: 0.22, ease: 'power3.out' });
+    quickY = gsap.quickTo(el, 'attr:cy', { duration: 0.22, ease: 'power3.out' });
+  }
+  quickX(pt.x);
+  quickY(pt.y);
+}
+
+function handleChartKeydown(event) {
+  const pts = pace.value?.actualPoints || [];
+  if (pts.length <= 1) return;
+  const current = activeScrubIndex.value >= 0 ? activeScrubIndex.value : pts.length - 1;
+  if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    moveScrubDot(Math.min(pts.length - 1, current + 1));
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    moveScrubDot(Math.max(0, current - 1));
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    moveScrubDot(0);
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    moveScrubDot(pts.length - 1);
+  }
+}
+
+watch(pace, () => {
+  activeScrubIndex.value = -1;
+  quickX = null;
+  quickY = null;
+});
+
+onUnmounted(() => {
+  quickX = null;
+  quickY = null;
+});
 
 const activeMilestones = computed(() => filterActiveMilestones(props.goal?.milestones || [], props.todayDate));
 const stalled = computed(() => isFocusStalled({
@@ -70,7 +143,6 @@ const submitReading = () => {
   newReadingValue.value = '';
 };
 
-// Builder state (used when no active goal exists and not readonly)
 const kind = ref('numeric');
 const title = ref('');
 const fromValue = ref(0);
@@ -155,7 +227,7 @@ const canSubmitNew = computed(() => {
   <section class="fg-card" :class="{ 'fg-card--readonly': readonly }" :aria-labelledby="titleId">
     <div class="fg-head">
       <div class="fg-head__title">
-        <Target :size="17" aria-hidden="true" />
+        <Target :size="17" class="fg-head__icon" aria-hidden="true" />
         <h3 :id="titleId">{{ goal ? goal.title : 'Main focus (optional)' }}</h3>
       </div>
       <span v-if="goal && pace" class="fg-status" :class="`fg-status--${pace.status}`">
@@ -166,28 +238,85 @@ const canSubmitNew = computed(() => {
 
     <template v-if="goal">
       <p class="fg-meta mono-num">
-        {{ goal.started_on }} → {{ goal.target_date }}
-        <template v-if="goal.kind === 'numeric'">
-          · {{ goal.current_value ?? goal.from_value }} / {{ goal.to_value }} {{ goal.unit || '' }}
-        </template>
-        <template v-if="lastReadingDate"> · Updated {{ lastReadingDate }}</template>
+        <span>{{ goal.started_on }} to {{ goal.target_date }}</span>
+        <span v-if="goal.kind === 'numeric'">{{ goal.current_value ?? goal.from_value }} / {{ goal.to_value }} {{ goal.unit || '' }}</span>
+        <span v-if="lastReadingDate">Updated {{ lastReadingDate }}</span>
       </p>
 
       <div v-if="pace" class="fg-chart-wrap" aria-label="Main focus progress versus expected pace">
-        <svg :viewBox="`0 0 ${pace.width} ${pace.height}`" class="fg-chart" role="img" :aria-label="`${pace.statusLabel}: ${pace.actualPercent}% actual versus ${pace.expectedPercent}% expected`">
-          <path :d="pace.pacePath" class="fg-chart__pace" fill="none" stroke-width="2" stroke-dasharray="5 4" />
-          <path :d="pace.actualPath" class="fg-chart__actual" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-          <line :x1="pace.todayX" y1="8" :x2="pace.todayX" :y2="pace.height - 8" class="fg-chart__today" stroke-width="1" />
-          <circle :cx="pace.lastActualX" :cy="pace.lastActualY" r="4.5" class="fg-chart__dot" />
+        <svg
+          :viewBox="`0 0 ${pace.width} ${pace.height}`"
+          class="fg-chart"
+          role="img"
+          tabindex="0"
+          :aria-label="`${pace.statusLabel}: ${pace.actualPercent}% actual versus ${pace.expectedPercent}% expected`"
+          @keydown="handleChartKeydown"
+          @mouseleave="activeScrubIndex = -1; moveScrubDot((pace.actualPoints?.length || 1) - 1)"
+        >
+          <!-- Horizontal hairline gridlines -->
+          <g v-for="gl in pace.gridLines" :key="gl.label">
+            <line :x1="pace.padding" :y1="gl.y" :x2="pace.width - pace.padding" :y2="gl.y" class="fg-chart__grid" />
+          </g>
+
+          <!-- Shaded 3-week ramp-up area -->
+          <path v-if="pace.rampAreaPath" :d="pace.rampAreaPath" class="fg-chart__ramp" />
+
+          <!-- Expected pace & actual paths -->
+          <path :d="pace.pacePath" class="fg-chart__pace" fill="none" stroke-width="1.75" stroke-dasharray="5 4" />
+          <path :d="pace.actualPath" class="fg-chart__actual" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+
+          <!-- Today vertical guide -->
+          <line :x1="pace.todayX" :y1="pace.padding - 4" :x2="pace.todayX" :y2="pace.height - pace.padding" class="fg-chart__today" stroke-width="1" />
+          <text :x="pace.todayX" :y="pace.padding - 8" text-anchor="middle" class="fg-chart__tag">Today</text>
+
+          <!-- Direct start & target date labels -->
+          <text :x="pace.padding" :y="pace.height - 5" text-anchor="start" class="fg-chart__tag">{{ pace.startedOn }}</text>
+          <text :x="pace.width - pace.padding" :y="pace.height - 5" text-anchor="end" class="fg-chart__tag">{{ pace.targetDate }}</text>
+
+          <!-- Milestone diamonds -->
+          <rect
+            v-for="ms in pace.milestonePoints"
+            :key="`ms-d-${ms.id}`"
+            :x="ms.x - 4"
+            :y="ms.y - 4"
+            width="8"
+            height="8"
+            :transform="`rotate(45 ${ms.x} ${ms.y})`"
+            class="fg-chart__milestone"
+            :class="{ 'is-done': ms.done, 'is-overdue': ms.overdue }"
+          />
+
+          <!-- Hit targets for pointer scrubber -->
+          <circle
+            v-for="(pt, idx) in pace.actualPoints"
+            :key="`pt-hit-${pt.date}-${idx}`"
+            :cx="pt.x"
+            :cy="pt.y"
+            r="12"
+            fill="transparent"
+            class="fg-chart__hit"
+            @mouseenter="moveScrubDot(idx)"
+            @click="moveScrubDot(idx)"
+          />
+
+          <!-- Animated quickTo scrubber dot -->
+          <circle
+            ref="scrubDotRef"
+            :cx="pace.lastActualX"
+            :cy="pace.lastActualY"
+            r="5"
+            class="fg-chart__dot"
+          />
         </svg>
         <div class="fg-chart__legend">
-          <span>Dashed: expected pace ({{ pace.expectedPercent }}%)</span>
+          <span>Dashed: expected ({{ pace.expectedPercent }}%)</span>
+          <span class="fg-chart__readout mono-num" aria-live="polite">{{ scrubReadout }}</span>
           <span>Solid: actual ({{ pace.actualPercent }}%)</span>
         </div>
       </div>
 
       <p v-if="linkedHabitNames.length" class="fg-linked">
-        Linked habits: <strong>{{ linkedHabitNames.join(' · ') }}</strong>
+        Linked habits: <strong>{{ linkedHabitNames.join(', ') }}</strong>
       </p>
 
       <div v-if="goal.kind === 'milestone' && activeMilestones.length" class="fg-milestones">
@@ -257,7 +386,7 @@ const canSubmitNew = computed(() => {
             <span>Block weekly hour</span>
           </button>
         </div>
-        <p class="fg-hint">Black &amp; Gray calendar tip: block your focus window before the week fills up.</p>
+        <p class="fg-hint">Block your focus window on your calendar before the week fills up.</p>
       </template>
 
       <p v-if="pace?.status === 'achieved' && !readonly" class="fg-graduation">
@@ -335,10 +464,13 @@ const canSubmitNew = computed(() => {
         <div class="fg-grid-2">
           <label class="fg-field">
             <span>Target date</span>
-            <input v-model="targetDate" type="date" class="fg-input" required />
+            <input v-model="targetDate" type="date" class="fg-input mono-num" required />
           </label>
           <label class="fg-check">
-            <input v-model="rampUp" type="checkbox" />
+            <span class="fg-check__box">
+              <input v-model="rampUp" type="checkbox" />
+              <Check v-if="rampUp" :size="13" class="fg-check__tick" aria-hidden="true" />
+            </span>
             <span>3-week gentle ramp-up pace</span>
           </label>
         </div>
@@ -387,12 +519,20 @@ const canSubmitNew = computed(() => {
 <style scoped>
 .fg-card {
   display: grid;
-  gap: 0.85rem;
-  padding: 1.1rem;
-  border: 1px solid var(--surface-border);
-  border-radius: 18px;
-  background: var(--surface-card);
-  color: var(--text-primary);
+  gap: 0.9rem;
+  padding: clamp(1.1rem, 2.8vw, 1.5rem);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+  color: var(--ink-1);
+}
+
+.fg-card--readonly {
+  padding: 0.9rem 0 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0;
+  background: transparent;
 }
 
 .fg-head {
@@ -400,79 +540,153 @@ const canSubmitNew = computed(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 .fg-head__title {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fg-head__icon {
+  color: var(--accent-olive);
+  flex-shrink: 0;
 }
 
 .fg-head__title h3 {
   margin: 0;
-  font-size: 1.05rem;
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink-1);
 }
 
 .fg-status {
-  padding: 0.2rem 0.65rem;
+  padding: 4px 10px;
   border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 700;
-  background: color-mix(in srgb, var(--accent) 30%, var(--surface-card));
-  color: var(--text-primary);
+  font-size: 0.75rem;
+  font-weight: 650;
+  background: var(--surface-2);
+  color: var(--ink-1);
+  border: 1px solid var(--hairline);
+}
+
+.fg-status--ahead,
+.fg-status--achieved {
+  background: var(--accent-lime);
+  border-color: var(--accent-olive-border);
+  color: var(--accent-ink);
 }
 
 .fg-status--behind {
-  background: color-mix(in srgb, var(--phase-morning) 24%, var(--surface-card));
+  border-color: var(--danger-border);
+  background: var(--danger-light);
+  color: var(--ink-1);
 }
 
-.fg-meta,
+.fg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--ink-3);
+}
+
 .fg-linked,
 .fg-hint,
 .fg-graduation {
   margin: 0;
-  font-size: 0.86rem;
-  color: var(--text-secondary);
+  font-size: 0.84rem;
+  color: var(--ink-2);
   line-height: 1.45;
 }
 
 .fg-chart-wrap {
   display: grid;
-  gap: 0.35rem;
+  gap: 6px;
 }
 
 .fg-chart {
   width: 100%;
   height: auto;
-  border: 1px solid var(--surface-border);
-  border-radius: 12px;
-  background: var(--page-bg);
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+}
+
+.fg-chart__grid {
+  stroke: var(--hairline);
+  stroke-width: 1;
+}
+
+.fg-chart__ramp {
+  fill: color-mix(in srgb, var(--accent-olive) 14%, transparent);
 }
 
 .fg-chart__pace {
-  stroke: var(--text-secondary);
+  stroke: var(--ink-3);
 }
 
 .fg-chart__actual {
-  stroke: var(--semantic-success);
+  stroke: var(--accent-olive);
 }
 
 .fg-chart__today {
-  stroke: var(--surface-border);
+  stroke: var(--hairline-strong);
+  stroke-dasharray: 2 3;
+}
+
+.fg-chart__tag {
+  fill: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+.fg-chart__milestone {
+  fill: var(--surface-1);
+  stroke: var(--accent-olive);
+  stroke-width: 1.5;
+}
+
+.fg-chart__milestone.is-done {
+  fill: var(--accent-lime);
+  stroke: var(--accent-ink);
+}
+
+.fg-chart__milestone.is-overdue {
+  stroke: var(--danger);
+}
+
+.fg-chart__hit {
+  cursor: pointer;
 }
 
 .fg-chart__dot {
-  fill: var(--text-primary);
+  fill: var(--accent-lime);
+  stroke: var(--accent-ink);
+  stroke-width: 2;
+  pointer-events: none;
 }
 
 .fg-chart__legend {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 4px 12px;
   font-size: 0.78rem;
-  color: var(--text-secondary);
+  color: var(--ink-3);
+}
+
+.fg-chart__readout {
+  font-family: var(--font-mono);
+  color: var(--ink-1);
+  font-weight: 600;
 }
 
 .fg-builder,
@@ -480,51 +694,92 @@ const canSubmitNew = computed(() => {
 .fg-helper-grid,
 .fg-reading-form {
   display: grid;
-  gap: 0.65rem;
+  gap: 10px;
 }
 
 .fg-field {
   display: grid;
-  gap: 0.3rem;
-  font-size: 0.85rem;
+  gap: 6px;
+  font-size: 0.84rem;
   font-weight: 600;
+  color: var(--ink-1);
 }
 
 .fg-input {
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--surface-border);
-  border-radius: 12px;
-  background: var(--page-bg);
-  color: var(--text-primary);
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-row);
+  background: var(--canvas);
+  color: var(--ink-1);
   font: inherit;
+}
+
+.fg-input.mono-num {
+  font-family: var(--font-mono);
 }
 
 .fg-grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.55rem;
+  gap: 8px;
 }
 
 .fg-grid-2 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 0.65rem;
+  gap: 10px;
 }
 
 .fg-reading-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 .fg-check {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  min-height: 2.75rem;
+  gap: 10px;
+  min-height: 44px;
   font-size: 0.85rem;
+  color: var(--ink-1);
+  cursor: pointer;
+}
+
+.fg-check__box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.fg-check__box input[type='checkbox'] {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid var(--hairline-strong);
+  border-radius: 6px;
+  background: var(--canvas);
+  cursor: pointer;
+}
+
+.fg-check__box input[type='checkbox']:checked {
+  background: var(--accent-lime);
+  border-color: var(--accent-olive-border);
+}
+
+.fg-check__tick {
+  position: absolute;
+  color: var(--accent-ink);
+  pointer-events: none;
 }
 
 .fg-seg,
@@ -532,7 +787,7 @@ const canSubmitNew = computed(() => {
 .fg-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.45rem;
+  gap: 8px;
 }
 
 .fg-chip,
@@ -540,63 +795,69 @@ const canSubmitNew = computed(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.35rem;
-  min-height: 2.75rem;
-  padding: 0.45rem 0.85rem;
-  border: 1px solid var(--surface-border);
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--hairline-strong);
   border-radius: 999px;
-  background: var(--surface-card);
-  color: var(--text-primary);
+  background: var(--surface-2);
+  color: var(--ink-1);
   font: inherit;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
 }
 
 .fg-chip.is-active,
 .fg-btn--primary {
-  border-color: color-mix(in srgb, var(--semantic-success) 42%, var(--surface-border));
-  background: var(--accent);
+  border-color: var(--accent-olive-border);
+  background: var(--accent-lime);
   color: var(--accent-ink);
+  font-weight: 650;
+}
+
+.fg-btn:disabled,
+.fg-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .fg-disclosure {
-  border-top: 1px solid var(--surface-border);
-  padding-top: 0.55rem;
+  border-top: 1px solid var(--hairline);
+  padding-top: 4px;
 }
 
 .fg-disclosure summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 2.75rem;
+  min-height: 44px;
   cursor: pointer;
   font-weight: 600;
   font-size: 0.88rem;
+  color: var(--ink-1);
 }
 
 .fg-questions {
-  margin: 0.45rem 0 0;
+  margin: 8px 0 0;
   padding-left: 1.25rem;
   display: grid;
-  gap: 0.35rem;
-  font-size: 0.85rem;
-  color: var(--text-secondary);
+  gap: 6px;
+  font-size: 0.84rem;
+  color: var(--ink-2);
 }
 
 .fg-subhead {
   margin: 0;
   font-size: 0.82rem;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--ink-3);
 }
 
 .fg-ms-list {
   margin: 0;
   padding: 0;
   list-style: none;
-  display: grid;
-  gap: 0.45rem;
 }
 
 .fg-ms-row {
@@ -604,42 +865,45 @@ const canSubmitNew = computed(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.45rem;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--hairline);
 }
 
 .fg-ms-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  min-height: 2.75rem;
-  padding: 0.3rem 0.7rem;
-  border: 1px solid var(--surface-border);
-  border-radius: 12px;
-  background: var(--page-bg);
-  color: var(--text-primary);
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-row);
+  background: var(--surface-2);
+  color: var(--ink-1);
   font: inherit;
   cursor: pointer;
 }
 
 .fg-ms-due {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--ink-3);
 }
 
 .fg-ms-due.is-overdue {
-  color: var(--text-primary);
+  color: var(--danger);
   font-weight: 600;
 }
 
 .fg-error {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--danger);
 }
 
-.fg-card :is(button, input, summary):focus-visible {
-  outline: 2px solid var(--semantic-success);
+.fg-card :is(button, input, summary, .fg-chart):focus-visible {
+  outline: 2px solid var(--ink-1);
   outline-offset: 2px;
 }
 
