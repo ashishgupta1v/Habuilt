@@ -661,6 +661,7 @@ const showOlderRedemptions = async () => {
   font-weight: 750;
   line-height: 1.1;
   letter-spacing: -0.025em;
+  color: var(--text-primary);
   text-wrap: balance;
 }
 
@@ -701,19 +702,20 @@ const showOlderRedemptions = async () => {
 .reward-filter-chip.is-active {
   border-color: color-mix(in srgb, var(--semantic-success) 45%, var(--surface-line));
   background: var(--accent);
-  color: var(--text-primary);
+  color: var(--accent-ink);
 }
 
 .reward-filter-chip--ready.is-active {
-  border-color: color-mix(in srgb, var(--tier-full) 52%, var(--surface-line));
+  border-color: color-mix(in srgb, var(--semantic-success) 38%, var(--surface-border));
   background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
-  color: var(--tier-full-ink);
+  color: var(--accent-ink);
 }
 
 .reward-filter-chip__count {
   padding: 0.1rem 0.42rem;
   border-radius: 999px;
   background: color-mix(in srgb, var(--surface-card) 80%, var(--page-bg));
+  color: var(--text-primary);
   font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
 }
@@ -767,7 +769,7 @@ const showOlderRedemptions = async () => {
     color-mix(in srgb, var(--tier-full) 10%, var(--surface-card)),
     color-mix(in srgb, var(--accent) 28%, var(--surface-card))
   );
-  border-color: color-mix(in srgb, var(--tier-full) 52%, var(--surface-line));
+  border-color: color-mix(in srgb, var(--semantic-success) 38%, var(--surface-border));
 }
 
 .reward-catalog-card:hover {
@@ -836,7 +838,7 @@ const showOlderRedemptions = async () => {
 
 .reward-catalog-status-pill.is-ready {
   background: var(--accent);
-  color: var(--tier-full-ink);
+  color: var(--accent-ink);
 }
 
 .reward-shop .reward-catalog-item-name {
@@ -904,7 +906,7 @@ const showOlderRedemptions = async () => {
 .reward-shop .reward-redeem-btn--affordable {
   background: var(--accent);
   border: 1px solid color-mix(in srgb, var(--tier-full) 45%, var(--surface-line));
-  color: var(--text-primary);
+  color: var(--accent-ink);
 }
 
 .reward-shop .reward-redeem-btn--affordable:hover:not(:disabled) {
@@ -1008,7 +1010,7 @@ const showOlderRedemptions = async () => {
   height: 36px;
   border-radius: 999px;
   background: var(--accent);
-  color: var(--tier-full-ink);
+  color: var(--accent-ink);
   flex-shrink: 0;
 }
 
@@ -1217,7 +1219,7 @@ const showOlderRedemptions = async () => {
 .reward-kind-chip.is-active {
   border-color: var(--text-primary);
   background: var(--accent);
-  color: var(--text-primary);
+  color: var(--accent-ink);
 }
 
 .reward-kind-badge {

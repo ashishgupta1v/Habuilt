@@ -145,8 +145,8 @@ const comparisonHeadline = computed(() => {
   const windowLabel = cmp.elapsedDays === 1 ? 'day 1' : `first ${cmp.elapsedDays} days`;
   const sign = cmp.keptDelta > 0 ? '+' : '';
   const keptText = `${sign}${cmp.keptDelta} kept vs. last week (${cmp.currentKept} vs. ${cmp.previousKept}, ${windowLabel})`;
-  if (!cmp.ratesComparable) {
-    return `${keptText}`;
+  if (!cmp.ratesComparable || cmp.elapsedDays < 2 || cmp.currentKept === 0) {
+    return keptText;
   }
   const rSign = cmp.rateDelta > 0 ? '+' : '';
   return `${keptText} · ${cmp.currentRate}% vs. ${cmp.previousRate}% (${rSign}${cmp.rateDelta}%)`;
@@ -1821,6 +1821,9 @@ const copyWhatsAppDebrief = async () => {
 }
 
 .week-card__head {
+  display: grid;
+  justify-items: start;
+  gap: 0.35rem;
   min-width: 0;
 }
 
@@ -1977,7 +1980,7 @@ const copyWhatsAppDebrief = async () => {
 .week-checklist-disclosure__count.is-complete {
   background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
   border-color: color-mix(in srgb, var(--tier-full) 45%, var(--wr-line));
-  color: var(--tier-full-ink);
+  color: var(--accent-ink);
 }
 
 .week-checklist-disclosure__chevron {
@@ -2170,12 +2173,13 @@ const copyWhatsAppDebrief = async () => {
 .week-review__button--primary {
   background: var(--wr-accent);
   border-color: var(--wr-accent-border);
+  color: var(--accent-ink);
 }
 
 .week-review__button--share {
   background: color-mix(in srgb, var(--tier-full) 18%, var(--accent));
   border-color: color-mix(in srgb, var(--tier-full) 45%, var(--wr-line));
-  color: var(--tier-full-ink);
+  color: var(--accent-ink);
 }
 
 .week-review__button--share:hover:not(:disabled) {
@@ -2254,6 +2258,7 @@ const copyWhatsAppDebrief = async () => {
 
 .week-habit-row__btn:hover:not(:disabled) {
   background: var(--accent);
+  color: var(--accent-ink);
 }
 
 .week-experiment {
@@ -2537,7 +2542,7 @@ const copyWhatsAppDebrief = async () => {
 .week-exp-preset.is-selected {
   background: var(--wr-accent);
   border-color: var(--wr-accent-border);
-  color: var(--text-primary);
+  color: var(--accent-ink);
 }
 
 .week-exp-note {
@@ -2724,12 +2729,35 @@ const copyWhatsAppDebrief = async () => {
 }
 
 .week-quiet-today {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.6rem;
   min-height: 2.75rem;
   font-size: 0.875rem;
   color: var(--wr-ink);
+  cursor: pointer;
+}
+
+.week-quiet-today input[type='checkbox'] {
+  appearance: none;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.75px solid color-mix(in srgb, var(--wr-ink) 34%, var(--wr-line));
+  border-radius: 6px;
+  background-color: var(--surface-card);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 13px 13px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.week-quiet-today input[type='checkbox']:checked {
+  border-color: color-mix(in srgb, var(--semantic-success) 48%, var(--wr-ink));
+  background-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230C110D' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.2 8.4l3.1 3.1 6.5-6.8'/%3E%3C/svg%3E");
 }
 
 .week-stage-note {

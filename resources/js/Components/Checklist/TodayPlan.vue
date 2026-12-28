@@ -114,6 +114,7 @@ const filteredRemaining = computed(() => {
 const remainingSections = computed(() => groupRemainingHabits({
   remaining: filteredRemaining.value,
   nextHabitId: props.checklist.nextHabitId,
+  startTimeFor: props.habitStart,
   phaseForHabit: props.habitPhase,
 }));
 
@@ -1271,7 +1272,13 @@ watch(() => [props.checklist.remaining, props.checklist.kept], async () => {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
-  padding-left: 0.2rem;
+  padding-left: 3.5rem;
+}
+
+@media (max-width: 480px) {
+  .today-plan__quick-actions {
+    padding-left: 0.95rem;
+  }
 }
 
 .today-plan__action-chip {

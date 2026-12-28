@@ -1298,7 +1298,7 @@ onUnmounted(() => {
 .focus-deck__btn--primary {
   background: var(--accent);
   border-color: color-mix(in srgb, var(--semantic-success) 42%, var(--surface-line));
-  color: var(--text-primary);
+  color: var(--accent-ink);
 }
 
 .focus-deck__btn--primary:hover:not(:disabled) {
@@ -1526,6 +1526,7 @@ onUnmounted(() => {
 .focus-deck__sound-toggle.is-active {
   background: var(--accent);
   border-color: color-mix(in srgb, var(--semantic-success) 45%, var(--surface-line));
+  color: var(--accent-ink);
 }
 
 .focus-deck__preview-btn:active,
@@ -1603,7 +1604,7 @@ onUnmounted(() => {
     var(--accent),
     color-mix(in srgb, var(--tier-full) 24%, var(--accent))
   );
-  color: var(--text-primary);
+  color: var(--accent-ink);
   font: inherit;
   font-size: 0.96rem;
   font-weight: 800;
@@ -1766,10 +1767,33 @@ onUnmounted(() => {
 .focus-check-row {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.6rem;
   min-height: 2.75rem;
   font-size: 0.86rem;
   color: var(--text-primary);
+  cursor: pointer;
+}
+
+.focus-check-row input[type='checkbox'] {
+  appearance: none;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.75px solid color-mix(in srgb, var(--text-primary) 34%, var(--surface-border));
+  border-radius: 6px;
+  background-color: var(--surface-card);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 13px 13px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.focus-check-row input[type='checkbox']:checked {
+  border-color: color-mix(in srgb, var(--semantic-success) 48%, var(--text-primary));
+  background-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230C110D' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.2 8.4l3.1 3.1 6.5-6.8'/%3E%3C/svg%3E");
 }
 
 .focus-feel-check,
@@ -1778,6 +1802,11 @@ onUnmounted(() => {
 .focus-vault__voice {
   display: grid;
   gap: 0.65rem;
+}
+
+.focus-vault .focus-deck__btn-row,
+.focus-settle .focus-deck__btn-row {
+  justify-content: flex-start;
 }
 
 .focus-feel-check__label,
@@ -1813,9 +1842,9 @@ onUnmounted(() => {
 }
 
 .focus-feel-chip.is-active {
-  border-color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--semantic-success) 42%, var(--surface-border));
   background: var(--accent);
-  color: var(--text-primary);
+  color: var(--accent-ink);
 }
 
 .focus-feel-check__note,
@@ -1856,6 +1885,7 @@ onUnmounted(() => {
 .focus-settle__count {
   font-size: 1.65rem;
   font-weight: 700;
+  color: var(--text-primary);
 }
 
 .focus-settle__script {
@@ -1875,6 +1905,13 @@ onUnmounted(() => {
   display: grid;
   gap: 0.25rem;
   font-size: 0.84rem;
+}
+
+.focus-settle__sliders input[type='range'] {
+  width: 100%;
+  min-height: 36px;
+  accent-color: var(--semantic-success);
+  cursor: pointer;
 }
 
 .focus-clip-list {

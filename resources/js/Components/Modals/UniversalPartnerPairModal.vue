@@ -33,9 +33,7 @@ const props = defineProps({
   isOpen: { type: Boolean, default: false },
   focusReturnTarget: { type: Object, default: null },
   userId: { type: String, default: 'guest' },
-  displayName: { type: String, default: 'You' },
-  isAshish: { type: Boolean, default: false },
-  isJyoti: { type: Boolean, default: false }
+  displayName: { type: String, default: 'You' }
 });
 
 const emit = defineEmits(['close', 'paired', 'unpaired', 'toast']);

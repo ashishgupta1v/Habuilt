@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, useId } from 'vue';
 import { Calendar, Check, ChevronDown, Flag, Target } from 'lucide-vue-next';
 import {
   FOCUS_OPTIMIZING_QUESTIONS,
@@ -27,6 +27,9 @@ const emit = defineEmits([
   'archive-goal',
   'open-calendar-sync',
 ]);
+
+const titleId = useId();
+const readingInputId = useId();
 
 const activeHabits = computed(() => (
   (Array.isArray(props.habits) ? props.habits : []).filter((h) => h && h.id && h.archived !== true)
@@ -149,11 +152,11 @@ const canSubmitNew = computed(() => {
 </script>
 
 <template>
-  <section class="fg-card" :class="{ 'fg-card--readonly': readonly }" aria-labelledby="fg-title">
+  <section class="fg-card" :class="{ 'fg-card--readonly': readonly }" :aria-labelledby="titleId">
     <div class="fg-head">
       <div class="fg-head__title">
         <Target :size="17" aria-hidden="true" />
-        <h3 id="fg-title">{{ goal ? goal.title : 'Main focus (optional)' }}</h3>
+        <h3 :id="titleId">{{ goal ? goal.title : 'Main focus (optional)' }}</h3>
       </div>
       <span v-if="goal && pace" class="fg-status" :class="`fg-status--${pace.status}`">
         {{ pace.statusLabel }}
@@ -221,10 +224,10 @@ const canSubmitNew = computed(() => {
 
       <template v-if="!readonly">
         <form v-if="goal.kind === 'numeric'" class="fg-reading-form" @submit.prevent="submitReading">
-          <label for="fg-reading-input">Update current number</label>
+          <label :for="readingInputId">Update current number</label>
           <div class="fg-reading-row">
             <input
-              id="fg-reading-input"
+              :id="readingInputId"
               v-model="newReadingValue"
               type="number"
               step="any"
@@ -552,9 +555,9 @@ const canSubmitNew = computed(() => {
 
 .fg-chip.is-active,
 .fg-btn--primary {
-  border-color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--semantic-success) 42%, var(--surface-border));
   background: var(--accent);
-  color: var(--text-primary);
+  color: var(--accent-ink);
 }
 
 .fg-disclosure {

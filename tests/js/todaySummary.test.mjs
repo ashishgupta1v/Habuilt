@@ -135,6 +135,30 @@ test('Today groups remaining habits into spotlight plus Morning, Midday, Evening
   assert.equal(today.habitPhaseForStart('').id, 'anytime');
 });
 
+test('Today sorts timed habits chronologically within each phase while keeping stacks adjacent', () => {
+  const remaining = [
+    { habit: { id: 'spot', startTime: '06:00' }, status: 'open' },
+    { habit: { id: 'read', startTime: '21:00' }, status: 'open' },
+    { habit: { id: 'journal', startTime: '21:30' }, status: 'open' },
+    { habit: { id: 'clear', startTime: '20:30' }, status: 'open' },
+    { habit: { id: 'stretch', startTime: '', afterHabitId: 'clear' }, status: 'open' },
+    { habit: { id: 'untimed-eve', name: 'Quiet lamp' }, status: 'open' },
+  ];
+  const sections = today.groupRemainingHabits({
+    remaining,
+    nextHabitId: 'spot',
+    startTimeFor: (habit) => habit.startTime || '',
+    phaseForHabit: (habit) => (habit.id === 'untimed-eve' ? 'evening' : today.habitPhaseForStart(habit.startTime || '').id),
+  });
+  assert.deepEqual(
+    sections.map((s) => [s.id, s.rows.map((r) => [r.habit.id, r.stackDepth])]),
+    [
+      ['next', [['spot', undefined]]],
+      ['evening', [['clear', 0], ['stretch', 1], ['read', 0], ['journal', 0], ['untimed-eve', 0]]],
+    ],
+  );
+});
+
 test('Today summarizes earned points and Light/Solid/Full goal progress cleanly', () => {
   const thresholds = { floor: 4, half: 8, full: 15 };
   assert.deepEqual(today.describeTodayGoalProgress({ points: 0, thresholds }), {

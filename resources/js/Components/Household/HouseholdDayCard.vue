@@ -28,7 +28,7 @@ const dayTypes = [
 const anchors = [
   { key: 'morning-start', label: 'Morning start', tone: 'amber', icon: Sunrise },
   { key: 'midday-pause', label: 'Midday pause', tone: 'sky', icon: Sun },
-  { key: 'evening-check', label: 'Evening check', tone: 'violet', icon: Moon },
+  { key: 'evening-check', label: 'Shared hour', tone: 'violet', icon: Moon },
 ];
 
 const loading = ref(true);
@@ -275,7 +275,7 @@ onMounted(loadDay);
             @click="toggleAnchor(anchor.key)"
           >
             <component :is="anchor.icon" :size="15" class="household-day__anchor-icon" aria-hidden="true" />
-            <span>{{ anchor.key === 'evening-check' ? 'Shared hour' : anchor.label }}</span>
+            <span>{{ anchor.label }}</span>
             <Check v-if="selectedAnchors.includes(anchor.key)" :size="14" aria-hidden="true" />
           </button>
         </div>

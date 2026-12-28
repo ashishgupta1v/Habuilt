@@ -143,7 +143,6 @@ import {
   getCurrentTimeBlock,
 } from '@/Composables/useHabitsState';
 import {
-  getDayType,
   getDayTypeLabel,
   getDayTypeShortLabel,
   isOfficeDay,
@@ -319,11 +318,6 @@ const {
   applyHabitOrder: applyTaxonomyHabitOrder,
   getCategoryMeta: getTaxonomyCategoryMeta
 } = useCategoryTaxonomy(() => activeProtocolId.value || activeProtocol.value?.id || 'default', () => effectiveUserId.value);
-
-const isAshishProtocol = computed(() => false);
-const isJyotiProtocol = computed(() => false);
-const isJyoti = computed(() => false);
-const isAshish = computed(() => false);
 
 const displayName = computed(() => {
   const metaName = authUser.value?.user_metadata?.full_name || authUser.value?.user_metadata?.name;
@@ -3698,10 +3692,6 @@ const loadLocalState = () => {
     const lastVersion = localStorage.getItem(`habuilt.preset_version.${effectiveUserId.value}.${monthScope.value}`);
     if (raw) {
       const parsed = JSON.parse(raw);
-      // Auto-detect day type from office calendar if not explicitly saved
-      if (parsed.dayType === undefined && (isAshish.value || isAshishProtocol.value)) {
-        parsed.dayType = getDayType(new Date());
-      }
       openedWithoutLocalList = false;
       applyLoadedState(parsed, false);
       if (Array.isArray(parsed.habitScheduleHistory) && habitScheduleHistory.value.length === 0) {
@@ -3716,18 +3706,12 @@ const loadLocalState = () => {
       const alreadySaved = weeklyReview.value?.listSaved === true;
       openedWithoutLocalList = !alreadySaved;
       if (!alreadySaved) {
-        if (isAshish.value || isAshishProtocol.value) {
-          dayType.value = getDayType(new Date());
-        }
         localHabits.value = fallbackHabits.value.map(h => ({ ...h, completed_days: [] }));
       }
       localStorage.setItem(`habuilt.preset_version.${effectiveUserId.value}.${monthScope.value}`, PRESET_VERSION);
     }
   } catch {
     openedWithoutLocalList = true;
-    if (isAshish.value || isAshishProtocol.value) {
-      dayType.value = getDayType(new Date());
-    }
     localHabits.value = fallbackHabits.value.map(h => ({ ...h, completed_days: [] }));
   }
   calculateHistoricalTotals();
@@ -4165,6 +4149,13 @@ async function loadFocusGoal() {
 
 watch(effectiveUserId, () => { void loadFocusGoal(); }, { immediate: true });
 
+function formatFocusGoalError(res, fallback) {
+  if (res?.offline) {
+    return 'You appear to be offline. Changes were not saved — try again when reconnected.';
+  }
+  return res?.error || fallback;
+}
+
 async function handleCreateFocusGoal(payload) {
   if (focusGoalSaving.value) return;
   focusGoalError.value = '';
@@ -4191,7 +4182,7 @@ async function handleCreateFocusGoal(payload) {
   try {
     const res = await callLocalApi('/api/focus-goal', 'POST', payload, { returnError: true });
     if (!res || res.error || res.status >= 400) {
-      focusGoalError.value = res?.data?.error || res?.error || 'Could not save Main focus.';
+      focusGoalError.value = formatFocusGoalError(res, 'Could not save Main focus.');
       return;
     }
     applyFocusGoalPayload(res);
@@ -4217,7 +4208,7 @@ async function handleAddFocusReading({ value, recorded_on }) {
   try {
     const res = await callLocalApi('/api/focus-goal/readings', 'POST', { value, recorded_on }, { returnError: true });
     if (!res || res.error || res.status >= 400) {
-      focusGoalError.value = res?.data?.error || res?.error || 'Could not update number.';
+      focusGoalError.value = formatFocusGoalError(res, 'Could not update number.');
       return;
     }
     applyFocusGoalPayload(res);
@@ -4243,7 +4234,7 @@ async function handleToggleFocusMilestone(milestoneId) {
   try {
     const res = await callLocalApi(`/api/focus-goal/milestones/${encodeURIComponent(milestoneId)}/toggle`, 'POST', {}, { returnError: true });
     if (!res || res.error || res.status >= 400) {
-      focusGoalError.value = res?.data?.error || res?.error || 'Could not update milestone.';
+      focusGoalError.value = formatFocusGoalError(res, 'Could not update milestone.');
       return;
     }
     applyFocusGoalPayload(res);
@@ -4267,7 +4258,7 @@ async function handleArchiveFocusGoal(status) {
   try {
     const res = await callLocalApi('/api/focus-goal/archive', 'POST', { status }, { returnError: true });
     if (!res || res.error || res.status >= 400) {
-      focusGoalError.value = res?.data?.error || res?.error || 'Could not close Main focus.';
+      focusGoalError.value = formatFocusGoalError(res, 'Could not close Main focus.');
       return;
     }
     applyFocusGoalPayload(res);
@@ -5212,7 +5203,6 @@ onBeforeUnmount(() => {
       :current-day="props.currentDay"
       :up-next-habit-info="upNextHabitInfo"
       :has-completed-day="hasCompletedDay"
-      :is-ashish="isAshish"
       :display-name="displayName"
       :travel-mode="travelMode"
       :day-type="dayType"
@@ -5682,8 +5672,6 @@ onBeforeUnmount(() => {
         <summary>Check-in consistency</summary>
         <ZoetiCoachAdherenceHud
           v-if="showAdherence"
-          :is-ashish="isAshish"
-          :is-jyoti="isJyoti"
           :user-id="effectiveUserId"
           :display-name="displayName"
           :current-day="props.currentDay"
@@ -5958,7 +5946,6 @@ onBeforeUnmount(() => {
         :habits="todayScheduledHabits"
         :has-completed-day="hasCompletedDay"
         :current-day="props.currentDay"
-        :is-ashish="isAshish"
         :day-type="dayType"
         :day-type-label="getDayTypeLabel(dayType)"
         :active-tab="activeMobileTab"
@@ -6037,8 +6024,6 @@ onBeforeUnmount(() => {
         v-if="lazyModalsLoaded.wizard"
         :is-open="isProtocolWizardOpen"
         :current-protocol="activeProtocol"
-        :is-ashish="isAshish"
-        :is-jyoti="isJyoti"
         @close="isProtocolWizardOpen = false"
         @activate="handleActivateCustomProtocol"
         @toast="msg => showToast(msg)"
@@ -6073,8 +6058,6 @@ onBeforeUnmount(() => {
         :custom-protocols="customProtocols"
         :active-protocol="activeProtocol"
         :active-protocol-id="activeProtocolId || activeProtocol?.id || 'default'"
-        :is-ashish="isAshish"
-        :is-jyoti="isJyoti"
         :display-name="displayName"
         :habits="visibleHabits"
         :user-id="effectiveUserId"
@@ -6127,8 +6110,6 @@ onBeforeUnmount(() => {
         :focus-return-target="calmAccountBtnRef"
         :user-id="effectiveUserId"
         :display-name="displayName"
-        :is-ashish="isAshish"
-        :is-jyoti="isJyoti"
         @close="isUniversalPartnerPairModalOpen = false"
         @paired="handlePartnerPaired"
         @unpaired="handlePartnerUnpaired"
@@ -6360,22 +6341,48 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 .calm-focus-wrap, .calm-tool { margin-top: 1.5rem; }
-.calm-advanced { border-top: 1px solid var(--surface-line, #dce1d3); margin-top: 1.75rem; }
+.calm-advanced {
+  margin-top: 1rem;
+  padding: 0.4rem clamp(1.1rem, 3vw, 1.5rem);
+  border: 1px solid var(--surface-border);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
+}
+.calm-advanced[open] {
+  padding-bottom: clamp(1.1rem, 3vw, 1.45rem);
+}
 .calm-advanced summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.75rem 0.5rem;
+  gap: 0.75rem;
+  padding: 0.55rem 0;
   min-height: 44px;
   border-radius: 10px;
-  color: var(--cat-work-ink, #1e40af);
-  font-weight: 700;
+  color: var(--text-primary);
+  font-size: 0.95rem;
+  font-weight: 650;
+  list-style: none;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: color 0.15s ease;
 }
+.calm-advanced summary::-webkit-details-marker { display: none; }
 .calm-advanced summary:hover {
-  background: color-mix(in srgb, var(--cat-work, #3b82f6) 9%, var(--surface-card));
-  color: var(--text-primary, #0C110D);
+  color: var(--text-primary);
+}
+.calm-advanced summary::after {
+  content: '';
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-right: 2px solid var(--text-secondary);
+  border-bottom: 2px solid var(--text-secondary);
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.18s ease;
+}
+.calm-advanced[open] summary::after {
+  transform: translateY(2px) rotate(-135deg);
 }
 .checklist-confirm-backdrop {
   position: fixed;
@@ -6440,7 +6447,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   border: 1px solid var(--surface-border);
   background: var(--page-bg);
-  color: #0C110D;
+  color: var(--text-primary);
   font: inherit;
   font-size: 13.5px;
   font-weight: 600;
@@ -6632,7 +6639,8 @@ onBeforeUnmount(() => {
   .calm-tabs button,
   .calm-account button,
   .calm-account-btn,
-  .calm-advanced summary {
+  .calm-advanced summary,
+  .calm-advanced summary::after {
     transition: none;
   }
 }

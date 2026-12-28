@@ -130,8 +130,6 @@ const props = defineProps({
   customProtocols: { type: Array, default: () => [] },
   activeProtocol: { type: Object, default: null },
   activeProtocolId: { type: String, default: '' },
-  isAshish: { type: Boolean, default: false },
-  isJyoti: { type: Boolean, default: false },
   displayName: { type: String, default: 'Member' },
   habits: { type: Array, default: () => [] },
   userId: { type: String, default: 'guest' },

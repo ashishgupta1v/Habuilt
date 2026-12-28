@@ -8,6 +8,9 @@ import {
   buildFocusPatternSummary,
   createFocusSessionRecord,
   describeFeelCheckFeedback,
+  formatTimeOfDaySummary,
+  labelForAttention,
+  labelForChallenge,
   reconcilePersistedTimer,
   serializeTimerState,
   updateFocusSessionFeelCheck,
@@ -75,6 +78,12 @@ test('buildFocusPatternSummary enforces >=5 Feel-Check threshold and emits discl
   assert.equal(ready.count, 5);
   assert.equal(ready.topChallenge, 'stretch');
   assert.equal(ready.topAttention, 'steady');
+  assert.equal(labelForChallenge(ready.topChallenge), 'Good stretch');
+  assert.equal(labelForAttention(ready.topAttention), 'Steady');
+  assert.equal(
+    formatTimeOfDaySummary({ morning: 3, midday: 1, evening: 1, night: 0 }),
+    'Morning 3 · Midday 1 · Evening 1 · Night 0',
+  );
   assert.match(ready.disclaimer, /No estimated health or energy scores/);
 });
 

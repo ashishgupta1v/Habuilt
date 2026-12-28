@@ -161,7 +161,7 @@ textarea:focus-visible,
 /*  SKIP TO MAIN CONTENT LINK (WCAG 2.4.1)  */
 .skip-to-content-link {
   position: fixed;
-  top: -80px;
+  top: -120px;
   left: 16px;
   display: inline-flex;
   align-items: center;
@@ -176,12 +176,18 @@ textarea:focus-visible,
   font-weight: 700;
   text-decoration: none;
   z-index: 99999;
+  opacity: 0;
+  pointer-events: none;
+  clip-path: inset(50%);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
   transition: top 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .skip-to-content-link:focus {
   top: 14px;
+  opacity: 1;
+  pointer-events: auto;
+  clip-path: none;
   outline: 3px solid #0C110D !important;
   outline-offset: 2px !important;
 }
@@ -10807,7 +10813,7 @@ body .analytics-svg__grid line {
   gap: 6px;
   font-size: 1rem;
   font-weight: 800;
-  color: var(--text-color-primary, #0f172a);
+  color: var(--text-primary);
 }
 .rewards-catalog-subtitle {
   font-size: 0.78rem;
@@ -10843,7 +10849,7 @@ body .analytics-svg__grid line {
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 .reward-catalog-card--affordable {
-  border-color: var(--text-primary, #0C110D) !important;
+  border-color: color-mix(in srgb, var(--semantic-success) 38%, var(--surface-border));
   background: var(--accent, #D9F27A);
   box-shadow: none;
 }
@@ -17712,14 +17718,12 @@ body .calm-tool.card,
 body .calm-tool .card,
 body .dashboard-flow .calm-tool {
   background: var(--page-bg) !important;
-  color: #0C110D !important;
+  color: var(--text-primary) !important;
 }
 body .calm-tool h1,
 body .calm-tool h2,
 body .calm-tool h3,
 body .calm-tool p,
-body .calm-tool span,
-body .calm-tool small,
 body .calm-tool label,
 body .calm-tool li {
   color: var(--text-primary);

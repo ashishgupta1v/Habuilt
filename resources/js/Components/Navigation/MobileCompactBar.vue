@@ -41,7 +41,6 @@ const props = defineProps({
   currentDay: { type: Number, default: 1 },
   upNextHabitInfo: { type: Object, default: null },
   hasCompletedDay: { type: Function, required: true },
-  isAshish: { type: Boolean, default: false },
   displayName: { type: String, default: '' },
   travelMode: { type: Boolean, default: false },
   dayType: { type: String, default: 'home' },

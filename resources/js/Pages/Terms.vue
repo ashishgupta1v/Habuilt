@@ -143,13 +143,13 @@ const scrollToSection = (id) => {
           <section id="gamification-points" class="legal-card">
             <h2 class="card-heading">
               <Award class="icon-18 amber-icon" />
-              <span>5. Virtual Points, XP &amp; Milestone Vaults</span>
+              <span>5. Personal Habit Points &amp; Self-Chosen Rewards</span>
             </h2>
             <p>
-              Habuilt awards daily discipline points, XP, streak badges, and warrior rank levels:
+              Habuilt tracks personal daily habit points and optional rewards you define for yourself:
             </p>
             <div class="callout-box info-box">
-              These points, XP, and milestone tokens are strictly non-monetary gamification metrics created solely to reward personal accountability. Points have NO cash value, cannot be redeemed for fiat currency or cryptocurrency, and cannot be transferred or traded outside the Habuilt platform.
+              These points and self-chosen rewards are strictly non-monetary personal tracking metrics created solely to support your own consistency. Points have NO cash value, cannot be redeemed for fiat currency or cryptocurrency, and cannot be transferred or traded outside the Habuilt platform.
             </div>
           </section>
 

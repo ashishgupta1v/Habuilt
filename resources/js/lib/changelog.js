@@ -5,6 +5,17 @@
 
 export const CHANGELOG_ENTRIES = Object.freeze([
   {
+    id: '2026-12-28-polish-contrast-r6',
+    date: 'December 28, 2026',
+    title: 'Dark-mode contrast, chronological Today order, and polish pass',
+    summary: 'Sharper Charcoal-Moss Dark readability, cleaner controls, and tighter accessibility across every tab.',
+    items: [
+      'Fixed Charcoal-Moss Dark contrast on bright lime buttons, pills, streak badges, and section headings across Review, Insights, Rewards, and Focus.',
+      'Sorted Today habits chronologically within each phase, aligned floor quick-actions under habit titles, and refined Insights disclosure cards, checkboxes, and sliders.',
+      'Replaced static Focus goal IDs with unique accessible IDs, removed the unused PRO logo badge, updated Terms wording, and removed the unused Gemini origin from CSP.',
+    ],
+  },
+  {
     id: '2026-12-28-insights-partner-r5',
     date: 'December 28, 2026',
     title: 'Focus session patterns, full streaks toggle, and weekly partner check-in',

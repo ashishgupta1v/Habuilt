@@ -19,8 +19,6 @@ import {
 } from '@/lib/zoetiCoachBridge';
 
 const props = defineProps({
-  isAshish: { type: Boolean, default: false },
-  isJyoti: { type: Boolean, default: false },
   userId: { type: String, default: '' },
   displayName: { type: String, default: 'Member' },
   currentDay: { type: Number, default: 1 },

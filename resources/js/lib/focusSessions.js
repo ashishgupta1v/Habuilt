@@ -21,6 +21,36 @@ export const ATTENTION_OPTIONS = Object.freeze([
   { id: 'absorbed', label: 'Absorbed' },
 ]);
 
+export const CHALLENGE_LABELS = Object.freeze(
+  Object.fromEntries(CHALLENGE_OPTIONS.map((opt) => [opt.id, opt.label])),
+);
+
+export const ATTENTION_LABELS = Object.freeze(
+  Object.fromEntries(ATTENTION_OPTIONS.map((opt) => [opt.id, opt.label])),
+);
+
+export const TIME_OF_DAY_LABELS = Object.freeze({
+  morning: 'Morning',
+  midday: 'Midday',
+  evening: 'Evening',
+  night: 'Night',
+});
+
+export function labelForChallenge(id) {
+  return CHALLENGE_LABELS[String(id || '').trim()] || String(id || '').trim();
+}
+
+export function labelForAttention(id) {
+  return ATTENTION_LABELS[String(id || '').trim()] || String(id || '').trim();
+}
+
+export function formatTimeOfDaySummary(byTimeOfDay = {}) {
+  const counts = byTimeOfDay && typeof byTimeOfDay === 'object' ? byTimeOfDay : {};
+  return Object.entries(TIME_OF_DAY_LABELS)
+    .map(([key, label]) => `${label} ${Number(counts[key]) || 0}`)
+    .join(' · ');
+}
+
 export const SETTLING_PRESETS = Object.freeze([
   { id: '5', label: '5 → 1', count: 5, seconds: 15, hint: '~15 s' },
   { id: '10', label: '10 → 1', count: 10, seconds: 30, hint: '~30 s' },

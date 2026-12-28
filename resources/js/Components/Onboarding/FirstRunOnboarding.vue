@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue';
+import { ChevronDown } from 'lucide-vue-next';
 import HabuiltLogo from '@/Components/Brand/HabuiltLogo.vue';
 import { parseNaturalHabit } from '@/lib/naturalHabitParser';
 
@@ -117,7 +118,10 @@ function saveHabit() {
       </div>
 
       <details class="onb-more">
-        <summary class="onb-more__summary">More options</summary>
+        <summary class="onb-more__summary">
+          <span>More options</span>
+          <ChevronDown :size="18" class="onb-more__chevron" aria-hidden="true" />
+        </summary>
         <div class="onb-more__body">
           <div class="onb-field">
             <label for="onboarding-natural-phrase">Describe it in a sentence (optional)</label>
@@ -127,7 +131,7 @@ function saveHabit() {
                 v-model="naturalPhrase"
                 type="text"
                 maxlength="140"
-                placeholder="Walk 10 min after lunch on weekdays"
+                placeholder="Walk 10 min after lunch"
                 :disabled="saving"
                 @keydown.enter.prevent="applyNaturalPhrase"
               />
@@ -363,12 +367,35 @@ function saveHabit() {
 }
 
 .onb-more__summary {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   min-height: 44px;
   cursor: pointer;
+  list-style: none;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.onb-more__summary::-webkit-details-marker {
+  display: none;
+}
+
+.onb-more__chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 0.18s ease;
+}
+
+.onb-more[open] .onb-more__chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onb-more__chevron {
+    transition: none;
+  }
 }
 
 .onb-more__body {

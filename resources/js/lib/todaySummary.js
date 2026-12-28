@@ -68,6 +68,29 @@ export function habitPhaseForStart(startTime) {
   return PHASE_BUCKETS[2];
 }
 
+function startSortMinutes(habit, startFn) {
+  const candidates = [
+    startFn(habit),
+    habit?.startTime,
+    habit?.time,
+  ];
+  for (const raw of candidates) {
+    const match = String(raw || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (match) {
+      const hour = Number(match[1]);
+      const minute = Number(match[2]);
+      if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) return hour * 60 + minute;
+    }
+  }
+  const nameMatch = String(habit?.name || '').trim().match(/^(\d{1,2}):(\d{2})\b/);
+  if (nameMatch) {
+    const hour = Number(nameMatch[1]);
+    const minute = Number(nameMatch[2]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) return hour * 60 + minute;
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
 /**
  * Keep the active spotlight item first for fast primary focus and group remaining
  * open items into Morning, Midday, Evening, and Anytime blocks.
@@ -96,7 +119,8 @@ export function groupRemainingHabits({ remaining, nextHabitId, startTimeFor, pha
     const id = String(row?.habit?.id ?? '');
     if (id) phaseById.set(id, phaseForHabit?.(row.habit) ?? habitPhaseForStart(startFn(row.habit)).id);
   }
-  for (const row of tail) {
+  for (let i = 0; i < tail.length; i += 1) {
+    const row = tail[i];
     let phase = phaseForHabit?.(row.habit) ?? habitPhaseForStart(startFn(row.habit)).id;
     // Let an Anytime stacked child join its open parent's phase directly.
     if (phase === 'anytime') {
@@ -106,17 +130,18 @@ export function groupRemainingHabits({ remaining, nextHabitId, startTimeFor, pha
         phase = parentPhase;
       }
     }
-    grouped.get(phase).push(row);
+    grouped.get(phase).push({ row, index: i, sortMin: startSortMinutes(row.habit, startFn) });
   }
 
   for (const bucket of PHASE_BUCKETS) {
-    const rows = grouped.get(bucket.id);
-    if (rows && rows.length > 0) {
+    const entries = grouped.get(bucket.id);
+    if (entries && entries.length > 0) {
+      entries.sort((a, b) => (a.sortMin - b.sortMin) || (a.index - b.index));
       sections.push({
         id: bucket.id,
         label: bucket.label,
         isNext: false,
-        rows: orderHabitsWithStacks(rows),
+        rows: orderHabitsWithStacks(entries.map((entry) => entry.row)),
       });
     }
   }

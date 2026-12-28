@@ -12,7 +12,7 @@ const props = defineProps({
   },
   showBadge: {
     type: Boolean,
-    default: true,
+    default: false,
   },
   badgeText: {
     type: String,

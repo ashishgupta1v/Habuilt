@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Schema;
 final class ProductTables
 {
     public const ANCHORS = [
-        'evening-check' => 'Evening check',
+        'evening-check' => 'Shared hour',
         'morning-start' => 'Morning start',
         'midday-pause' => 'Midday pause',
     ];

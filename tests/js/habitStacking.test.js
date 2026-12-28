@@ -91,8 +91,8 @@ test('groupRemainingHabits lets Anytime stacked children join their open parent 
     ['vitamins', 1],
   ]);
   assert.deepEqual(evening.rows.map((r) => [r.habit.id, r.stackDepth]), [
+    ['tea', 0], // cross-phase timed child stays in Evening, sorted chronologically (20:30 < 21:00)
     ['journal', 0],
-    ['tea', 0], // cross-phase timed child stays in Evening
   ]);
 });
 

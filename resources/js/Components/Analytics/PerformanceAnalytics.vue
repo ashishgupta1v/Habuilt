@@ -10,7 +10,12 @@ import {
 import { callLocalApi } from '@/lib/apiClient';
 import { biomarkerRowsToCsv, downloadCsv } from '@/lib/biomarkerExport';
 import { buildPaceChartGeometry, buildRawConsistencyStrip } from '@/lib/focusPace';
-import { buildFocusPatternSummary } from '@/lib/focusSessions';
+import {
+  buildFocusPatternSummary,
+  formatTimeOfDaySummary,
+  labelForAttention,
+  labelForChallenge,
+} from '@/lib/focusSessions';
 
 const FocusGoalCard = defineAsyncComponent(() => import('@/Components/Focus/FocusGoalCard.vue'));
 
@@ -281,17 +286,15 @@ onMounted(async () => {
         </div>
         <div class="pa-strip__row">
           <dt>Time of day</dt>
-          <dd class="mono-num">
-            AM {{ focusPatternSummary.byTimeOfDay.morning }} · Mid {{ focusPatternSummary.byTimeOfDay.midday }} · Eve {{ focusPatternSummary.byTimeOfDay.evening }} · Night {{ focusPatternSummary.byTimeOfDay.night }}
-          </dd>
+          <dd class="mono-num">{{ formatTimeOfDaySummary(focusPatternSummary.byTimeOfDay) }}</dd>
         </div>
         <div v-if="focusPatternSummary.topChallenge" class="pa-strip__row">
           <dt>Most common challenge</dt>
-          <dd>{{ focusPatternSummary.topChallenge }}</dd>
+          <dd>{{ labelForChallenge(focusPatternSummary.topChallenge) }}</dd>
         </div>
         <div v-if="focusPatternSummary.topAttention" class="pa-strip__row">
           <dt>Most common attention</dt>
-          <dd>{{ focusPatternSummary.topAttention }}</dd>
+          <dd>{{ labelForAttention(focusPatternSummary.topAttention) }}</dd>
         </div>
       </dl>
       <p class="pa-biomarkers__copy">{{ focusPatternSummary.disclaimer }}</p>
@@ -618,10 +621,12 @@ onMounted(async () => {
 .pa-lvl-3 {
   background: var(--pa-lvl-3-bg);
   border-color: color-mix(in srgb, var(--tier-full) 38%, var(--accent));
+  color: var(--accent-ink);
 }
 .pa-lvl-4 {
   background: var(--pa-lvl-4-bg);
   border-color: color-mix(in srgb, var(--tier-full) 52%, var(--pa-line));
+  color: var(--accent-ink);
 }
 
 .pa-day-btn--unscheduled {
@@ -811,7 +816,7 @@ onMounted(async () => {
 .pa-streaks__pill--strong {
   background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
   border-color: color-mix(in srgb, var(--tier-full) 45%, var(--pa-line));
-  color: var(--tier-full-ink);
+  color: var(--accent-ink);
 }
 
 .pa-biomarkers {

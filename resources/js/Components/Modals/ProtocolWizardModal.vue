@@ -26,8 +26,6 @@ const props = defineProps({
   isOpen: { type: Boolean, default: false },
   currentProtocol: { type: Object, default: null },
   focusReturnTarget: { type: Object, default: null },
-  isAshish: { type: Boolean, default: false },
-  isJyoti: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['close', 'activate', 'toast']);

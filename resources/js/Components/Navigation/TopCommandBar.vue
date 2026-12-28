@@ -54,8 +54,6 @@ const handleSyncClick = async () => {
 };
 
 const props = defineProps({
-  isJyoti: { type: Boolean, default: false },
-  isAshish: { type: Boolean, default: false },
   isGuestActive: { type: Boolean, default: false },
   displayName: { type: String, default: 'User' },
   activeProtocolName: { type: String, default: 'Master Protocol' },
@@ -208,7 +206,7 @@ onBeforeUnmount(() => {
       <HabuiltLogo size="xs" :with-text="true" :show-badge="false" class="hero-brand-logo" />
 
       <!-- User / Track System Pill -->
-      <span class="hero-track-pill" :class="isJyoti ? 'hero-track-pill--jyoti' : (isAshish ? 'hero-track-pill--ashish' : 'hero-track-pill--generic')">
+      <span class="hero-track-pill hero-track-pill--generic">
         <Sparkles class="icon-xs" />
         <span>{{ displayName }}'s System</span>
       </span>
@@ -239,7 +237,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="hero-protocol-option"
-                :class="{ 'hero-protocol-option--active': activeProtocolId === 'archetype-founder' || (!activeProtocolId && !isAshish && !isJyoti) }"
+                :class="{ 'hero-protocol-option--active': activeProtocolId === 'archetype-founder' || !activeProtocolId }"
                 @click="handleSelectProtocol('archetype-founder')"
               >
                 <div class="hero-protocol-option__icon"><Briefcase class="icon-xs" /></div>
@@ -247,7 +245,7 @@ onBeforeUnmount(() => {
                   <span class="hero-protocol-option__name">Founder Executive</span>
                   <span class="hero-protocol-option__sub">16 habits • Deep Work Focus</span>
                 </div>
-                <Check v-if="activeProtocolId === 'archetype-founder' || (!activeProtocolId && !isAshish && !isJyoti)" class="icon-xs icon-gold ml-auto" />
+                <Check v-if="activeProtocolId === 'archetype-founder' || !activeProtocolId" class="icon-xs icon-gold ml-auto" />
               </button>
 
               <button

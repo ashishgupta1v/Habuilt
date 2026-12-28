@@ -37,7 +37,6 @@ const props = defineProps({
   habits: { type: Array, default: () => [] },
   hasCompletedDay: { type: Function, required: true },
   currentDay: { type: Number, default: 1 },
-  isAshish: { type: Boolean, default: false },
   dayType: { type: String, default: 'home' },
   dayTypeLabel: { type: String, default: '🏠 Home' },
   activeTab: { type: String, default: 'today' },
