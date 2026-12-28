@@ -5720,7 +5720,7 @@ onBeforeUnmount(() => {
       </details>
 
       <details v-if="shellTab === 'insights'" class="calm-page calm-advanced">
-        <summary>Tools and saved observations</summary>
+        <summary>Audio summary &amp; backups</summary>
         <InsightsToolsCard
           ref="cockpitRef"
           :display-name="displayName"
@@ -6357,9 +6357,12 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 .dashboard-flow > #habits,
-.dashboard-flow > #weekly-review,
+.dashboard-flow > #weekly-review { max-width: 52rem; }
 .dashboard-flow > #analytics,
-.dashboard-flow > .calm-advanced { max-width: 52rem; }
+.dashboard-flow > .calm-advanced {
+  width: min(100%, 64rem);
+  max-width: 64rem;
+}
 .calm-habits-head {
   align-items: center;
   margin-bottom: 1.1rem;
@@ -6446,9 +6449,9 @@ onBeforeUnmount(() => {
 .calm-advanced {
   margin-top: 1rem;
   padding: 0.4rem clamp(1.1rem, 3vw, 1.5rem);
-  border: 1px solid var(--surface-border);
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
 }
 .calm-advanced[open] {
   padding-bottom: clamp(1.1rem, 3vw, 1.45rem);

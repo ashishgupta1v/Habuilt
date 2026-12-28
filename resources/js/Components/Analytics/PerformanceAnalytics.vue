@@ -59,6 +59,14 @@ const focusPaceSummary = computed(() => buildPaceChartGeometry({
   today: props.todayDate,
 }));
 
+const showConsistencyCard = computed(() => (
+  Boolean(props.focusGoal) || props.tweaksTotal > 0 || props.reviewsDone > 0
+));
+
+const hasBentoRow = computed(() => (
+  Boolean(props.focusGoal) || showConsistencyCard.value || focusPatternSummary.value.ready
+));
+
 const rawConsistencyRows = computed(() => buildRawConsistencyStrip({
   reviewsDone: props.reviewsDone,
   reviewsPossible: 4,
@@ -124,6 +132,40 @@ const leadingSpacers = computed(() => {
   const firstDow = new Date(props.year, props.month - 1, 1).getDay();
   return props.weekStart === 'sun' ? firstDow : (firstDow + 6) % 7;
 });
+
+// Pure-SVG weekday consistency sparkline (0-100% kept rate per weekday)
+const weekdayBars = computed(() => {
+  const order = props.weekStart === 'sun' ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 0];
+  const buckets = new Map(order.map((dow) => [dow, { kept: 0, total: 0 }]));
+  for (const cell of props.heatmapData) {
+    if (cell.isFuture || !cell.scheduleKnown || !cell.total) continue;
+    const dow = new Date(props.year, props.month - 1, cell.day).getDay();
+    const bucket = buckets.get(dow);
+    if (!bucket) continue;
+    bucket.kept += Number(cell.scheduledCompleted) || 0;
+    bucket.total += Number(cell.total) || 0;
+  }
+  const maxBarH = 38;
+  return order.map((dow, index) => {
+    const b = buckets.get(dow);
+    const pct = b && b.total > 0 ? Math.round((b.kept / b.total) * 100) : null;
+    const barH = pct === null ? 2 : Math.max(4, Math.round((pct / 100) * maxBarH));
+    return {
+      dow,
+      label: DAY_NAMES_SUN[dow],
+      pct,
+      x: index * 48 + 10,
+      barH,
+      y: 54 - barH,
+    };
+  });
+});
+
+const hasWeekdaySparkData = computed(() => weekdayBars.value.some((b) => b.pct !== null));
+
+const weekdaySparkSummary = computed(() => (
+  `Weekday consistency: ${weekdayBars.value.map((b) => `${b.label} ${b.pct === null ? 'no data' : `${b.pct}%`}`).join(', ')}`
+));
 
 function describeDay(cell) {
   if (!cell) return '';
@@ -237,6 +279,53 @@ onMounted(async () => {
         </div>
       </div>
 
+      <!-- Pure-SVG weekday consistency sparkline (zero chart library) -->
+      <div v-if="hasWeekdaySparkData" class="pa-spark">
+        <div class="pa-spark__head">
+          <span class="pa-spark__title">Rhythm by weekday</span>
+          <span class="pa-spark__sub">Kept share across this month</span>
+        </div>
+        <svg
+          class="pa-spark__svg"
+          viewBox="0 0 336 74"
+          role="img"
+          :aria-label="weekdaySparkSummary"
+          preserveAspectRatio="xMidYMid meet"
+        >
+          <line x1="6" y1="54" x2="330" y2="54" class="pa-spark__baseline" />
+          <g v-for="bar in weekdayBars" :key="`wbar-${bar.dow}`">
+            <text
+              :x="bar.x + 14"
+              :y="Math.max(11, bar.y - 4)"
+              text-anchor="middle"
+              class="pa-spark__pct"
+            >
+              {{ bar.pct === null ? '—' : `${bar.pct}%` }}
+            </text>
+            <rect
+              :x="bar.x"
+              :y="bar.y"
+              width="28"
+              :height="bar.barH"
+              rx="4"
+              :class="[
+                'pa-spark__bar',
+                bar.pct !== null && bar.pct >= 80 ? 'pa-spark__bar--high' : '',
+                bar.pct === null ? 'pa-spark__bar--empty' : '',
+              ]"
+            />
+            <text
+              :x="bar.x + 14"
+              y="69"
+              text-anchor="middle"
+              class="pa-spark__day"
+            >
+              {{ bar.label }}
+            </text>
+          </g>
+        </svg>
+      </div>
+
       <div class="pa-detail" :class="{ 'pa-detail--selected': Boolean(activeDay && !activeDay.isFuture) }">
         <span v-if="activeDay && !activeDay.isFuture" class="pa-detail__text" role="status">{{ describeDay(activeDay) }}</span>
         <span v-else class="pa-detail__hint">Select a day to see its check-ins.</span>
@@ -248,64 +337,76 @@ onMounted(async () => {
       </div>
     </section>
 
-    <FocusGoalCard
-      v-if="focusGoal"
-      :goal="focusGoal"
-      :readings="focusReadings"
-      :habits="habits"
-      :today-date="todayDate"
-      :linked-consistency-pct="linkedConsistencyPct"
-      :readonly="true"
-    />
-
-    <section v-if="focusGoal || tweaksTotal > 0 || reviewsDone > 0" class="pa-card" aria-labelledby="pa-consistency-title">
-      <div class="pa-card__head">
-        <div class="pa-card__title-group">
-          <h2 id="pa-consistency-title">Consistency summary</h2>
-        </div>
+    <!-- 2-Column Desktop Bento Grid -->
+    <div v-if="hasBentoRow" class="pa-bento">
+      <div v-if="focusGoal" class="pa-bento__full">
+        <FocusGoalCard
+          :goal="focusGoal"
+          :readings="focusReadings"
+          :habits="habits"
+          :today-date="todayDate"
+          :linked-consistency-pct="linkedConsistencyPct"
+          :readonly="true"
+        />
       </div>
-      <dl class="pa-strip">
-        <div v-for="row in rawConsistencyRows" :key="row.id" class="pa-strip__row">
-          <dt>{{ row.label }}</dt>
-          <dd class="mono-num">{{ row.value }}</dd>
-        </div>
-      </dl>
-    </section>
 
-    <section v-if="focusPatternSummary.ready" class="pa-card" aria-labelledby="pa-focus-sessions-title">
-      <div class="pa-card__head">
-        <div class="pa-card__title-group">
-          <h2 id="pa-focus-sessions-title">Focus sessions logged</h2>
+      <section
+        v-if="showConsistencyCard"
+        class="pa-card"
+        :class="{ 'pa-bento__full': !focusPatternSummary.ready }"
+        aria-labelledby="pa-consistency-title"
+      >
+        <div class="pa-card__head">
+          <div class="pa-card__title-group">
+            <h2 id="pa-consistency-title">Consistency summary</h2>
+          </div>
         </div>
-        <button type="button" class="pa-detail__action" @click="emit('open-review')">Open Review</button>
-      </div>
-      <dl class="pa-strip">
-        <div class="pa-strip__row">
-          <dt>Logged with Feel Check</dt>
-          <dd class="mono-num">{{ focusPatternSummary.count }}</dd>
+        <dl class="pa-strip">
+          <div v-for="row in rawConsistencyRows" :key="row.id" class="pa-strip__row">
+            <dt>{{ row.label }}</dt>
+            <dd class="mono-num">{{ row.value }}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section
+        v-if="focusPatternSummary.ready"
+        class="pa-card"
+        :class="{ 'pa-bento__full': !showConsistencyCard }"
+        aria-labelledby="pa-focus-sessions-title"
+      >
+        <div class="pa-card__head">
+          <div class="pa-card__title-group">
+            <h2 id="pa-focus-sessions-title">Focus sessions logged</h2>
+          </div>
+          <button type="button" class="pa-detail__action" @click="emit('open-review')">Open Review</button>
         </div>
-        <div class="pa-strip__row">
-          <dt>Time of day</dt>
-          <dd class="mono-num">{{ formatTimeOfDaySummary(focusPatternSummary.byTimeOfDay) }}</dd>
-        </div>
-        <div v-if="focusPatternSummary.topChallenge" class="pa-strip__row">
-          <dt>Most common challenge</dt>
-          <dd>{{ labelForChallenge(focusPatternSummary.topChallenge) }}</dd>
-        </div>
-        <div v-if="focusPatternSummary.topAttention" class="pa-strip__row">
-          <dt>Most common attention</dt>
-          <dd>{{ labelForAttention(focusPatternSummary.topAttention) }}</dd>
-        </div>
-      </dl>
-      <p class="pa-biomarkers__copy">{{ focusPatternSummary.disclaimer }}</p>
-    </section>
+        <dl class="pa-strip">
+          <div class="pa-strip__row">
+            <dt>Logged with Feel Check</dt>
+            <dd class="mono-num">{{ focusPatternSummary.count }}</dd>
+          </div>
+          <div class="pa-strip__row">
+            <dt>Time of day</dt>
+            <dd class="mono-num">{{ formatTimeOfDaySummary(focusPatternSummary.byTimeOfDay) }}</dd>
+          </div>
+          <div v-if="focusPatternSummary.topChallenge" class="pa-strip__row">
+            <dt>Most common challenge</dt>
+            <dd>{{ labelForChallenge(focusPatternSummary.topChallenge) }}</dd>
+          </div>
+          <div v-if="focusPatternSummary.topAttention" class="pa-strip__row">
+            <dt>Most common attention</dt>
+            <dd>{{ labelForAttention(focusPatternSummary.topAttention) }}</dd>
+          </div>
+        </dl>
+        <p class="pa-biomarkers__copy">{{ focusPatternSummary.disclaimer }}</p>
+      </section>
+    </div>
 
     <section v-if="allActiveStreaks.length" class="pa-card pa-card--streaks" aria-labelledby="pa-streaks-title">
       <div class="pa-card__head">
         <div class="pa-card__title-group">
-          <span class="pa-card__badge pa-card__badge--amber" aria-hidden="true">
-            <Flame :size="16" />
-          </span>
+          <Flame :size="17" class="pa-card__streak-icon" aria-hidden="true" />
           <h2 id="pa-streaks-title">Habit streaks</h2>
         </div>
         <button
@@ -343,9 +444,7 @@ onMounted(async () => {
     <details class="pa-card pa-biomarkers">
       <summary class="pa-biomarkers__summary">
         <span class="pa-card__title-group">
-          <span class="pa-card__badge pa-card__badge--ops" aria-hidden="true">
-            <Activity :size="16" />
-          </span>
+          <Activity :size="17" class="pa-card__icon" aria-hidden="true" />
           <span>Saved observations</span>
         </span>
         <span class="pa-biomarkers__meta">
@@ -382,9 +481,9 @@ onMounted(async () => {
             <div class="pa-biomarkers__row-main">
               <strong class="pa-biomarkers__date mono-num">{{ row.log_date }}</strong>
               <span class="pa-biomarkers__stats mono-num">
-                <span class="pa-stat-chip pa-stat-chip--amber">Stiffness {{ row.stiffness_minutes ?? 0 }} min</span>
-                <span class="pa-stat-chip pa-stat-chip--violet">Energy {{ row.energy_level ?? '—' }}/10</span>
-                <span class="pa-stat-chip pa-stat-chip--ops">Water {{ row.hydration_ml ?? 0 }} ml</span>
+                <span class="pa-stat-chip">Stiffness {{ row.stiffness_minutes ?? 0 }} min</span>
+                <span class="pa-stat-chip">Energy {{ row.energy_level ?? '—' }}/10</span>
+                <span class="pa-stat-chip">Water {{ row.hydration_ml ?? 0 }} ml</span>
               </span>
             </div>
             <p v-if="row.notes" class="pa-biomarkers__note">{{ row.notes }}</p>
@@ -397,46 +496,35 @@ onMounted(async () => {
 
 <style scoped>
 .pa-root {
-  --pa-surface: var(--page-bg);
-  --pa-card: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
-  --pa-ink: var(--text-primary);
-  --pa-muted: var(--text-secondary);
-  --pa-line: var(--surface-border);
-  --pa-line-strong: color-mix(in srgb, var(--text-primary) 26%, var(--surface-border));
-  --pa-focus: var(--semantic-success);
-  --pa-accent: var(--accent);
-  --pa-accent-border: color-mix(in srgb, var(--text-primary) 24%, var(--accent));
-  --pa-lvl-0-bg: var(--surface-card);
-  --pa-lvl-1-bg: color-mix(in srgb, var(--phase-morning) 22%, var(--surface-card));
-  --pa-lvl-2-bg: color-mix(in srgb, var(--tier-solid) 20%, var(--accent));
-  --pa-lvl-3-bg: color-mix(in srgb, var(--accent) 70%, var(--tier-full));
-  --pa-lvl-4-bg: color-mix(in srgb, var(--tier-full) 28%, var(--accent));
-  --pa-hover-bg: color-mix(in srgb, var(--accent) 18%, var(--pa-card));
-  --pa-active-bg: color-mix(in srgb, var(--accent) 32%, var(--pa-card));
-  --pa-font-display: var(--font-display);
-  --pa-font-base: var(--font-base);
-  --pa-radius-card: 18px;
-  --pa-radius-control: 10px;
   display: grid;
   gap: 1rem;
-  color: var(--pa-ink);
-  font-family: var(--pa-font-base);
+  color: var(--ink-1);
+  font-family: var(--font-base);
+}
+
+.pa-bento {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+@media (min-width: 900px) {
+  .pa-bento {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .pa-bento__full {
+    grid-column: 1 / -1;
+  }
 }
 
 .pa-card {
-  padding: clamp(1.1rem, 3vw, 1.5rem);
-  border: 1px solid var(--pa-line);
-  border-radius: var(--pa-radius-card);
-  background: var(--pa-card);
-}
-
-.pa-card--streaks {
-  border-color: color-mix(in srgb, var(--phase-morning) 28%, var(--pa-line));
-  background: linear-gradient(
-    145deg,
-    var(--surface-card),
-    color-mix(in srgb, var(--brand-amber) 14%, var(--surface-card))
-  );
+  padding: clamp(1.1rem, 2.8vw, 1.5rem);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+  min-width: 0;
 }
 
 .pa-card__head {
@@ -450,42 +538,24 @@ onMounted(async () => {
 .pa-card__title-group {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
   min-width: 0;
 }
 
-.pa-card__icon {
-  color: var(--cat-work);
+.pa-card__icon,
+.pa-card__streak-icon {
+  color: var(--accent-olive);
   flex-shrink: 0;
-}
-
-.pa-card__badge {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-
-.pa-card__badge--amber {
-  background: color-mix(in srgb, var(--phase-morning) 18%, var(--surface-card));
-  color: var(--phase-morning-ink);
-}
-
-.pa-card__badge--ops {
-  background: color-mix(in srgb, var(--cat-ops) 16%, var(--surface-card));
-  color: var(--cat-ops-ink);
 }
 
 .pa-root h2 {
   margin: 0;
-  font-family: var(--pa-font-display);
-  font-size: clamp(1.2rem, 2.8vw, 1.45rem);
-  font-weight: 750;
-  line-height: 1.15;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 650;
+  line-height: 1.2;
   letter-spacing: -0.02em;
-  text-wrap: balance;
+  color: var(--ink-1);
   overflow-wrap: break-word;
   min-width: 0;
 }
@@ -493,74 +563,49 @@ onMounted(async () => {
 .pa-legend {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 5px;
 }
 
 .pa-legend__label {
-  font-size: 0.78rem;
-  color: var(--pa-muted);
+  font-size: 0.75rem;
+  color: var(--ink-3);
 }
 
 .pa-legend__swatch {
   width: 12px;
   height: 12px;
   border-radius: 3px;
-  border: 1px solid var(--pa-line);
+  border: 1px solid var(--hairline);
 }
 
 .pa-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.65rem;
+  gap: 0.75rem 1rem;
   margin: 1rem 0 0;
-  padding: 0.85rem 0;
-  border-top: 1px solid var(--pa-line);
-  border-bottom: 1px solid var(--pa-line);
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .pa-metric {
-  --metric-accent: var(--semantic-success);
-  --metric-ink: var(--text-primary);
   display: grid;
-  gap: 0.2rem;
+  gap: 4px;
   min-width: 0;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid color-mix(in srgb, var(--metric-accent) 26%, var(--pa-line));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--metric-accent) 7%, var(--surface-card));
-}
-
-.pa-metric--rate {
-  --metric-accent: var(--tier-solid);
-  --metric-ink: var(--tier-solid-ink);
-}
-
-.pa-metric--kept {
-  --metric-accent: var(--tier-full);
-  --metric-ink: var(--tier-full-ink);
-}
-
-.pa-metric--scheduled {
-  --metric-accent: var(--cat-rest);
-  --metric-ink: var(--cat-rest-ink);
-}
-
-.pa-metric--days {
-  --metric-accent: var(--phase-morning);
-  --metric-ink: var(--phase-morning-ink);
 }
 
 .pa-metric dt {
-  color: var(--metric-ink);
+  color: var(--ink-3);
   font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 550;
 }
 
 .pa-metric dd {
   margin: 0;
-  color: var(--pa-ink);
+  font-family: var(--font-mono);
+  color: var(--ink-1);
   font-size: 1.35rem;
-  font-weight: 750;
+  font-weight: 600;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
@@ -572,21 +617,21 @@ onMounted(async () => {
 .pa-calendar__weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 0.35rem;
-  margin-bottom: 0.4rem;
+  gap: 6px;
+  margin-bottom: 6px;
 }
 
 .pa-calendar__weekday {
   text-align: center;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--pa-muted);
+  font-size: 0.75rem;
+  font-weight: 550;
+  color: var(--ink-3);
 }
 
 .pa-calendar__grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 0.35rem;
+  gap: 6px;
 }
 
 .pa-calendar__spacer {
@@ -598,71 +643,140 @@ onMounted(async () => {
   place-items: center;
   min-height: 44px;
   width: 100%;
-  border: 1px solid var(--pa-line);
-  border-radius: var(--pa-radius-control);
-  background: var(--pa-lvl-0-bg);
-  color: var(--pa-ink);
-  font-family: var(--pa-font-base);
-  font-size: 0.875rem;
-  font-weight: 600;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-chip);
+  background: var(--canvas);
+  color: var(--ink-1);
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  font-weight: 550;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
 }
 
-.pa-lvl-0 { background: var(--pa-lvl-0-bg); }
+.pa-lvl-0 {
+  background: var(--canvas);
+}
+
 .pa-lvl-1 {
-  background: var(--pa-lvl-1-bg);
-  border-color: color-mix(in srgb, var(--phase-morning) 40%, var(--pa-line));
+  background: color-mix(in srgb, var(--accent-olive) 14%, var(--surface-1));
+  border-color: color-mix(in srgb, var(--accent-olive) 26%, var(--hairline));
 }
+
 .pa-lvl-2 {
-  background: var(--pa-lvl-2-bg);
-  border-color: color-mix(in srgb, var(--tier-solid) 40%, var(--pa-line));
+  background: color-mix(in srgb, var(--accent-olive) 30%, var(--surface-1));
+  border-color: color-mix(in srgb, var(--accent-olive) 44%, var(--hairline));
 }
+
 .pa-lvl-3 {
-  background: var(--pa-lvl-3-bg);
-  border-color: color-mix(in srgb, var(--tier-full) 38%, var(--accent));
+  background: color-mix(in srgb, var(--accent-lime) 68%, var(--surface-1));
+  border-color: var(--accent-olive-border);
   color: var(--accent-ink);
 }
+
 .pa-lvl-4 {
-  background: var(--pa-lvl-4-bg);
-  border-color: color-mix(in srgb, var(--tier-full) 52%, var(--pa-line));
+  background: var(--accent-lime);
+  border-color: var(--accent-olive-border);
   color: var(--accent-ink);
 }
 
 .pa-day-btn--unscheduled {
-  background: var(--pa-card);
+  background: var(--surface-1);
   border-style: dashed;
 }
 
 .pa-day-btn--today {
-  box-shadow: inset 0 0 0 2px var(--cat-work);
-  font-weight: 750;
+  box-shadow: inset 0 0 0 2px var(--accent-olive);
+  font-weight: 650;
 }
 
 .pa-day-btn[aria-pressed='true'] {
-  outline: 2px solid var(--pa-ink);
+  outline: 2px solid var(--ink-1);
   outline-offset: -2px;
 }
 
 .pa-day-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  border-color: var(--pa-ink);
+  border-color: var(--ink-1);
 }
 
 .pa-day-btn:active:not(:disabled) {
-  transform: scale(0.95);
+  transform: scale(0.96);
 }
 
 .pa-day-btn:disabled {
-  background: var(--pa-surface);
-  border-color: var(--pa-line);
-  color: var(--pa-muted);
+  opacity: 0.42;
   cursor: not-allowed;
-  opacity: 0.56;
 }
 
 .pa-day-btn__num {
   font-variant-numeric: tabular-nums;
+}
+
+/* Pure-SVG Mon-Sun Weekday Sparkline */
+.pa-spark {
+  margin-top: 1.1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--hairline);
+}
+
+.pa-spark__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+
+.pa-spark__title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink-1);
+}
+
+.pa-spark__sub {
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+
+.pa-spark__svg {
+  display: block;
+  width: 100%;
+  max-width: 34rem;
+  height: auto;
+}
+
+.pa-spark__baseline {
+  stroke: var(--hairline-strong);
+  stroke-width: 1;
+}
+
+.pa-spark__bar {
+  fill: color-mix(in srgb, var(--accent-olive) 48%, var(--surface-2));
+}
+
+.pa-spark__bar--high {
+  fill: var(--accent-lime);
+  stroke: var(--accent-olive-border);
+  stroke-width: 0.75;
+}
+
+.pa-spark__bar--empty {
+  fill: var(--hairline);
+}
+
+.pa-spark__pct {
+  fill: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.pa-spark__day {
+  fill: var(--ink-3);
+  font-family: var(--font-base);
+  font-size: 10px;
+  font-weight: 500;
 }
 
 .pa-detail {
@@ -670,37 +784,34 @@ onMounted(async () => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem 1rem;
-  margin-top: 0.9rem;
-  padding: 0.65rem 0.85rem;
-  border: 1px solid var(--pa-line);
-  border-radius: var(--pa-radius-control);
-  background: var(--pa-surface);
+  gap: 8px 14px;
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--hairline);
   min-height: 44px;
-  transition: background-color 0.16s ease, border-color 0.16s ease;
-}
-
-.pa-detail--selected {
-  border-color: color-mix(in srgb, var(--tier-solid) 38%, var(--pa-line));
-  background: color-mix(in srgb, var(--tier-solid) 9%, var(--surface-card));
 }
 
 .pa-detail__text {
-  font-size: 0.9rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  color: var(--pa-ink);
+  color: var(--ink-1);
 }
 
 .pa-detail__hint {
-  font-size: 0.875rem;
-  color: var(--pa-muted);
+  margin: 0.5rem 0 0;
+  font-size: 0.84rem;
+  color: var(--ink-3);
+}
+
+.pa-detail .pa-detail__hint {
+  margin: 0;
 }
 
 .pa-detail__actions {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem;
+  gap: 8px;
 }
 
 .pa-detail__action,
@@ -708,38 +819,61 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.45rem;
+  gap: 6px;
   min-height: 44px;
-  padding: 0.5rem 0.95rem;
-  border: 1px solid var(--pa-line);
+  padding: 0 14px;
+  border: 1px solid var(--hairline-strong);
   border-radius: 999px;
-  background: var(--pa-card);
-  color: var(--pa-ink);
-  font-family: var(--pa-font-base);
-  font-size: 0.875rem;
-  font-weight: 650;
+  background: var(--surface-2);
+  color: var(--ink-1);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 
 .pa-detail__action:hover:not(:disabled),
 .pa-export-btn:hover:not(:disabled) {
-  background: var(--pa-hover-bg);
-  border-color: var(--pa-line-strong);
-}
-
-.pa-detail__action:active:not(:disabled),
-.pa-export-btn:active:not(:disabled) {
-  background: var(--pa-active-bg);
-  transform: translateY(1px);
+  background: var(--canvas);
 }
 
 .pa-detail__action:disabled,
 .pa-export-btn:disabled {
-  background: var(--pa-surface);
-  border-color: var(--pa-line);
-  color: var(--pa-muted);
+  opacity: 0.5;
   cursor: not-allowed;
+}
+
+.pa-strip {
+  display: grid;
+  margin: 0.85rem 0 0;
+  padding: 0;
+}
+
+.pa-strip__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.pa-strip__row dt {
+  font-size: 0.85rem;
+  color: var(--ink-2);
+}
+
+.pa-strip__row dd {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink-1);
+  text-align: right;
+}
+
+.pa-strip__row dd.mono-num {
+  font-family: var(--font-mono);
 }
 
 .pa-streaks {
@@ -752,26 +886,23 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 12px;
   min-height: 44px;
-  padding: 0.45rem 0;
-}
-
-.pa-streaks__row + .pa-streaks__row {
-  border-top: 1px solid color-mix(in srgb, var(--phase-morning) 20%, var(--pa-line));
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
 }
 
 .pa-streaks__info {
   display: grid;
   flex: 1 1 auto;
   min-width: 0;
-  gap: 0.35rem;
+  gap: 6px;
 }
 
 .pa-streaks__name {
-  font-size: 0.9375rem;
-  font-weight: 650;
-  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 550;
+  color: var(--ink-1);
   overflow-wrap: break-word;
 }
 
@@ -782,40 +913,41 @@ onMounted(async () => {
   height: 4px;
   border: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--phase-morning) 14%, var(--surface-wash));
+  background: var(--hairline);
   overflow: hidden;
 }
 
 .pa-streaks__meter::-webkit-progress-bar {
   border-radius: 999px;
-  background: color-mix(in srgb, var(--phase-morning) 14%, var(--surface-wash));
+  background: var(--hairline);
 }
 
 .pa-streaks__meter::-webkit-progress-value {
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--phase-morning), var(--tier-full));
+  background: var(--accent-olive);
 }
 
 .pa-streaks__meter::-moz-progress-bar {
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--phase-morning), var(--tier-full));
+  background: var(--accent-olive);
 }
 
 .pa-streaks__pill {
   flex-shrink: 0;
-  padding: 0.25rem 0.65rem;
+  padding: 4px 10px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--phase-morning) 34%, var(--pa-line));
-  background: color-mix(in srgb, var(--phase-morning) 14%, var(--surface-card));
-  color: var(--phase-morning-ink);
-  font-size: 0.8125rem;
-  font-weight: 700;
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+  color: var(--ink-1);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .pa-streaks__pill--strong {
-  background: color-mix(in srgb, var(--tier-full) 20%, var(--accent));
-  border-color: color-mix(in srgb, var(--tier-full) 45%, var(--pa-line));
+  background: var(--accent-lime);
+  border-color: var(--accent-olive-border);
   color: var(--accent-ink);
 }
 
@@ -825,18 +957,19 @@ onMounted(async () => {
 }
 
 .pa-biomarkers[open] {
-  padding-bottom: clamp(1.1rem, 3vw, 1.45rem);
+  padding-bottom: clamp(1.1rem, 2.8vw, 1.45rem);
 }
 
 .pa-biomarkers__summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 12px;
   min-height: 44px;
-  padding: 0.55rem 0;
+  padding: 8px 0;
   font-weight: 650;
   font-size: 0.95rem;
+  color: var(--ink-1);
   list-style: none;
   cursor: pointer;
 }
@@ -848,17 +981,14 @@ onMounted(async () => {
 .pa-biomarkers__meta {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  color: var(--pa-muted);
-  font-size: 0.85rem;
+  gap: 8px;
+  color: var(--ink-3);
+  font-size: 0.82rem;
   font-weight: 600;
 }
 
 .pa-biomarkers__count {
-  padding: 0.2rem 0.6rem;
-  border-radius: 999px;
-  background: var(--pa-surface);
-  border: 1px solid var(--pa-line);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -871,11 +1001,11 @@ onMounted(async () => {
 }
 
 .pa-biomarkers__body {
-  margin-top: 0.6rem;
-  padding-top: 0.9rem;
-  border-top: 1px solid var(--pa-line);
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
   display: grid;
-  gap: 0.85rem;
+  gap: 12px;
 }
 
 .pa-biomarkers__bar {
@@ -883,32 +1013,33 @@ onMounted(async () => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem 1rem;
+  gap: 10px 14px;
 }
 
 .pa-biomarkers__copy,
 .pa-biomarkers__empty {
-  margin: 0;
-  font-size: 0.9rem;
-  color: var(--pa-muted);
+  margin: 0.65rem 0 0;
+  font-size: 0.85rem;
+  color: var(--ink-2);
   line-height: 1.45;
+}
+
+.pa-biomarkers__bar .pa-biomarkers__copy,
+.pa-biomarkers__empty {
+  margin-top: 0;
 }
 
 .pa-biomarkers__list {
   list-style: none;
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--pa-line);
 }
 
 .pa-biomarkers__row {
   display: grid;
-  gap: 0.25rem;
-  padding: 0.75rem 0;
-}
-
-.pa-biomarkers__row + .pa-biomarkers__row {
-  border-top: 1px solid var(--pa-line);
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
 }
 
 .pa-biomarkers__row-main {
@@ -916,80 +1047,39 @@ onMounted(async () => {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.35rem 1rem;
+  gap: 6px 12px;
 }
 
 .pa-biomarkers__date {
-  font-size: 0.9375rem;
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
 .pa-biomarkers__stats {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.pa-strip {
-  display: grid;
-  gap: 0.45rem;
-  margin: 0;
-}
-
-.pa-strip__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.5rem 0.65rem;
-  border: 1px solid var(--pa-line);
-  border-radius: 12px;
-  background: var(--page-bg);
-}
-
-.pa-strip__row dt {
-  font-size: 0.86rem;
-  color: var(--text-secondary);
-}
-
-.pa-strip__row dd {
-  margin: 0;
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--text-primary);
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
 }
 
 .pa-stat-chip {
-  padding: 0.16rem 0.55rem;
+  padding: 2px 8px;
   border-radius: 999px;
-  font-weight: 650;
-}
-
-.pa-stat-chip--amber {
-  background: color-mix(in srgb, var(--phase-morning) 14%, var(--surface-card));
-  color: var(--phase-morning-ink);
-}
-
-.pa-stat-chip--violet {
-  background: color-mix(in srgb, var(--cat-rest) 14%, var(--surface-card));
-  color: var(--cat-rest-ink);
-}
-
-.pa-stat-chip--ops {
-  background: color-mix(in srgb, var(--cat-ops) 14%, var(--surface-card));
-  color: var(--cat-ops-ink);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-weight: 550;
 }
 
 .pa-biomarkers__note {
   margin: 0;
   font-size: 0.875rem;
-  color: var(--pa-ink);
+  color: var(--ink-1);
 }
 
 .pa-root :is(button, summary):focus-visible {
-  outline: 2px solid var(--pa-focus);
+  outline: 2px solid var(--ink-1);
   outline-offset: 2px;
 }
 
@@ -1000,7 +1090,7 @@ onMounted(async () => {
 
   .pa-calendar__grid,
   .pa-calendar__weekdays {
-    gap: 0.25rem;
+    gap: 4px;
   }
 
   .pa-biomarkers__bar {
@@ -1011,11 +1101,11 @@ onMounted(async () => {
 
 @media (prefers-reduced-motion: reduce) {
   .pa-day-btn,
-  .pa-detail,
   .pa-detail__action,
   .pa-export-btn,
   .pa-biomarkers__chevron {
     transition: none;
+    transform: none;
   }
 }
 </style>
