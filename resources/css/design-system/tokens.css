@@ -479,6 +479,14 @@ html[data-theme='dark'] :is(.legal-root h1, .legal-root h2, .legal-root h3, .leg
   color: var(--ink-1) !important;
 }
 
+/* Theme preview swatch literals (always depict their target theme) */
+:root {
+  --swatch-light-canvas: #F6F7F1;
+  --swatch-light-card: #FFFFFF;
+  --swatch-dark-canvas: #0E120F;
+  --swatch-dark-card: #1A201B;
+}
+
 /* Visually hidden helper (mirrored in app.css so sr-only applies even if loaded first) */
 .sr-only {
   position: absolute;

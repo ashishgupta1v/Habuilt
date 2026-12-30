@@ -798,7 +798,7 @@ def check_first_habit(browser, url):
 
 
 def open_account_view(page, name):
-    page.get_by_role("button", name="Account", exact=True).click()
+    page.locator("header.calm-chrome").get_by_role("button", name="Account", exact=True).click()
     page.get_by_role("dialog", name="Account", exact=True).get_by_role("button", name=name, exact=True).click()
 
 
@@ -918,6 +918,7 @@ def check_export_formats(browser, url):
         assert exported.suggested_filename.endswith(".json")
         assert loads(exported.path().read_text(encoding="utf-8")) == modes["account_export"]
         page.keyboard.press("Escape")
+        expect(settings).to_have_count(0)
 
         open_account_view(page, "Insights")
         details = page.locator("#analytics details").filter(has_text="Saved observations")
@@ -1643,10 +1644,11 @@ def check_calendar_focus(browser, url):
         settings = page.get_by_role("dialog", name="Settings", exact=True)
         settings.get_by_role("button", name="Account", exact=True).press("Enter")
         settings.get_by_role("button", name="Calendar export (.ics)", exact=True).press("Enter")
+        expect(settings).to_have_count(0)
         expect(close).to_be_focused()
         close.press("Escape")
         expect(dialog).to_have_count(0)
-        expect(page.get_by_role("button", name="Account", exact=True)).to_be_focused()
+        expect(page.locator("header.calm-chrome").get_by_role("button", name="Account", exact=True)).to_be_focused()
         context.close()
         print(f"PASS {width}px Calendar dialog keyboard trap, Escape and focus return from both entry paths", flush=True)
 

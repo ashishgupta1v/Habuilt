@@ -3,6 +3,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const css = readFileSync(new URL('../../resources/css/design-system/tokens.css', import.meta.url), 'utf8');
+const readSettingsBundle = () => [
+  'Modals/ProtocolSettingsModal.vue',
+  'Settings/settingsPanels.css',
+  'Settings/RemindersTab.vue',
+  'Settings/SoundTab.vue',
+  'Settings/AppearanceTab.vue',
+  'Settings/DailyGoalsTab.vue',
+  'Settings/ScheduleTab.vue',
+  'Settings/StartersTab.vue',
+  'Settings/CategoriesTab.vue',
+  'Settings/AccountTab.vue',
+].map((rel) => readFileSync(new URL(`../../resources/js/Components/${rel}`, import.meta.url), 'utf8')).join('\n');
 
 test('calm tokens use lime fills and charcoal text', () => {
   assert.match(css, /--text-primary:\s*(?:#0C110D|var\(--ink-1\))/i);
@@ -138,10 +150,7 @@ test('Insights components use Calm Ivory tokens, Mon-Sun grid, and drop fake par
 });
 
 test('ProtocolSettingsModal uses Calm sidebar navigation, inline editors, and accessible controls', () => {
-  const modal = readFileSync(
-    new URL('../../resources/js/Components/Modals/ProtocolSettingsModal.vue', import.meta.url),
-    'utf8',
-  );
+  const modal = readSettingsBundle();
 
   assert.match(modal, /pset-sidebar/);
   assert.match(modal, /pset-mobile-nav/);
@@ -170,10 +179,7 @@ test('TodayPlan uses Calm Ivory tokens, daily goal summary, phase grouping, and 
 });
 
 test('Settings Reminders upgrades Android/PWA reliability, status facts, and recovery controls', () => {
-  const modal = readFileSync(
-    new URL('../../resources/js/Components/Modals/ProtocolSettingsModal.vue', import.meta.url),
-    'utf8',
-  );
+  const modal = readSettingsBundle();
 
   assert.match(modal, /proto-toggle-reminders-btn/);
   assert.match(modal, /proto-test-reminder-btn/);
@@ -276,7 +282,7 @@ test('Phase 4 onboarding and modals use Warm Multi-Accent Calm tokens cleanly', 
   const wizard = readFileSync(new URL('../../resources/js/Components/Modals/ProtocolWizardModal.vue', import.meta.url), 'utf8');
   const onboarding = readFileSync(new URL('../../resources/js/Components/Onboarding/FirstRunOnboarding.vue', import.meta.url), 'utf8');
   const habitModal = readFileSync(new URL('../../resources/js/Components/Modals/HabitFormModal.vue', import.meta.url), 'utf8');
-  const settingsModal = readFileSync(new URL('../../resources/js/Components/Modals/ProtocolSettingsModal.vue', import.meta.url), 'utf8');
+  const settingsModal = readSettingsBundle();
 
   const forbidden = /#fff\b|#ffffff\b|#0d9488|#00B4A0|#00E5C9|#07111D|#090d16|from-amber-|text-emerald-|transition:\s*(?:all|width)\b/i;
   for (const [label, src] of [
@@ -351,7 +357,7 @@ test('Phase 2 unifies slot labels, promotes primary CTAs, and aligns copy across
   const installModal = readFileSync(new URL('../../resources/js/Components/Modals/AppInstallModal.vue', import.meta.url), 'utf8');
   const householdDay = readFileSync(new URL('../../resources/js/Components/Household/HouseholdDayCard.vue', import.meta.url), 'utf8');
   const insights = readFileSync(new URL('../../resources/js/Components/Analytics/PerformanceAnalytics.vue', import.meta.url), 'utf8');
-  const settingsModal = readFileSync(new URL('../../resources/js/Components/Modals/ProtocolSettingsModal.vue', import.meta.url), 'utf8');
+  const settingsModal = readSettingsBundle();
   const dashboard = readFileSync(new URL('../../resources/js/Pages/Dashboard.vue', import.meta.url), 'utf8');
   const tokens = readFileSync(new URL('../../resources/css/design-system/tokens.css', import.meta.url), 'utf8');
 
@@ -454,7 +460,7 @@ test('Phase 3 supports onboarding starter chips, pause/skip, duplicate, search, 
 test('Phase 4A upgrades Android widget parity, Asset Links, and Calm CalendarSyncModal', () => {
   const calendarModal = readFileSync(new URL('../../resources/js/Components/Modals/CalendarSyncModal.vue', import.meta.url), 'utf8');
   const calendarLib = readFileSync(new URL('../../resources/js/lib/calendarExport.js', import.meta.url), 'utf8');
-  const settingsModal = readFileSync(new URL('../../resources/js/Components/Modals/ProtocolSettingsModal.vue', import.meta.url), 'utf8');
+  const settingsModal = readSettingsBundle();
   const editorModal = readFileSync(new URL('../../resources/js/Components/Modals/HabitEditorModal.vue', import.meta.url), 'utf8');
   const appCss = readFileSync(new URL('../../resources/css/app.css', import.meta.url), 'utf8');
   const assetLinks = readFileSync(new URL('../../public/.well-known/assetlinks.json', import.meta.url), 'utf8');

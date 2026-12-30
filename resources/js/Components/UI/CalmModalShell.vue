@@ -15,6 +15,7 @@ const props = defineProps({
   initialFocusSelector: { type: String, default: '' },
   surfaceStyle: { type: Object, default: null },
   fallbackFocus: { type: Function, default: null },
+  flushBody: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['close']);
@@ -99,7 +100,7 @@ onBeforeUnmount(() => {
             </div>
           </header>
 
-          <div class="calm-modal__body">
+          <div class="calm-modal__body" :class="{ 'calm-modal__body--flush': flushBody }">
             <slot />
           </div>
 
@@ -216,6 +217,13 @@ onBeforeUnmount(() => {
   overscroll-behavior: contain;
 }
 
+.calm-modal__body--flush {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
 .calm-modal__foot {
   display: flex;
   flex-wrap: wrap;
@@ -228,7 +236,11 @@ onBeforeUnmount(() => {
 
 .calm-modal-enter-active,
 .calm-modal-leave-active {
-  transition: opacity 0.2s ease;
+  transition: opacity 0.16s ease;
+}
+
+.calm-modal-leave-active {
+  pointer-events: none;
 }
 
 .calm-modal-enter-active .calm-modal__surface,
@@ -258,6 +270,10 @@ onBeforeUnmount(() => {
     max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px));
     border-bottom: 0;
     border-radius: var(--radius-hero, 24px) var(--radius-hero, 24px) 0 0;
+  }
+
+  .calm-modal__body--flush {
+    overflow-y: auto;
   }
 
   .calm-modal__foot {
