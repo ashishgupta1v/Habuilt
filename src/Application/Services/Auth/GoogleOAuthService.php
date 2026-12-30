@@ -33,7 +33,7 @@ final class GoogleOAuthService
     }
 
     /**
-     * @return array{ok: true, url: string}|array{ok: false, status: int, error: string}
+     * @return array{ok: true, url: string, poll_token?: string}|array{ok: false, status: int, error: string}
      */
     public function startAuthorization(bool $native, Request $request): array
     {
@@ -47,10 +47,15 @@ final class GoogleOAuthService
 
         $verifier = $this->base64UrlEncode(random_bytes(32));
         $challenge = $this->base64UrlEncode(hash('sha256', $verifier, true));
-        $state = $this->auth->createActionToken('oauth_state', null, null, 600, [
+        $pollToken = $native ? bin2hex(random_bytes(32)) : null;
+        $statePayload = [
             'native' => $native,
             'verifier' => $verifier,
-        ]);
+        ];
+        if ($pollToken !== null) {
+            $statePayload['poll_hash'] = hash('sha256', $pollToken);
+        }
+        $state = $this->auth->createActionToken('oauth_state', null, null, 600, $statePayload);
 
         $query = http_build_query([
             'client_id' => trim((string) config('services.google.client_id', '')),
@@ -63,10 +68,15 @@ final class GoogleOAuthService
             'prompt' => 'select_account',
         ], '', '&', PHP_QUERY_RFC3986);
 
-        return [
+        $result = [
             'ok' => true,
             'url' => 'https://accounts.google.com/o/oauth2/v2/auth?'.$query,
         ];
+        if ($pollToken !== null) {
+            $result['poll_token'] = $pollToken;
+        }
+
+        return $result;
     }
 
     public function completeCallback(?string $code, ?string $state, ?string $providerError, Request $request): string
@@ -81,14 +91,26 @@ final class GoogleOAuthService
         $payload = $stateRow->decoded_payload ?? [];
         $native = (bool) ($payload['native'] ?? false);
         $verifier = (string) ($payload['verifier'] ?? '');
+        $pollHash = is_string($payload['poll_hash'] ?? null) ? trim($payload['poll_hash']) : '';
         $targetBase = $native ? 'habuilt://auth/callback' : '/auth/callback';
 
+        $recordError = function (string $message) use ($native, $pollHash, $targetBase): string {
+            if ($native && $pollHash !== '') {
+                $this->auth->createActionToken('oauth_error', null, null, 120, [
+                    'poll_hash' => $pollHash,
+                    'error' => $message,
+                ]);
+            }
+
+            return $targetBase.'?error='.rawurlencode($message);
+        };
+
         if (($providerError !== null && $providerError !== '') || !is_string($code) || trim($code) === '' || $verifier === '') {
-            return $targetBase.'?error='.rawurlencode('Google sign-in could not be completed. Try again.');
+            return $recordError('Google sign-in could not be completed. Try again.');
         }
 
         if (!$this->isConfigured()) {
-            return $targetBase.'?error='.rawurlencode('Google sign-in is not configured on this server.');
+            return $recordError('Google sign-in is not configured on this server.');
         }
 
         try {
@@ -101,12 +123,12 @@ final class GoogleOAuthService
                 'redirect_uri' => $this->redirectUri($request),
             ]);
         } catch (\Throwable) {
-            return $targetBase.'?error='.rawurlencode('Authentication service temporarily unavailable. Please try again.');
+            return $recordError('Authentication service temporarily unavailable. Please try again.');
         }
 
         $googleAccess = $tokenResponse->successful() ? $tokenResponse->json('access_token') : null;
         if (!is_string($googleAccess) || $googleAccess === '') {
-            return $targetBase.'?error='.rawurlencode('Google sign-in could not be completed. Try again.');
+            return $recordError('Google sign-in could not be completed. Try again.');
         }
 
         try {
@@ -114,11 +136,11 @@ final class GoogleOAuthService
                 ->withToken($googleAccess)
                 ->get('https://openidconnect.googleapis.com/v1/userinfo');
         } catch (\Throwable) {
-            return $targetBase.'?error='.rawurlencode('Authentication service temporarily unavailable. Please try again.');
+            return $recordError('Authentication service temporarily unavailable. Please try again.');
         }
 
         if (!$profileResponse->successful()) {
-            return $targetBase.'?error='.rawurlencode('Google sign-in could not be verified. Try again.');
+            return $recordError('Google sign-in could not be verified. Try again.');
         }
 
         $profile = $profileResponse->json();
@@ -128,15 +150,109 @@ final class GoogleOAuthService
         $fullName = is_array($profile) && is_string($profile['name'] ?? null) ? substr(trim($profile['name']), 0, 120) : '';
 
         if ($sub === '' || $email === '' || !$emailVerified) {
-            return $targetBase.'?error='.rawurlencode('Your Google account must have a verified email address.');
+            return $recordError('Your Google account must have a verified email address.');
         }
 
         $userId = $this->findOrCreateGoogleUser($sub, $email, $fullName);
-        $exchangeCode = $this->auth->createActionToken('oauth_code', $userId, $email, 120, [
-            'native' => $native,
-        ]);
+        $codePayload = ['native' => $native];
+        if ($native && $pollHash !== '') {
+            $codePayload['poll_hash'] = $pollHash;
+        }
+        $exchangeCode = $this->auth->createActionToken('oauth_code', $userId, $email, 120, $codePayload);
 
         return $targetBase.'?code='.rawurlencode($exchangeCode);
+    }
+
+    /**
+     * Poll for a completed native OAuth sign-in using the client-held secret poll_token.
+     * Race-safe with exchangeCode(): whichever consumes oauth_code first wins.
+     *
+     * @param array<string, mixed> $sessionContext
+     * @return array{status: 'authenticated', session: array<string, mixed>}|array{status: 'pending'}|array{status: 'error', error: string}|array{status: 'expired'}
+     */
+    public function pollNativeSignIn(string $rawPollToken, array $sessionContext = []): array
+    {
+        $trimmed = trim($rawPollToken);
+        if (strlen($trimmed) < 32 || strlen($trimmed) > 512) {
+            return ['status' => 'expired'];
+        }
+
+        $pollHash = hash('sha256', $trimmed);
+
+        return DB::transaction(function () use ($pollHash, $sessionContext): array {
+            $now = now()->utc();
+
+            $codes = DB::table('auth_action_tokens')
+                ->where('purpose', 'oauth_code')
+                ->whereNull('consumed_at')
+                ->where('expires_at', '>', $now)
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($codes as $row) {
+                $payload = json_decode((string) ($row->payload ?? '{}'), true);
+                $storedHash = is_array($payload) && is_string($payload['poll_hash'] ?? null) ? $payload['poll_hash'] : '';
+                if ($storedHash !== '' && hash_equals($storedHash, $pollHash)) {
+                    DB::table('auth_action_tokens')
+                        ->where('id', (string) $row->id)
+                        ->update(['consumed_at' => $now]);
+
+                    $user = is_string($row->user_id ?? null) && $row->user_id !== ''
+                        ? DB::table('users')->where('id', $row->user_id)->first()
+                        : null;
+                    if ($user === null) {
+                        return ['status' => 'expired'];
+                    }
+
+                    return [
+                        'status' => 'authenticated',
+                        'session' => $this->auth->issueSessionForUser($user, $sessionContext + [
+                            'auth_method' => 'google',
+                        ]),
+                    ];
+                }
+            }
+
+            $errors = DB::table('auth_action_tokens')
+                ->where('purpose', 'oauth_error')
+                ->whereNull('consumed_at')
+                ->where('expires_at', '>', $now)
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($errors as $row) {
+                $payload = json_decode((string) ($row->payload ?? '{}'), true);
+                $storedHash = is_array($payload) && is_string($payload['poll_hash'] ?? null) ? $payload['poll_hash'] : '';
+                if ($storedHash !== '' && hash_equals($storedHash, $pollHash)) {
+                    DB::table('auth_action_tokens')
+                        ->where('id', (string) $row->id)
+                        ->update(['consumed_at' => $now]);
+
+                    return [
+                        'status' => 'error',
+                        'error' => is_string($payload['error'] ?? null) && trim($payload['error']) !== ''
+                            ? trim($payload['error'])
+                            : 'Google sign-in could not be completed. Try again.',
+                    ];
+                }
+            }
+
+            $states = DB::table('auth_action_tokens')
+                ->where('purpose', 'oauth_state')
+                ->whereNull('consumed_at')
+                ->where('expires_at', '>', $now)
+                ->get(['payload']);
+
+            foreach ($states as $row) {
+                $payload = json_decode((string) ($row->payload ?? '{}'), true);
+                $storedHash = is_array($payload) && is_string($payload['poll_hash'] ?? null) ? $payload['poll_hash'] : '';
+                if ($storedHash !== '' && hash_equals($storedHash, $pollHash)) {
+                    return ['status' => 'pending'];
+                }
+            }
+
+            return ['status' => 'expired'];
+        });
     }
 
     /**

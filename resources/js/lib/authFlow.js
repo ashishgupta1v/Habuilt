@@ -98,12 +98,44 @@ export async function completePasswordReset({ token, password, passwordConfirmat
   return data;
 }
 
-export async function startGoogleSignIn() {
+export async function startGoogleSignInFlow() {
   const { response, data } = await postAuth('/api/auth/google/start', { native: isNativeApp() });
   if (!response.ok || typeof data?.url !== 'string' || !data.url) {
     throw makeAuthError(data, response.status, 'Google authentication error.');
   }
-  return data.url;
+  return {
+    url: data.url,
+    pollToken: typeof data?.poll_token === 'string' && data.poll_token.length >= 32 ? data.poll_token : '',
+  };
+}
+
+export async function startGoogleSignIn() {
+  const { url } = await startGoogleSignInFlow();
+  return url;
+}
+
+export async function pollGoogleSignIn({ pollToken }) {
+  if (!pollToken || typeof pollToken !== 'string') {
+    return { status: 'expired', error: 'Google sign-in expired. Start it again from the app.' };
+  }
+  const { response, data } = await postAuth('/api/auth/google/poll', { poll_token: pollToken });
+  if (response.status === 202 || data?.status === 'pending') {
+    return { status: 'pending' };
+  }
+  if (response.ok && !response.redirected) {
+    const user = await adoptSessionResponse(new Response(JSON.stringify(data), {
+      status: response.status,
+      headers: { 'content-type': 'application/json' },
+    }));
+    if (user) return { status: 'authenticated', user };
+  }
+  if (response.status === 410 || data?.status === 'expired') {
+    return { status: 'expired', error: data?.error || 'Google sign-in expired. Start it again from the app.' };
+  }
+  if (response.status === 401 || data?.status === 'error') {
+    return { status: 'error', error: data?.error || 'Google sign-in could not be completed. Try again.' };
+  }
+  return { status: 'pending' };
 }
 
 export async function exchangeOAuthCode({ code }) {

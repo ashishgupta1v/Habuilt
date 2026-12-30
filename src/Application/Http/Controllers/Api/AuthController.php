@@ -141,7 +141,34 @@ final class AuthController
             return SessionResponse::jsonNoCache(['error' => $result['error']], $result['status']);
         }
 
-        return SessionResponse::jsonNoCache(['url' => $result['url']]);
+        $payload = ['url' => $result['url']];
+        if (isset($result['poll_token'])) {
+            $payload['poll_token'] = $result['poll_token'];
+        }
+
+        return SessionResponse::jsonNoCache($payload);
+    }
+
+    public function googlePoll(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'poll_token' => ['required', 'string', 'min:32', 'max:512'],
+        ]);
+
+        $result = $this->google->pollNativeSignIn(
+            (string) $validated['poll_token'],
+            LocalAuthService::sessionDeviceContext($request),
+        );
+
+        return match ($result['status']) {
+            'authenticated' => SessionResponse::attach($request, $result['session']),
+            'pending' => SessionResponse::jsonNoCache(['status' => 'pending'], 202),
+            'error' => SessionResponse::jsonNoCache(['status' => 'error', 'error' => $result['error']], 401),
+            default => SessionResponse::jsonNoCache([
+                'status' => 'expired',
+                'error' => 'Google sign-in expired. Start it again from the app.',
+            ], 410),
+        };
     }
 
     public function googleCallback(Request $request): RedirectResponse|Response
@@ -172,24 +199,29 @@ final class AuthController
      */
     private function nativeOAuthHandoffResponse(string $target): Response
     {
+        $rawQuery = (string) parse_url($target, PHP_URL_QUERY);
         $query = [];
-        parse_str((string) parse_url($target, PHP_URL_QUERY), $query);
+        parse_str($rawQuery, $query);
         $errorText = is_string($query['error'] ?? null) ? trim($query['error']) : '';
         $isError = $errorText !== '';
 
-        $safeTarget = htmlspecialchars($target, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $safeCancel = htmlspecialchars('habuilt://auth/callback?error=cancelled', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $intentTarget = 'intent://auth/callback?'.$rawQuery.'#Intent;scheme=habuilt;package=com.habuilt.app;end';
+        $intentCancel = 'intent://auth/callback?error=cancelled#Intent;scheme=habuilt;package=com.habuilt.app;end';
+
+        $safeIntent = htmlspecialchars($intentTarget, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $safeDirect = htmlspecialchars($target, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $safeCancel = htmlspecialchars($intentCancel, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $heading = $isError ? 'Google sign-in paused' : 'You are signed in';
         $body = $isError
             ? htmlspecialchars($errorText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
-            : 'Tap below if Habuilt does not open automatically.';
+            : 'Tap Open Habuilt app below, or switch back to Habuilt — it will finish signing you in.';
         $buttonLabel = $isError ? 'Back to Habuilt app' : 'Open Habuilt app';
         $metaRefresh = $isError
             ? ''
-            : "\n    <meta http-equiv=\"refresh\" content=\"0;url={$safeTarget}\">";
+            : "\n    <meta http-equiv=\"refresh\" content=\"0;url={$safeDirect}\">";
         $secondaryLink = $isError
-            ? ''
-            : "\n        <a class=\"link\" href=\"{$safeCancel}\">Cancel and return</a>";
+            ? "\n        <a class=\"link\" href=\"{$safeDirect}\">Try direct app link</a>"
+            : "\n        <a class=\"link\" href=\"{$safeDirect}\">Try direct app link</a>\n        <a class=\"link\" href=\"{$safeCancel}\">Cancel and return</a>";
 
         $html = <<<HTML
 <!doctype html>
@@ -282,7 +314,7 @@ final class AuthController
         <h1>{$heading}</h1>
         <p>{$body}</p>
         <div class="actions">
-            <a class="btn" href="{$safeTarget}">{$buttonLabel}</a>{$secondaryLink}
+            <a class="btn" href="{$safeIntent}">{$buttonLabel}</a>{$secondaryLink}
         </div>
     </main>
 </body>

@@ -6,10 +6,11 @@ import {
   FORGOT_PASSWORD_HASH,
   loginWithPasskey,
   loginWithPassword,
+  pollGoogleSignIn,
   registerWithPassword,
   requestPasswordReset,
   resendVerificationEmail,
-  startGoogleSignIn,
+  startGoogleSignInFlow,
 } from '@/lib/authFlow';
 import { formatWebAuthnError, isWebAuthnSupported } from '@/lib/webauthn';
 import { NATIVE_API_ORIGIN } from '@/lib/browserSession';
@@ -52,9 +53,31 @@ const error = ref('');
 const successMessage = ref('');
 const needsVerification = ref(false);
 let nativeBackButtonHandle = null;
+let googlePollTimer = null;
+let googlePollAppHandle = null;
+let googlePollInFlight = false;
+let googlePollAttempts = 0;
+
+const stopGooglePolling = () => {
+  if (googlePollTimer) {
+    clearInterval(googlePollTimer);
+    googlePollTimer = null;
+  }
+  if (googlePollAppHandle) {
+    try { googlePollAppHandle.remove(); } catch { /* already removed */ }
+    googlePollAppHandle = null;
+  }
+  googlePollInFlight = false;
+  googlePollAttempts = 0;
+};
 
 const onAuthError = (event) => {
+  stopGooglePolling();
   error.value = event?.detail || 'Google sign-in could not be completed. Try again.';
+};
+
+const onAuthCompleted = () => {
+  stopGooglePolling();
 };
 
 const isAppInstallModalOpen = ref(false);
@@ -269,6 +292,7 @@ const togglePreviewItem = (id) => {
 onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('habuilt-auth-error', onAuthError);
+    window.addEventListener('habuilt-auth-completed', onAuthCompleted);
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.addEventListener('appinstalled', onAppInstalled);
 
@@ -311,6 +335,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  stopGooglePolling();
   if (nativeBackButtonHandle) {
     try { nativeBackButtonHandle.remove(); } catch { /* already removed */ }
     nativeBackButtonHandle = null;
@@ -323,6 +348,7 @@ onUnmounted(() => {
   landingMotion = null;
   if (typeof window !== 'undefined') {
     window.removeEventListener('habuilt-auth-error', onAuthError);
+    window.removeEventListener('habuilt-auth-completed', onAuthCompleted);
     window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.removeEventListener('appinstalled', onAppInstalled);
   }
@@ -454,20 +480,65 @@ const handlePasskeySignIn = async () => {
   }
 };
 
+const startNativeGooglePoll = async (pollToken) => {
+  stopGooglePolling();
+  if (!pollToken) return;
+  const { Browser } = await import('@capacitor/browser');
+
+  const checkOnce = async () => {
+    if (googlePollInFlight) return;
+    googlePollAttempts += 1;
+    if (googlePollAttempts > 65) {
+      stopGooglePolling();
+      return;
+    }
+    googlePollInFlight = true;
+    try {
+      const res = await pollGoogleSignIn({ pollToken });
+      if (res.status === 'authenticated' && res.user) {
+        stopGooglePolling();
+        try { await Browser.close(); } catch { /* already closed */ }
+        await finishSignIn(res.user);
+      } else if (res.status === 'error' || res.status === 'expired') {
+        stopGooglePolling();
+        try { await Browser.close(); } catch { /* already closed */ }
+        error.value = res.error || 'Google sign-in could not be completed. Try again.';
+      }
+    } catch {
+      // Transient offline hiccup while switching apps — keep polling until TTL.
+    } finally {
+      googlePollInFlight = false;
+    }
+  };
+
+  googlePollTimer = window.setInterval(checkOnce, 2000);
+  try {
+    googlePollAppHandle = await App.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) {
+        void checkOnce();
+      }
+    });
+  } catch { /* polling interval still covers fallback */ }
+};
+
 const handleGoogle = async () => {
   error.value = '';
   needsVerification.value = false;
   loading.value = true;
   try {
     const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
-    const url = await startGoogleSignIn();
+    const { url, pollToken } = await startGoogleSignInFlow();
     if (isNative) {
       const { Browser } = await import('@capacitor/browser');
+      if (pollToken) {
+        void startNativeGooglePoll(pollToken);
+      }
       await Browser.open({ url, windowName: '_self' });
     } else {
       window.location.assign(url);
     }
   } catch (e) {
+    stopGooglePolling();
     error.value = authFormError(e) || 'Google authentication error.';
   } finally {
     loading.value = false;

@@ -5,7 +5,9 @@ import {
   authFormError,
   describeOAuthExchangeError,
   exchangeOAuthCode,
+  pollGoogleSignIn,
   startGoogleSignIn,
+  startGoogleSignInFlow,
 } from '../../resources/js/lib/authFlow.js';
 import {
   readSessionResponse,
@@ -184,4 +186,51 @@ test('raw JSON parse and HTML errors are sanitized with user-friendly copy', () 
     describeOAuthExchangeError('<!DOCTYPE html><html><body>Error</body></html>'),
     'Authentication service temporarily unavailable. Please try again.',
   );
+});
+
+test('native Google sign-in flow supports polling fallback', async () => {
+  const originalFetch = global.fetch;
+  const store = {
+    value: '',
+    async get() { return this.value; },
+    async set(next) { this.value = String(next); },
+    async remove() { this.value = ''; },
+  };
+  configureNativeSessionForTests({ native: true, store });
+  let step = 0;
+
+  global.fetch = async (url) => {
+    if (url.endsWith('/api/auth/google/start')) {
+      return new Response(JSON.stringify({
+        url: 'https://accounts.google.com/o/oauth2/v2/auth?state=s1',
+        poll_token: 'p'.repeat(64),
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    step += 1;
+    if (step === 1) {
+      return new Response(JSON.stringify({ status: 'pending' }), {
+        status: 202, headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({
+      access_token: 'jwt-polled',
+      refresh_token: 'refresh-polled',
+      expires_in: 3600,
+      user: { id: 'usr_poll', email: 'poll@example.com', user_metadata: {} },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  try {
+    const flow = await startGoogleSignInFlow();
+    assert.equal(flow.pollToken.length, 64);
+    assert.deepEqual(await pollGoogleSignIn({ pollToken: flow.pollToken }), { status: 'pending' });
+    const done = await pollGoogleSignIn({ pollToken: flow.pollToken });
+    assert.equal(done.status, 'authenticated');
+    assert.equal(done.user.id, 'usr_poll');
+    assert.equal(store.value, 'refresh-polled');
+  } finally {
+    global.fetch = originalFetch;
+    configureNativeSessionForTests(null);
+    clearMemorySession();
+  }
 });

@@ -199,6 +199,7 @@ final class LocalAuthFlowTest extends TestCase
         $this->assertSame('no-referrer', $callback->headers->get('Referrer-Policy'));
         $body = (string) $callback->getContent();
         $this->assertStringNotContainsString('<script', strtolower($body));
+        $this->assertMatchesRegularExpression('/href="(intent:\/\/auth\/callback\?code=[^"]+#Intent;scheme=habuilt;package=com\.habuilt\.app;end)"/', $body);
         $this->assertMatchesRegularExpression('/href="(habuilt:\/\/auth\/callback\?code=[^"]+)"/', $body);
         $this->assertMatchesRegularExpression('/<meta http-equiv="refresh" content="0;url=(habuilt:\/\/auth\/callback\?code=[^"]+)">/', $body);
 
@@ -220,10 +221,15 @@ final class LocalAuthFlowTest extends TestCase
         $this->assertNotSame('', (string) $session->json('refresh_token'));
         $this->assertSame('google-sub-carol', DB::table('users')->where('id', $existingId)->value('google_sub'));
 
-        // Exchange code is single-use.
+        // Exchange code is single-use and polling after exchange cannot double-issue.
         $this->postJson('/api/auth/exchange', ['code' => $exchangeCode])->assertStatus(401);
+        $pollToken = (string) $start->json('poll_token');
+        $this->assertGreaterThanOrEqual(32, strlen($pollToken));
+        $this->withHeader('X-Habuilt-Client', 'native')
+            ->postJson('/api/auth/google/poll', ['poll_token' => $pollToken])
+            ->assertStatus(410);
 
-        // Native error callback renders clickable return link without auto-refresh loop or script tags.
+        // Native error callback renders clickable intent:// + habuilt:// return links without auto-refresh loop or script tags.
         $errStart = $this->withHeader('X-Habuilt-Client', 'native')
             ->postJson('/api/auth/google/start', ['native' => true])
             ->assertOk();
@@ -234,7 +240,69 @@ final class LocalAuthFlowTest extends TestCase
         $errBody = (string) $errCb->getContent();
         $this->assertStringNotContainsString('<script', strtolower($errBody));
         $this->assertStringNotContainsString('http-equiv="refresh"', strtolower($errBody));
-        $this->assertStringContainsString('href="habuilt://auth/callback?error=', $errBody);
+        $this->assertStringContainsString('href="intent://auth/callback?error=', $errBody);
+        $this->assertStringContainsString('#Intent;scheme=habuilt;package=com.habuilt.app;end"', $errBody);
+
+        // Polling surfaces the error once cleanly.
+        $this->withHeader('X-Habuilt-Client', 'native')
+            ->postJson('/api/auth/google/poll', ['poll_token' => (string) $errStart->json('poll_token')])
+            ->assertStatus(401)
+            ->assertJsonPath('status', 'error');
+    }
+
+    public function test_native_google_oauth_poll_returns_pending_then_authenticated_single_use(): void
+    {
+        config([
+            'services.google.client_id' => 'google-client-id',
+            'services.google.client_secret' => 'google-client-secret',
+            'services.google.redirect_uri' => 'https://habuilt.com/api/auth/google/callback',
+        ]);
+
+        Http::fake([
+            'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'google-access']),
+            'https://openidconnect.googleapis.com/v1/userinfo' => Http::response([
+                'sub' => 'google-sub-poll',
+                'email' => 'poll@example.com',
+                'email_verified' => true,
+                'name' => 'Poll Tester',
+            ]),
+        ]);
+
+        $start = $this->withHeader('X-Habuilt-Client', 'native')
+            ->postJson('/api/auth/google/start', ['native' => true])
+            ->assertOk();
+        $pollToken = (string) $start->json('poll_token');
+        $this->assertGreaterThanOrEqual(32, strlen($pollToken));
+
+        $query = [];
+        parse_str((string) parse_url((string) $start->json('url'), PHP_URL_QUERY), $query);
+
+        // Before Google callback completes: 202 pending.
+        $this->withHeader('X-Habuilt-Client', 'native')
+            ->postJson('/api/auth/google/poll', ['poll_token' => $pollToken])
+            ->assertStatus(202)
+            ->assertJsonPath('status', 'pending');
+
+        // After Google callback completes: 200 session even if deep link never fired.
+        $callback = $this->get('/api/auth/google/callback?code=google-poll-code&state='.urlencode((string) $query['state']));
+        $callback->assertOk();
+        preg_match('/href="(habuilt:\/\/auth\/callback\?code=[^"]+)"/', (string) $callback->getContent(), $matches);
+        $location = html_entity_decode($matches[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $cbQuery);
+
+        $session = $this->withHeader('X-Habuilt-Client', 'native')
+            ->postJson('/api/auth/google/poll', ['poll_token' => $pollToken])
+            ->assertOk()
+            ->assertJsonPath('user.email', 'poll@example.com');
+
+        $this->assertNotSame('', (string) $session->json('access_token'));
+        $this->assertNotSame('', (string) $session->json('refresh_token'));
+
+        // Subsequent poll and deep-link exchange both fail (single-use).
+        $this->withHeader('X-Habuilt-Client', 'native')
+            ->postJson('/api/auth/google/poll', ['poll_token' => $pollToken])
+            ->assertStatus(410);
+        $this->postJson('/api/auth/exchange', ['code' => (string) ($cbQuery['code'] ?? '')])->assertStatus(401);
     }
 
     public function test_google_oauth_web_callback_keeps_redirect(): void

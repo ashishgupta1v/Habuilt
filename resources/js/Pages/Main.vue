@@ -508,6 +508,7 @@ onMounted(async () => {
         try {
           const user = await exchangeOAuthCode({ code });
           if (user) {
+            try { window.dispatchEvent(new CustomEvent('habuilt-auth-completed')); } catch { /* optional */ }
             await handleLoginSuccess(user);
           } else {
             publishAuthError(null, 'Sign-in did not start a session.');

@@ -38,6 +38,8 @@ Route::middleware('throttle:20,1')->group(function (): void {
     Route::post('/auth/passkeys/native/register/verify', [PasskeyController::class, 'nativeRegisterVerify']);
 });
 
+Route::post('/auth/google/poll', [AuthController::class, 'googlePoll'])->middleware('throttle:60,1');
+
 Route::post('/auth/session', [BrowserSessionController::class, 'store']);
 Route::get('/auth/session', [BrowserSessionController::class, 'show']);
 Route::delete('/auth/session', [BrowserSessionController::class, 'destroy']);
