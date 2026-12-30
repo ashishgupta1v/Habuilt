@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue';
+import CalmModalShell from '@/Components/UI/CalmModalShell.vue';
 import {
   X,
   Share2,
@@ -438,7 +439,7 @@ const generateCoupleScorecardCanvas = async () => {
   ctx.fillStyle = '#0C110D';
   ctx.textAlign = 'center';
   ctx.font = '600 44px Inter, sans-serif';
-  ctx.fillText('Habuilt · Together', 540, 340);
+  ctx.fillText('Habuilt — Together', 540, 340);
   ctx.font = '700 82px Urbanist, sans-serif';
   ctx.fillText(props.partnerDisplayName, 540, 820, 930);
   ctx.font = '700 100px Urbanist, sans-serif';
@@ -589,24 +590,14 @@ const fallbackShareText = () => {
 </script>
 
 <template>
-  <div v-if="isOpen" class="share-modal-overlay" @click.self="emit('close')">
-    <div class="share-modal-card" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
-      <!-- Modal Header -->
-      <div class="share-modal-header">
-        <div class="share-modal-title-wrap">
-          <Sparkles class="icon-sm icon-gold" />
-          <h3 id="share-modal-title" class="share-modal-title">Share today's list</h3>
-        </div>
-        <button
-          type="button"
-          class="share-modal-close-btn"
-          @click="emit('close')"
-          aria-label="Close Share Modal"
-        >
-          <X class="icon-sm" />
-        </button>
-      </div>
-
+  <CalmModalShell
+    :open="isOpen"
+    title="Share today's list"
+    close-label="Close Share Modal"
+    max-width="520px"
+    @close="emit('close')"
+  >
+    <div class="share-modal-card--embedded">
       <!-- Mode Selector Tabs (Solo vs Couple) -->
       <div class="share-mode-tabs" role="tablist" aria-label="Scorecard Mode">
         <button
@@ -728,5 +719,18 @@ const fallbackShareText = () => {
         </div>
       </div>
     </div>
-  </div>
+  </CalmModalShell>
 </template>
+
+<style scoped>
+.share-modal-card--embedded {
+  display: grid;
+  gap: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .share-modal-spinner {
+    animation: none;
+  }
+}
+</style>

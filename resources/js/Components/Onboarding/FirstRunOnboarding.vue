@@ -327,8 +327,9 @@ function saveHabit() {
 
 .onb-starter-chip:hover:not(:disabled),
 .onb-starter-chip.is-selected {
-  background: color-mix(in srgb, var(--accent) 48%, var(--surface-card));
-  border-color: var(--semantic-success);
+  background: var(--accent-lime);
+  border-color: var(--accent-olive);
+  color: var(--accent-ink);
 }
 
 .onb-preview {

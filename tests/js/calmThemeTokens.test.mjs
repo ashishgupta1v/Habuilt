@@ -67,9 +67,7 @@ test('ProtocolWizardModal uses calm theme dialog structure without raw Tailwind 
   );
   const dashboard = readFileSync(new URL('../../resources/js/Pages/Dashboard.vue', import.meta.url), 'utf8');
 
-  assert.match(wizard, /role="dialog"/);
-  assert.match(wizard, /aria-modal="true"/);
-  assert.match(wizard, /useDialogFocus/);
+  assert.match(wizard, /<CalmModalShell/);
   assert.match(wizard, /\.calm-wizard__head\b/);
   assert.match(wizard, /\.calm-wizard__body\b/);
   assert.match(wizard, /\.calm-wizard__foot\b/);
@@ -475,8 +473,7 @@ test('Phase 4A upgrades Android widget parity, Asset Links, and Calm CalendarSyn
   const forbidden = /#fff\b|#ffffff\b|#16161f\b|#0d9488|#4f46e5|#6366f1|Warrior Cockpit|Sadhana|transition:\s*(?:all|width)\b/i;
   assert.doesNotMatch(calendarModal, forbidden);
   assert.match(calendarModal, /prefers-reduced-motion:\s*reduce/);
-  assert.match(calendarModal, /<Teleport to="body">/);
-  assert.match(calendarModal, /useDialogFocus/);
+  assert.match(calendarModal, /<CalmModalShell/);
   assert.doesNotMatch(calendarModal, /Asia\/Kolkata|[📅⚠️🎯]/);
   assert.match(calendarLib, /resolveCalendarTimeZone/);
   assert.doesNotMatch(appCss, /\.modal-card--calendar-sync\s*\{/);

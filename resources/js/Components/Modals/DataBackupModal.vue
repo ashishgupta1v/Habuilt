@@ -6,7 +6,7 @@ import { applyBackupImport, buildHabitHistoryCsv, parseBackupPreview } from '@/l
 import { editDefinitions } from '@/lib/habitEditing';
 import { getMemoryUser } from '@/lib/browserSession';
 import { scheduleDateKey } from '@/lib/habitSchedule';
-import { useDialogFocus } from '@/Composables/useDialogFocus';
+import CalmModalShell from '@/Components/UI/CalmModalShell.vue';
 import {
   Activity,
   AlertTriangle,
@@ -15,7 +15,6 @@ import {
   FileSpreadsheet,
   FileText,
   Upload,
-  X,
 } from 'lucide-vue-next';
 
 const props = defineProps({
@@ -39,8 +38,6 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'toast', 'restore-data', 'clear-import-feedback']);
 
-const dialogRef = ref(null);
-const closeBtnRef = ref(null);
 const fileInputRef = ref(null);
 
 const importError = ref('');
@@ -50,14 +47,6 @@ const exporting = ref(false);
 const exportError = ref('');
 const previewBase = ref([]);
 let fileSequence = 0;
-
-useDialogFocus({
-  isOpen: () => props.isOpen,
-  dialogRef,
-  initialFocusRef: closeBtnRef,
-  returnFocusTarget: () => props.focusReturnTarget,
-  onEscape: closeDialog,
-});
 
 function closeDialog() {
   if (!props.saving) emit('close');
@@ -223,34 +212,18 @@ const cancelPreview = () => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="isOpen" class="backup-modal-overlay" @click.self="closeDialog">
-      <div
-        ref="dialogRef"
-        class="backup-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="backup-modal-title"
-        tabindex="-1"
-      >
-        <div class="backup-modal-head">
-          <div class="backup-modal-title-row">
-            <FileText :size="18" class="backup-head-icon" aria-hidden="true" />
-            <h2 id="backup-modal-title" class="backup-modal-title">Exports &amp; import preview</h2>
-          </div>
-          <button
-            ref="closeBtnRef"
-            type="button"
-            class="backup-modal-close"
-            aria-label="Close exports dialog"
-            :disabled="saving"
-            @click="closeDialog"
-          >
-            <X :size="18" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div class="backup-modal-body">
+  <CalmModalShell
+    :open="isOpen"
+    title="Exports & import preview"
+    close-label="Close exports dialog"
+    max-width="680px"
+    :close-disabled="saving"
+    :close-on-backdrop="!saving"
+    :close-on-escape="!saving"
+    :fallback-focus="() => props.focusReturnTarget"
+    @close="closeDialog"
+  >
+    <div class="backup-modal-body">
           <p class="backup-modal-desc">
             Download your full account archive, export recorded habit history as CSV, or inspect a file before adding habits to your list.
           </p>
@@ -379,9 +352,7 @@ const cancelPreview = () => {
             </div>
           </section>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </CalmModalShell>
 </template>
 
 <style scoped>

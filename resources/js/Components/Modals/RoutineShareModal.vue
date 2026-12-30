@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
   Check,
   Copy,
@@ -8,10 +8,9 @@ import {
   Printer,
   QrCode,
   Share2,
-  X,
 } from 'lucide-vue-next';
 import { PROTOCOL_ARCHETYPES } from '@/Composables/useDynamicProtocols';
-import { useDialogFocus } from '@/Composables/useDialogFocus';
+import CalmModalShell from '@/Components/UI/CalmModalShell.vue';
 import {
   buildRoutineShareUrl,
   buildStarterCatalog,
@@ -32,9 +31,6 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close', 'apply-import', 'clear-incoming', 'toast']);
-
-const titleId = useId();
-const { dialog, initialFocus, keepTabInside } = useDialogFocus(() => props.isOpen);
 
 const TABS = [
   { id: 'print', label: 'Print card', icon: Printer },
@@ -266,40 +262,25 @@ const formatHabitLine = (habit) => {
   else if (habit.scheduleType === 'weekdays') parts.push('Mon–Fri');
   else if (habit.scheduleType === 'weekends') parts.push('Sat–Sun');
   if (habit.trackingMode && habit.targetValue) parts.push(`${habit.targetValue} ${habit.unit || ''}`.trim());
-  return parts.join(' · ');
+  return parts.join(', ');
 };
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="isOpen" class="rs-backdrop" @click.self="handleClose">
-      <div
-        ref="dialog"
-        class="rs-dialog"
-        role="dialog"
-        aria-modal="true"
-        :aria-labelledby="titleId"
-        @keydown.tab="keepTabInside"
-        @keydown.escape.stop.prevent="handleClose"
-      >
-        <header class="rs-header">
-          <div>
-            <h2 :id="titleId" class="rs-title">Routine card, share &amp; starters</h2>
-            <p class="rs-subtitle">Definitions only. Check-ins, private notes, and pauses stay on your account.</p>
-          </div>
-          <button
-            ref="initialFocus"
-            type="button"
-            class="rs-close"
-            aria-label="Close routine share dialog"
-            :disabled="saving"
-            @click="handleClose"
-          >
-            <X :size="18" aria-hidden="true" />
-          </button>
-        </header>
-
-        <div class="rs-tabs" role="tablist" aria-label="Routine tools">
+  <CalmModalShell
+    :open="isOpen"
+    title="Routine card, share & starters"
+    subtitle="Definitions only. Check-ins, private notes, and pauses stay on your account."
+    close-label="Close routine share dialog"
+    max-width="760px"
+    :close-disabled="saving"
+    :close-on-backdrop="!saving"
+    :close-on-escape="!saving"
+    flush-body
+    @close="handleClose"
+  >
+    <div class="rs-dialog--embedded">
+      <div class="rs-tabs" role="tablist" aria-label="Routine tools">
           <button
             v-for="(tab, idx) in TABS"
             :key="tab.id"
@@ -340,7 +321,7 @@ const formatHabitLine = (habit) => {
               <div class="rs-sheet-preview__head">
                 <div>
                   <h3>{{ cleanSharePayload.title }}</h3>
-                  <p>{{ cleanSharePayload.habits.length }} active habits · {{ printLayout === 'week' ? 'Weekly tracker' : 'Daily checklist' }}</p>
+                  <p>{{ cleanSharePayload.habits.length }} active habits, {{ printLayout === 'week' ? 'Weekly tracker' : 'Daily checklist' }}</p>
                 </div>
                 <img v-if="includeQr && qrDataUrl" :src="qrDataUrl" alt="QR code for this routine" class="rs-sheet-qr" />
               </div>
@@ -501,15 +482,16 @@ const formatHabitLine = (habit) => {
             </div>
           </section>
         </div>
-      </div>
     </div>
+  </CalmModalShell>
 
+  <Teleport to="body">
     <!-- Dedicated clean print-only container (hidden on screen, sole output in @media print) -->
     <div v-if="isOpen && phaseGroups.length" class="routine-print-portal" aria-hidden="true">
       <div class="routine-print-head">
         <div>
           <h1>{{ cleanSharePayload.title }}</h1>
-          <p>{{ cleanSharePayload.habits.length }} habits · {{ printLayout === 'week' ? 'Weekly tracker' : 'Daily checklist' }}</p>
+          <p>{{ cleanSharePayload.habits.length }} habits, {{ printLayout === 'week' ? 'Weekly tracker' : 'Daily checklist' }}</p>
         </div>
         <img v-if="includeQr && qrDataUrl" :src="qrDataUrl" alt="" class="routine-print-qr" />
       </div>
@@ -529,7 +511,7 @@ const formatHabitLine = (habit) => {
             <tr v-for="row in group.rows" :key="`pr-${row.habit.id}`">
               <td :class="{ 'pw-stacked': row.stackDepth > 0 }">
                 <strong>{{ row.habit.name }}</strong>
-                <span v-if="formatHabitLine(row.habit)"> · {{ formatHabitLine(row.habit) }}</span>
+                <span v-if="formatHabitLine(row.habit)">, {{ formatHabitLine(row.habit) }}</span>
                 <div v-if="includeCues && row.parentName" class="pw-cue">After {{ row.parentName }}</div>
                 <div v-else-if="includeCues && row.habit.hint" class="pw-cue">{{ row.habit.hint }}</div>
               </td>
@@ -964,8 +946,8 @@ const formatHabitLine = (habit) => {
   body.is-printing-routine .routine-print-portal {
     display: block !important;
     padding: 16px;
-    color: #0c110d;
-    background: rgb(255, 255, 255);
+    color: black;
+    background: white;
     font-family: Inter, system-ui, sans-serif;
   }
 
@@ -975,7 +957,7 @@ const formatHabitLine = (habit) => {
     align-items: flex-start;
     gap: 16px;
     margin-bottom: 14px;
-    border-bottom: 2px solid #0c110d;
+    border-bottom: 2px solid black;
     padding-bottom: 8px;
   }
 
@@ -1012,7 +994,7 @@ const formatHabitLine = (habit) => {
   .routine-print-table th,
   .routine-print-table td {
     padding: 4px 6px;
-    border: 1px solid #0c110d;
+    border: 1px solid black;
     text-align: left;
   }
 
@@ -1034,7 +1016,21 @@ const formatHabitLine = (habit) => {
     display: inline-block;
     width: 12px;
     height: 12px;
-    border: 1.5px solid #0c110d;
+    border: 1.5px solid black;
+  }
+}
+
+.rs-dialog--embedded {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rs-tab,
+  .rs-pill,
+  .rs-btn {
+    transition: none;
   }
 }
 </style>

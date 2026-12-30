@@ -1,8 +1,6 @@
 <script setup>
 import { ref, computed, nextTick, watch } from 'vue';
 import {
-  X,
-  Users,
   Copy,
   Check,
   Link2,
@@ -10,7 +8,7 @@ import {
   Sparkles,
   ShieldCheck,
   Trash2,
-  RefreshCw
+  RefreshCw,
 } from 'lucide-vue-next';
 import {
   getOrCreateInviteDetails,
@@ -27,7 +25,7 @@ import {
   formatInviteExpiry,
 } from '@/lib/partnerRefinements';
 import { isNativeApp, NATIVE_API_ORIGIN } from '@/lib/browserSession';
-import { useDialogFocus } from '@/Composables/useDialogFocus';
+import CalmModalShell from '@/Components/UI/CalmModalShell.vue';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -37,7 +35,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close', 'paired', 'unpaired', 'toast']);
-const { dialog, initialFocus, keepTabInside } = useDialogFocus(() => props.isOpen, () => props.focusReturnTarget);
+const focusShellClose = () => document.querySelector('.calm-modal__close')?.focus({ preventScroll: true });
 
 const activeTab = ref('invite'); // 'invite' | 'join'
 const inviteCode = ref('');
@@ -166,8 +164,9 @@ const handleToggleNudges = async () => {
 async function retryInvite() {
   await loadState();
   await nextTick();
-  const nextControl = dialog.value?.querySelector(inviteCode.value ? '#btn-copy-link' : '#btn-retry-invite');
-  (nextControl || initialFocus.value)?.focus({ preventScroll: true });
+  const nextControl = document.querySelector(inviteCode.value ? '#btn-copy-link' : '#btn-retry-invite');
+  if (nextControl) nextControl.focus({ preventScroll: true });
+  else focusShellClose();
 }
 
 watch(() => props.isOpen, (open) => {
@@ -227,7 +226,7 @@ const handleConnect = async () => {
     emit('paired', conn);
     emit('toast', `❤️ Successfully connected with ${partnerName.value}!`);
     await nextTick();
-    initialFocus.value?.focus({ preventScroll: true });
+    focusShellClose();
   } catch (err) {
     emit('toast', err.message || 'Failed to connect. Check code.');
   } finally {
@@ -249,49 +248,30 @@ const handleDisconnect = async () => {
   emit('unpaired');
   await loadState();
   await nextTick();
-  initialFocus.value?.focus({ preventScroll: true });
+  focusShellClose();
   emit('toast', 'Partner disconnected.');
 };
 </script>
 
 <template>
-  <div v-if="isOpen" class="modal-backdrop" @click.self="emit('close')">
-    <div
-      ref="dialog"
-      class="modal-card modal-card--partner-pair"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="partner-pair-title"
-      @keydown.stop @keydown.tab="keepTabInside" @keydown.escape.prevent="confirmUnpairOpen ? (confirmUnpairOpen = false) : emit('close')"
-    >
-      <!-- Modal Header -->
-      <div class="modal-header">
-        <div class="modal-header__title-wrap">
-          <div class="modal-header__icon-badge partner-icon-badge">
-            <Heart class="icon-md partner-heart-icon" aria-hidden="true" />
-          </div>
-          <div>
-            <div class="modal-title-row">
-              <h3 id="partner-pair-title" class="modal-header__title">Partner</h3>
-              <span
-                class="partner-status-pill"
-                :class="isPaired ? 'partner-status-pill--connected' : 'partner-status-pill--standalone'"
-              >
-                {{ isGuestAccount ? 'Account required' : (isPaired ? 'Connected' : 'Not paired') }}
-              </span>
-            </div>
-            <p class="modal-header__sub">Each of you shares only Kept or Not yet for your own local day.</p>
-          </div>
-        </div>
-        <button
-          ref="initialFocus"
-          type="button"
-          class="modal-close-btn modal-head-close-btn"
-          @click="emit('close')"
-          aria-label="Close"
+  <CalmModalShell
+    :open="isOpen"
+    title="Partner"
+    subtitle="Each of you shares only Kept or Not yet for your own local day."
+    close-label="Close"
+    max-width="580px"
+    :close-on-escape="!confirmUnpairOpen"
+    :fallback-focus="() => props.focusReturnTarget"
+    @close="emit('close')"
+  >
+    <div class="modal-card--partner-pair" @keydown.escape="confirmUnpairOpen && (confirmUnpairOpen = false)">
+      <div class="partner-status-row">
+        <span
+          class="partner-status-pill"
+          :class="isPaired ? 'partner-status-pill--connected' : 'partner-status-pill--standalone'"
         >
-          <X class="icon-sm" />
-        </button>
+          {{ isGuestAccount ? 'Account required' : (isPaired ? 'Connected' : 'Not paired') }}
+        </span>
       </div>
 
       <!-- Active Connection Status Banner (if connected) -->
@@ -327,7 +307,7 @@ const handleDisconnect = async () => {
           </div>
           <div class="partner-redacted-card">
             <span class="partner-redacted-date">Today (your local day)</span>
-            <span class="partner-redacted-state">Kept <span aria-hidden="true">·</span> Not yet</span>
+            <span class="partner-redacted-state">Kept / Not yet</span>
           </div>
           <ul class="partner-hidden-list" aria-label="Always kept private">
             <li v-for="field in REDACTED_HIDDEN_FIELDS" :key="field">{{ field }} — hidden</li>
@@ -445,7 +425,7 @@ const handleDisconnect = async () => {
             </div>
             <div class="partner-redacted-card">
               <span class="partner-redacted-date">Today (your local day)</span>
-              <span class="partner-redacted-state">Kept <span aria-hidden="true">·</span> Not yet</span>
+              <span class="partner-redacted-state">Kept / Not yet</span>
             </div>
             <ul class="partner-hidden-list" aria-label="Always kept private">
               <li v-for="field in REDACTED_HIDDEN_FIELDS" :key="field">{{ field }} — hidden</li>
@@ -509,18 +489,18 @@ const handleDisconnect = async () => {
         </div>
       </div>
 
-      <!-- Modal Footer -->
-      <div class="modal-footer">
-        <button
-          type="button"
-          class="btn btn-secondary modal-close-action"
-          @click="emit('close')"
-        >
-          Done
-        </button>
-      </div>
     </div>
-  </div>
+
+    <template #footer>
+      <button
+        type="button"
+        class="btn btn-secondary modal-close-action"
+        @click="emit('close')"
+      >
+        Done
+      </button>
+    </template>
+  </CalmModalShell>
 </template>
 
 <style scoped>

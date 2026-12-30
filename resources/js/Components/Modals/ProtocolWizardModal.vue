@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, useId, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   Activity,
   Briefcase,
@@ -16,10 +16,9 @@ import {
   Sparkles,
   Sun,
   Trash2,
-  X,
 } from 'lucide-vue-next';
 import { PROTOCOL_ARCHETYPES } from '@/Composables/useDynamicProtocols';
-import { useDialogFocus } from '@/Composables/useDialogFocus';
+import CalmModalShell from '@/Components/UI/CalmModalShell.vue';
 import { resolveCategoryAppearance } from '@/lib/categoryAppearance';
 
 const props = defineProps({
@@ -29,12 +28,6 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close', 'activate', 'toast']);
-
-const titleId = useId();
-const { dialog, initialFocus, keepTabInside } = useDialogFocus(
-  () => props.isOpen,
-  () => props.focusReturnTarget,
-);
 
 const STEP_LABELS = ['Starting list', 'Daily hours', 'Habit list', 'Review'];
 
@@ -173,12 +166,12 @@ const formatCardMeta = (option) => {
   const arch = PROTOCOL_ARCHETYPES[option.key] || PROTOCOL_ARCHETYPES.founder;
   const count = (arch.habits || []).length;
   if (option.summaryKey === 'custom') {
-    return `Custom hours · ${count} starter habits`;
+    return `Custom hours, ${count} starter habits`;
   }
   if (option.summaryKey === 'rest') {
-    return `${arch.wakeTime} rest start · ${count} habits`;
+    return `${arch.wakeTime} rest start, ${count} habits`;
   }
-  return `${arch.wakeTime} wake · ${count} habits`;
+  return `${arch.wakeTime} wake, ${count} habits`;
 };
 
 watch(() => props.isOpen, (open) => {
@@ -263,41 +256,17 @@ const handleActivateProtocol = () => {
 </script>
 
 <template>
-  <div v-if="isOpen" class="modal-overlay calm-wizard-overlay" @click.self="emit('close')">
-    <div
-      ref="dialog"
-      class="modal-card calm-wizard"
-      role="dialog"
-      aria-modal="true"
-      :aria-labelledby="titleId"
-      @keydown.stop
-      @keydown.tab="keepTabInside"
-      @keydown.escape.prevent="emit('close')"
-    >
-      <header class="calm-wizard__head">
-        <div class="calm-wizard__head-row">
-          <div class="calm-wizard__brand">
-            <div class="calm-wizard__mark" aria-hidden="true">
-              <Sparkles class="icon-sm" />
-            </div>
-            <div>
-              <span class="calm-wizard__eyebrow">Step {{ currentStep }} of 4 · {{ STEP_LABELS[currentStep - 1] }}</span>
-              <h2 :id="titleId" class="calm-wizard__title">Build your daily routine</h2>
-            </div>
-          </div>
-
-          <button
-            ref="initialFocus"
-            type="button"
-            class="modal-close-btn calm-wizard__close"
-            aria-label="Close routine builder"
-            @click="emit('close')"
-          >
-            <X class="icon-sm" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div class="calm-wizard__progress" role="group" aria-label="Routine setup steps">
+  <CalmModalShell
+    :open="isOpen"
+    title="Build your daily routine"
+    :subtitle="`Step ${currentStep} of 4: ${STEP_LABELS[currentStep - 1]}`"
+    close-label="Close routine builder"
+    max-width="760px"
+    :fallback-focus="() => props.focusReturnTarget"
+    @close="emit('close')"
+  >
+    <div class="calm-wizard calm-wizard--embedded">
+      <div class="calm-wizard__progress" role="group" aria-label="Routine setup steps">
           <button
             v-for="step in 4"
             :key="step"
@@ -315,7 +284,6 @@ const handleActivateProtocol = () => {
             <span class="calm-wizard__step-label">{{ STEP_LABELS[step - 1] }}</span>
           </button>
         </div>
-      </header>
 
       <div class="calm-wizard__body">
         <section v-if="currentStep === 1" class="calm-wizard__section" aria-label="Choose a starting routine">
@@ -437,7 +405,7 @@ const handleActivateProtocol = () => {
             <div>
               <h3 class="calm-wizard__heading">Choose which habits to keep</h3>
               <p class="calm-wizard__sub">
-                {{ enabledHabits.length }} enabled · <span class="mono-num">{{ totalPointsPerDay }}</span> daily pts
+                {{ enabledHabits.length }} enabled, <span class="mono-num">{{ totalPointsPerDay }}</span> daily pts
               </p>
             </div>
 
@@ -602,7 +570,10 @@ const handleActivateProtocol = () => {
         </section>
       </div>
 
-      <footer class="calm-wizard__foot">
+    </div>
+
+    <template #footer>
+      <div class="calm-wizard__foot">
         <button
           v-if="currentStep > 1"
           id="wizard-step-back"
@@ -639,44 +610,55 @@ const handleActivateProtocol = () => {
           <Check class="icon-xs" aria-hidden="true" />
           <span>Use this routine</span>
         </button>
-      </footer>
-    </div>
-  </div>
+      </div>
+    </template>
+  </CalmModalShell>
 </template>
 
 <style scoped>
-.calm-wizard-overlay {
-  --wiz-bg: var(--page-bg);
-  --wiz-surface: color-mix(in srgb, var(--surface-card) 94%, var(--page-bg));
-  --wiz-border: var(--surface-border);
-  --wiz-border-strong: color-mix(in srgb, var(--text-primary) 24%, var(--surface-border));
-  --wiz-ink: var(--text-primary);
-  --wiz-muted: var(--text-secondary);
-  --wiz-accent: var(--accent);
+.calm-wizard--embedded,
+.calm-wizard__foot {
+  --wiz-bg: var(--canvas);
+  --wiz-surface: var(--surface-1);
+  --wiz-border: var(--hairline);
+  --wiz-border-strong: var(--hairline-strong);
+  --wiz-ink: var(--ink-1);
+  --wiz-muted: var(--ink-2);
+  --wiz-accent: var(--accent-lime);
   --wiz-success: var(--semantic-success);
   --wiz-danger: var(--danger);
   --wiz-danger-bg: var(--danger-light);
-  --wiz-danger-ink: color-mix(in srgb, var(--danger) 85%, var(--text-primary));
+  --wiz-danger-ink: color-mix(in srgb, var(--danger) 85%, var(--ink-1));
   --wiz-tone: var(--cat-work);
   --wiz-tone-ink: var(--cat-work-ink);
   --wiz-window-accent: var(--phase-morning);
   --wiz-window-ink: var(--phase-morning-ink);
-  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
 }
 
 .calm-wizard {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 680px;
-  max-height: min(88vh, 760px);
+  max-width: none;
+  max-height: none;
   padding: 0;
-  overflow: hidden;
-  background: var(--wiz-bg);
+  overflow: visible;
+  background: transparent;
   color: var(--wiz-ink);
-  border: 1.5px solid var(--wiz-border-strong);
-  border-radius: 24px;
+  border: 0;
+  border-radius: 0;
   box-shadow: none;
+}
+
+.calm-wizard__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
 }
 
 .calm-wizard__head {

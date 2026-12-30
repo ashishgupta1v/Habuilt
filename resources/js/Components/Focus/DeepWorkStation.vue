@@ -1822,7 +1822,7 @@ onUnmounted(() => {
   width: 20px;
   height: 20px;
   margin: 0;
-  border: 1.5px solid var(--hairline-inverted);
+  border: 1.5px solid color-mix(in srgb, var(--ink-on-inverted) 46%, transparent);
   border-radius: 6px;
   background: transparent;
   cursor: pointer;

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { Calendar, Check, Copy, Download, ExternalLink, X } from 'lucide-vue-next';
-import { useDialogFocus } from '@/Composables/useDialogFocus';
+import { Calendar, Check, Copy, Download, ExternalLink } from 'lucide-vue-next';
+import CalmModalShell from '@/Components/UI/CalmModalShell.vue';
 import {
   buildCalendarBlocks,
   buildGoogleCalendarUrl,
@@ -26,11 +26,6 @@ const emit = defineEmits(['close', 'toast', 'open-habits']);
 const copySuccessId = ref(null);
 const downloading = ref(false);
 const exportError = ref('');
-
-const { dialog: dialogRef, initialFocus: closeBtnRef, keepTabInside } = useDialogFocus(
-  () => props.isOpen,
-  () => props.focusReturnTarget,
-);
 
 const resolvedTimeZone = computed(() => resolveCalendarTimeZone(props.timeZone));
 
@@ -90,42 +85,16 @@ const copyEventDetails = async (evt) => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="isOpen" class="calm-cal-overlay" @click.self="emit('close')">
-      <div
-        ref="dialogRef"
-        class="calm-cal-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="calendar-sync-title"
-        @keydown.stop
-        @keydown.tab="keepTabInside"
-        @keydown.escape.prevent="emit('close')"
-      >
-        <header class="calm-cal-head">
-          <div class="calm-cal-title-wrap">
-            <span class="calm-cal-icon" aria-hidden="true">
-              <Calendar :size="19" />
-            </span>
-            <div>
-              <h2 id="calendar-sync-title" class="calm-cal-title">Calendar export (.ics)</h2>
-              <p class="calm-cal-sub">
-                Add your timed habits to Google, Outlook, or Apple Calendar.
-              </p>
-            </div>
-          </div>
-          <button
-            ref="closeBtnRef"
-            type="button"
-            class="calm-cal-close"
-            aria-label="Close Calendar export"
-            @click="emit('close')"
-          >
-            <X :size="18" aria-hidden="true" />
-          </button>
-        </header>
-
-        <div class="calm-cal-toolbar">
+  <CalmModalShell
+    :open="isOpen"
+    title="Calendar export (.ics)"
+    subtitle="Add your timed habits to Google, Outlook, or Apple Calendar."
+    close-label="Close Calendar export"
+    max-width="700px"
+    :fallback-focus="() => props.focusReturnTarget"
+    @close="emit('close')"
+  >
+    <div class="calm-cal-toolbar">
           <div class="calm-cal-meta">
             <span class="calm-cal-pill mono-num">
               {{ calendarEvents.length }} timed habit{{ calendarEvents.length === 1 ? '' : 's' }}
@@ -227,22 +196,22 @@ const copyEventDetails = async (evt) => {
           </ul>
         </div>
 
-        <footer class="calm-cal-foot">
-          <p class="calm-cal-note">
-            The .ics file contains recurring events and 10-minute reminders. Import it into your calendar. Later changes in Habuilt need a new export.
-          </p>
-          <button
-            id="btn-calendar-close"
-            type="button"
-            class="btn btn--secondary btn--sm calm-cal-done"
-            @click="emit('close')"
-          >
-            Close
-          </button>
-        </footer>
+    <template #footer>
+      <div class="calm-cal-foot">
+        <p class="calm-cal-note">
+          The .ics file contains recurring events and 10-minute reminders. Import it into your calendar. Later changes in Habuilt need a new export.
+        </p>
+        <button
+          id="btn-calendar-close"
+          type="button"
+          class="btn btn--secondary btn--sm calm-cal-done"
+          @click="emit('close')"
+        >
+          Close
+        </button>
       </div>
-    </div>
-  </Teleport>
+    </template>
+  </CalmModalShell>
 </template>
 
 <style scoped>

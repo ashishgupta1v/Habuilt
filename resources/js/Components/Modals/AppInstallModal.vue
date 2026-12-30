@@ -1,8 +1,8 @@
 <script setup>
-import { computed, ref, useId, watch } from 'vue';
-import { Bell, Check, Copy, Download, Monitor, QrCode, Share2, Smartphone, X } from 'lucide-vue-next';
+import { computed, ref, watch } from 'vue';
+import { Bell, Check, Copy, Download, Monitor, QrCode, Share2, Smartphone } from 'lucide-vue-next';
 import { APK_DOWNLOAD_URL } from '@/config/appConfig';
-import { useDialogFocus } from '@/Composables/useDialogFocus';
+import CalmModalShell from '@/Components/UI/CalmModalShell.vue';
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -35,10 +35,9 @@ const detectDefaultPlatform = () => {
 };
 
 const activePlatform = ref(props.initialPlatform || detectDefaultPlatform());
-const titleId = useId();
 const browserInstallButton = ref(null);
 const reminderActions = ref(null);
-const { dialog, initialFocus, keepTabInside } = useDialogFocus(() => props.isOpen, () => props.focusReturnTarget);
+const focusShellClose = () => document.querySelector('.calm-modal__close')?.focus({ preventScroll: true });
 
 const apkDownloadUrl = APK_DOWNLOAD_URL;
 const qrCodeDataUrl = ref('');
@@ -89,13 +88,13 @@ watch(activePlatform, (platform) => {
 
 watch(() => props.canInstallPwa, (available) => {
   if (!available && browserInstallButton.value === document.activeElement) {
-    initialFocus.value?.focus({ preventScroll: true });
+    focusShellClose();
   }
 });
 
 watch(canChangeReminders, (available) => {
   if (!available && reminderActions.value?.contains(document.activeElement)) {
-    initialFocus.value?.focus({ preventScroll: true });
+    focusShellClose();
   }
 });
 
@@ -112,29 +111,15 @@ const copyLink = async () => {
 </script>
 
 <template>
-  <div v-if="isOpen" class="modal-overlay" @click.self="emit('close')">
-    <div
-      ref="dialog"
-      class="modal-card modal-card--app-hub"
-      role="dialog"
-      aria-modal="true"
-      :aria-labelledby="titleId"
-      @keydown.stop
-      @keydown.tab="keepTabInside"
-      @keydown.escape.prevent="emit('close')"
-    >
-      <div class="modal-head">
-        <div class="app-hub-head-brand">
-          <span class="app-hub-head-badge" :class="`app-hub-tone--${activePlatform === 'android' ? 'fitness' : activePlatform === 'ios' ? 'family' : 'ops'}`" aria-hidden="true">
-            <component :is="platforms.find((p) => p.id === activePlatform)?.icon || Monitor" class="icon-xs" />
-          </span>
-          <h3 :id="titleId" class="modal-title">Install Habuilt</h3>
-        </div>
-        <button ref="initialFocus" type="button" class="modal-close-btn app-hub-close" aria-label="Close modal" @click="emit('close')">
-          <X class="icon-sm" aria-hidden="true" />
-        </button>
-      </div>
-
+  <CalmModalShell
+    :open="isOpen"
+    title="Install Habuilt"
+    close-label="Close modal"
+    max-width="760px"
+    :fallback-focus="() => props.focusReturnTarget"
+    @close="emit('close')"
+  >
+    <div class="modal-card--app-hub">
       <div class="app-hub-tabs" role="group" aria-label="Choose a device">
         <button
           v-for="platform in platforms"
@@ -269,7 +254,7 @@ const copyLink = async () => {
         </section>
       </div>
     </div>
-  </div>
+  </CalmModalShell>
 </template>
 
 <style scoped>

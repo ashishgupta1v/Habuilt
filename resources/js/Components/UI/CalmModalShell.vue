@@ -16,6 +16,9 @@ const props = defineProps({
   surfaceStyle: { type: Object, default: null },
   fallbackFocus: { type: Function, default: null },
   flushBody: { type: Boolean, default: false },
+  closeOnEscape: { type: Boolean, default: true },
+  closeOnBackdrop: { type: Boolean, default: true },
+  closeDisabled: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['close']);
@@ -31,6 +34,7 @@ const { dialog, initialFocus, keepTabInside } = useDialogFocus(
 function handleKeydown(event) {
   if (!props.open) return;
   if (event.key === 'Escape') {
+    if (!props.closeOnEscape || props.closeDisabled) return;
     event.preventDefault();
     emit('close');
   } else if (event.key === 'Tab' && dialog.value) {
@@ -64,7 +68,7 @@ onBeforeUnmount(() => {
       <div
         v-if="open"
         class="calm-modal__backdrop"
-        @click.self="emit('close')"
+        @click.self="closeOnBackdrop && !closeDisabled && emit('close')"
       >
         <div
           ref="dialog"
@@ -93,6 +97,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="calm-modal__close"
                 :aria-label="closeLabel"
+                :disabled="closeDisabled"
                 @click="emit('close')"
               >
                 <X :size="18" aria-hidden="true" />

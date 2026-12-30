@@ -634,7 +634,7 @@ const copyWhatsAppDebrief = async () => {
             v-model="newCommitmentText"
             type="text"
             maxlength="120"
-            placeholder="e.g. Leave shoes by the door before dinner"
+            placeholder="e.g. Shoes by the door"
             aria-label="New weekly action"
             :disabled="saveDisabled"
           />

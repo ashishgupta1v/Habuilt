@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import CalmModalShell from '@/Components/UI/CalmModalShell.vue';
 import {
   Search,
   CheckSquare,
@@ -30,6 +31,7 @@ import {
   Settings,
   Eye,
   EyeOff,
+  Zap,
 } from 'lucide-vue-next';
 
 const props = defineProps({
@@ -92,9 +94,9 @@ const systemCommands = computed(() => {
     // Tactical Audio & AI Intelligence
     {
       id: 'cmd-tactical-briefing',
-      category: 'AI Intelligence',
-      title: 'Play Tactical Audio Briefing',
-      subtitle: 'Voice-directed circadian protocol & keystone recommendations',
+      category: 'Insights',
+      title: 'Play audio summary',
+      subtitle: 'Voice-guided daily rhythm and habit summary',
       icon: Volume2,
       badge: 'Audio',
       action: () => emit('play-tactical-briefing'),
@@ -210,10 +212,10 @@ const systemCommands = computed(() => {
     {
       id: 'cmd-celebrate',
       category: 'Celebration',
-      title: 'Fire Victory Confetti Cannon',
-      subtitle: 'Trigger full-screen gold particle celebration',
+      title: 'Play celebration',
+      subtitle: 'Gentle confetti animation for milestone moments',
       icon: Sparkles,
-      badge: 'Confetti',
+      badge: 'Celebrate',
       action: () => emit('trigger-celebration'),
     },
     {
@@ -236,18 +238,18 @@ const systemCommands = computed(() => {
     },
     {
       id: 'cmd-protocol-builder',
-      category: 'Protocols',
-      title: 'Dynamic Protocol Builder & Switcher (Wizard)',
-      subtitle: 'Run 4-step archetype quiz, customize circadian windows & habits',
+      category: 'Routines',
+      title: 'Guided routine setup',
+      subtitle: '4-step starting list builder for your schedule',
       icon: Sliders,
-      badge: 'Wizard',
+      badge: 'Setup',
       action: () => emit('open-protocol-wizard'),
     },
     {
       id: 'cmd-protocol-settings',
-      category: 'Protocols',
-      title: 'Protocol Scoring Tiers & Time Slots Customizer',
-      subtitle: 'Adjust Floor (25%), Half (50%), Full (100%) thresholds & routine windows',
+      category: 'Routines',
+      title: 'Daily goal targets & time blocks',
+      subtitle: 'Adjust Light, Solid, and Full day point targets and windows',
       icon: Settings,
       badge: 'Settings',
       action: () => emit('open-protocol-settings'),
@@ -446,107 +448,130 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <Transition name="spotlight-fade">
-      <div v-if="isOpen" class="spotlight-overlay" @click.self="emit('close')">
-        <div class="spotlight-modal" role="dialog" aria-modal="true" aria-label="Spotlight Command Palette">
-          <!-- Search Header Input -->
-          <div class="spotlight-input-wrap">
-            <Search class="icon-sm spotlight-search-icon" />
-            <input
-              ref="searchInputRef"
-              v-model="searchQuery"
-              type="text"
-              class="spotlight-input"
-              placeholder="Search habits, timers, tabs, commands..."
-              autocomplete="off"
-              spellcheck="false"
-              @keydown="onKeyDown"
-            />
-            <button
-              v-if="searchQuery"
-              type="button"
-              class="spotlight-clear-btn"
-              @click="searchQuery = ''; searchInputRef?.focus()"
-              aria-label="Clear search"
-            >
-              <X class="icon-xs" />
-            </button>
-            <kbd class="spotlight-kbd-badge">ESC</kbd>
-          </div>
+  <CalmModalShell
+    :open="isOpen"
+    aria-label="Spotlight Command Palette"
+    title="Search & commands"
+    close-label="Close Spotlight"
+    initial-focus-selector=".spotlight-input"
+    max-width="640px"
+    flush-body
+    @close="emit('close')"
+  >
+    <div class="spotlight-modal spotlight-modal--embedded">
+      <!-- Search Header Input -->
+      <div class="spotlight-input-wrap">
+        <Search class="icon-sm spotlight-search-icon" />
+        <input
+          ref="searchInputRef"
+          v-model="searchQuery"
+          type="text"
+          class="spotlight-input"
+          placeholder="Search habits, timers, tabs, commands..."
+          autocomplete="off"
+          spellcheck="false"
+          @keydown="onKeyDown"
+        />
+        <button
+          v-if="searchQuery"
+          type="button"
+          class="spotlight-clear-btn"
+          @click="searchQuery = ''; searchInputRef?.focus()"
+          aria-label="Clear search"
+        >
+          <X class="icon-xs" />
+        </button>
+        <kbd class="spotlight-kbd-badge">ESC</kbd>
+      </div>
 
-          <!-- Command List -->
-          <div class="spotlight-list-container" role="listbox">
-            <div v-if="filteredCommands.length === 0" class="spotlight-empty-state">
-              <Sparkles class="icon-md icon-focus-gold" />
-              <p class="spotlight-empty-title">No matching actions or habits</p>
-              <p class="spotlight-empty-desc">Try searching for "focus", "25", "water", or "theme"</p>
-            </div>
+      <!-- Command List -->
+      <div class="spotlight-list-container" role="listbox">
+        <div v-if="filteredCommands.length === 0" class="spotlight-empty-state">
+          <Sparkles class="icon-md icon-focus-gold" />
+          <p class="spotlight-empty-title">No matching actions or habits</p>
+          <p class="spotlight-empty-desc">Try searching for "focus", "25", "water", or "theme"</p>
+        </div>
 
-            <div
-              v-for="(cmd, index) in filteredCommands"
-              :key="cmd.id"
-              class="spotlight-item"
+        <div
+          v-for="(cmd, index) in filteredCommands"
+          :key="cmd.id"
+          class="spotlight-item"
+          :class="{
+            'spotlight-item--active': index === selectedIndex,
+            'spotlight-item--habit': cmd.isHabit,
+            'spotlight-item--done': cmd.isDone,
+          }"
+          role="option"
+          :aria-selected="index === selectedIndex"
+          @mouseenter="selectedIndex = index"
+          @click="executeCommand(cmd)"
+        >
+          <div class="spotlight-item-icon-box">
+            <component
+              :is="cmd.icon"
+              class="icon-sm"
               :class="{
-                'spotlight-item--active': index === selectedIndex,
-                'spotlight-item--habit': cmd.isHabit,
-                'spotlight-item--done': cmd.isDone,
+                'icon-emerald': cmd.isDone,
+                'icon-focus-gold': !cmd.isDone && cmd.isHabit,
+                'icon-indigo': !cmd.isHabit,
               }"
-              role="option"
-              :aria-selected="index === selectedIndex"
-              @mouseenter="selectedIndex = index"
-              @click="executeCommand(cmd)"
-            >
-              <div class="spotlight-item-icon-box">
-                <component
-                  :is="cmd.icon"
-                  class="icon-sm"
-                  :class="{
-                    'icon-emerald': cmd.isDone,
-                    'icon-focus-gold': !cmd.isDone && cmd.isHabit,
-                    'icon-indigo': !cmd.isHabit,
-                  }"
-                />
-              </div>
-
-              <div class="spotlight-item-body">
-                <div class="spotlight-item-title-row">
-                  <span class="spotlight-item-title">{{ cmd.title }}</span>
-                  <span class="spotlight-item-category">{{ cmd.category }}</span>
-                </div>
-                <span class="spotlight-item-subtitle">{{ cmd.subtitle }}</span>
-              </div>
-
-              <div class="spotlight-item-tail">
-                <span v-if="cmd.badge" class="spotlight-badge">{{ cmd.badge }}</span>
-                <span v-if="index === selectedIndex" class="spotlight-enter-hint">
-                  <ArrowRight class="icon-xs" />
-                </span>
-              </div>
-            </div>
+            />
           </div>
 
-          <!-- Footer Hints Bar -->
-          <div class="spotlight-footer">
-            <div class="spotlight-footer-hint">
-              <kbd class="spotlight-key">↑</kbd>
-              <kbd class="spotlight-key">↓</kbd>
-              <span>to navigate</span>
+          <div class="spotlight-item-body">
+            <div class="spotlight-item-title-row">
+              <span class="spotlight-item-title">{{ cmd.title }}</span>
+              <span class="spotlight-item-category">{{ cmd.category }}</span>
             </div>
-            <div class="spotlight-footer-hint">
-              <kbd class="spotlight-key">↵</kbd>
-              <span>to select</span>
-            </div>
-            <div class="spotlight-footer-hint">
-              <kbd class="spotlight-key">ESC</kbd>
-              <span>to close</span>
-            </div>
-            <div class="spotlight-footer-brand">
-              <span>Habuilt Spotlight</span>
-            </div>
+            <span class="spotlight-item-subtitle">{{ cmd.subtitle }}</span>
+          </div>
+
+          <div class="spotlight-item-tail">
+            <span v-if="cmd.badge" class="spotlight-badge">{{ cmd.badge }}</span>
+            <span v-if="index === selectedIndex" class="spotlight-enter-hint">
+              <ArrowRight class="icon-xs" />
+            </span>
           </div>
         </div>
       </div>
-    </Transition>
-  </Teleport>
+
+      <!-- Footer Hints Bar -->
+      <div class="spotlight-footer">
+        <div class="spotlight-footer-hint">
+          <kbd class="spotlight-key">↑</kbd>
+          <kbd class="spotlight-key">↓</kbd>
+          <span>to navigate</span>
+        </div>
+        <div class="spotlight-footer-hint">
+          <kbd class="spotlight-key">↵</kbd>
+          <span>to select</span>
+        </div>
+        <div class="spotlight-footer-hint">
+          <kbd class="spotlight-key">ESC</kbd>
+          <span>to close</span>
+        </div>
+        <div class="spotlight-footer-brand">
+          <span>Habuilt</span>
+        </div>
+      </div>
+    </div>
+  </CalmModalShell>
 </template>
+
+<style scoped>
+.spotlight-modal--embedded {
+  width: 100%;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-item,
+  .spotlight-clear-btn {
+    transition: none;
+  }
+}
+</style>
