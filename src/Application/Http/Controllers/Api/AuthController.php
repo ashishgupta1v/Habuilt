@@ -11,6 +11,7 @@ use App\Support\SessionResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 final class AuthController
@@ -143,7 +144,7 @@ final class AuthController
         return SessionResponse::jsonNoCache(['url' => $result['url']]);
     }
 
-    public function googleCallback(Request $request): RedirectResponse
+    public function googleCallback(Request $request): RedirectResponse|Response
     {
         $code = $request->query('code');
         $state = $request->query('state');
@@ -156,9 +157,144 @@ final class AuthController
             $request,
         );
 
+        if (str_starts_with($target, 'habuilt://auth/callback?')) {
+            return $this->nativeOAuthHandoffResponse($target);
+        }
+
         return redirect()->away($target)
             ->header('Cache-Control', 'no-store')
             ->header('Referrer-Policy', 'no-referrer');
+    }
+
+    /**
+     * Render a CSP-safe (zero inline JS) handoff page for native Android/iOS Custom Tabs.
+     * Chrome 159 on Android blocks bare 302 cross-scheme redirects to habuilt:// without a user gesture.
+     */
+    private function nativeOAuthHandoffResponse(string $target): Response
+    {
+        $query = [];
+        parse_str((string) parse_url($target, PHP_URL_QUERY), $query);
+        $errorText = is_string($query['error'] ?? null) ? trim($query['error']) : '';
+        $isError = $errorText !== '';
+
+        $safeTarget = htmlspecialchars($target, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $safeCancel = htmlspecialchars('habuilt://auth/callback?error=cancelled', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $heading = $isError ? 'Google sign-in paused' : 'You are signed in';
+        $body = $isError
+            ? htmlspecialchars($errorText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+            : 'Tap below if Habuilt does not open automatically.';
+        $buttonLabel = $isError ? 'Back to Habuilt app' : 'Open Habuilt app';
+        $metaRefresh = $isError
+            ? ''
+            : "\n    <meta http-equiv=\"refresh\" content=\"0;url={$safeTarget}\">";
+        $secondaryLink = $isError
+            ? ''
+            : "\n        <a class=\"link\" href=\"{$safeCancel}\">Cancel and return</a>";
+
+        $html = <<<HTML
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">{$metaRefresh}
+    <title>Return to Habuilt</title>
+    <style>
+        :root { color-scheme: light dark; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: grid;
+            place-items: center;
+            padding: 24px 16px;
+            background: #f6f7f2;
+            color: #171713;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        main {
+            width: min(420px, 100%);
+            padding: 28px 24px;
+            border-radius: 20px;
+            border: 1px solid #e2e3d8;
+            background: #ffffff;
+            display: grid;
+            gap: 14px;
+            text-align: center;
+        }
+        .brand {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            font-weight: 700;
+            font-size: 16px;
+            letter-spacing: -0.02em;
+        }
+        .badge {
+            width: 28px;
+            height: 28px;
+            border-radius: 8px;
+            background: #171713;
+            color: #d9f27a;
+            display: inline-grid;
+            place-items: center;
+            font-weight: 800;
+            font-size: 15px;
+        }
+        h1 { margin: 4px 0 0; font-size: 22px; letter-spacing: -0.025em; }
+        p { margin: 0; color: #54564a; font-size: 14px; line-height: 1.5; }
+        .actions { display: grid; gap: 10px; margin-top: 8px; }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 48px;
+            padding: 12px 18px;
+            border-radius: 12px;
+            background: #d9f27a;
+            color: #11150c;
+            border: 1px solid #c2dc5f;
+            font-weight: 650;
+            font-size: 15px;
+            text-decoration: none;
+        }
+        .link {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 44px;
+            color: #54564a;
+            font-size: 14px;
+            text-decoration: underline;
+            text-underline-offset: 3px;
+        }
+        @media (prefers-color-scheme: dark) {
+            body { background: #0e120f; color: #f1f4ea; }
+            main { background: #161c17; border-color: #273028; }
+            p, .link { color: #a7b0a0; }
+            .badge { background: #d9f27a; color: #11150c; }
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <div class="brand"><span class="badge" aria-hidden="true">H</span><span>Habuilt</span></div>
+        <h1>{$heading}</h1>
+        <p>{$body}</p>
+        <div class="actions">
+            <a class="btn" href="{$safeTarget}">{$buttonLabel}</a>{$secondaryLink}
+        </div>
+    </main>
+</body>
+</html>
+HTML;
+
+        return response($html, 200)
+            ->header('Content-Type', 'text/html; charset=UTF-8')
+            ->header('Cache-Control', 'no-store')
+            ->header('Referrer-Policy', 'no-referrer')
+            ->header('X-Content-Type-Options', 'nosniff')
+            ->header('X-Frame-Options', 'DENY');
     }
 
     public function exchange(Request $request): JsonResponse

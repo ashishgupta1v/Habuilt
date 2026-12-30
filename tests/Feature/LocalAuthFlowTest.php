@@ -193,8 +193,17 @@ final class LocalAuthFlowTest extends TestCase
         $this->assertNotEmpty($query['state'] ?? '');
 
         $callback = $this->get('/api/auth/google/callback?code=google-auth-code&state='.urlencode((string) $query['state']));
-        $callback->assertRedirect();
-        $location = (string) $callback->headers->get('Location');
+        $callback->assertOk();
+        $this->assertStringContainsString('text/html', (string) $callback->headers->get('Content-Type'));
+        $this->assertStringContainsString('no-store', (string) $callback->headers->get('Cache-Control'));
+        $this->assertSame('no-referrer', $callback->headers->get('Referrer-Policy'));
+        $body = (string) $callback->getContent();
+        $this->assertStringNotContainsString('<script', strtolower($body));
+        $this->assertMatchesRegularExpression('/href="(habuilt:\/\/auth\/callback\?code=[^"]+)"/', $body);
+        $this->assertMatchesRegularExpression('/<meta http-equiv="refresh" content="0;url=(habuilt:\/\/auth\/callback\?code=[^"]+)">/', $body);
+
+        preg_match('/href="(habuilt:\/\/auth\/callback\?code=[^"]+)"/', $body, $matches);
+        $location = html_entity_decode($matches[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $this->assertStringStartsWith('habuilt://auth/callback?code=', $location);
 
         parse_str((string) parse_url($location, PHP_URL_QUERY), $cbQuery);
@@ -213,6 +222,46 @@ final class LocalAuthFlowTest extends TestCase
 
         // Exchange code is single-use.
         $this->postJson('/api/auth/exchange', ['code' => $exchangeCode])->assertStatus(401);
+
+        // Native error callback renders clickable return link without auto-refresh loop or script tags.
+        $errStart = $this->withHeader('X-Habuilt-Client', 'native')
+            ->postJson('/api/auth/google/start', ['native' => true])
+            ->assertOk();
+        $errQuery = [];
+        parse_str((string) parse_url((string) $errStart->json('url'), PHP_URL_QUERY), $errQuery);
+        $errCb = $this->get('/api/auth/google/callback?error=access_denied&state='.urlencode((string) $errQuery['state']));
+        $errCb->assertOk();
+        $errBody = (string) $errCb->getContent();
+        $this->assertStringNotContainsString('<script', strtolower($errBody));
+        $this->assertStringNotContainsString('http-equiv="refresh"', strtolower($errBody));
+        $this->assertStringContainsString('href="habuilt://auth/callback?error=', $errBody);
+    }
+
+    public function test_google_oauth_web_callback_keeps_redirect(): void
+    {
+        config([
+            'services.google.client_id' => 'google-client-id',
+            'services.google.client_secret' => 'google-client-secret',
+            'services.google.redirect_uri' => 'https://habuilt.com/api/auth/google/callback',
+        ]);
+
+        Http::fake([
+            'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'google-access']),
+            'https://openidconnect.googleapis.com/v1/userinfo' => Http::response([
+                'sub' => 'google-sub-web',
+                'email' => 'web@example.com',
+                'email_verified' => true,
+                'name' => 'Web Tester',
+            ]),
+        ]);
+
+        $start = $this->postJson('/api/auth/google/start', ['native' => false])->assertOk();
+        $query = [];
+        parse_str((string) parse_url((string) $start->json('url'), PHP_URL_QUERY), $query);
+
+        $callback = $this->get('/api/auth/google/callback?code=web-code&state='.urlencode((string) $query['state']));
+        $callback->assertRedirect();
+        $this->assertStringStartsWith('/auth/callback?code=', (string) $callback->headers->get('Location'));
     }
 
     public function test_import_supabase_users_preserves_uuid_and_2a_bcrypt_login(): void
